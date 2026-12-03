@@ -36,12 +36,7 @@ module.exports=async function({root,evaluate,wait,click,input,close,check,until,
     await click('Режим агента');await click('Чат без инструментов');
     await input('#chat-prompt','Черновик автоматического профиля');
     const accountRequests=requests.length;
-    await click('Аккаунт');
-    await check('Профиль создан без локальной регистрации', "return document.querySelector('.profile-identity').innerText.includes('автоматически')&&!document.querySelector('.account-local-trigger')&&!document.querySelector('.local-account-panel');");
-    await click('Регистрация');
-    await check('Регистрация по почте остаётся серверной', "return document.querySelector('.account-auth-form input[type=email]')!==null&&document.querySelectorAll('.account-auth-form input[type=password]').length===2;");
-    await click('Отмена');await close();
-    assert.equal(requests.length,accountRequests,'Профиль не должен обращаться к серверу без нажатия входа');
+    await checkProfile({evaluate,wait,click,input,close,check,until,resize,requests,screenshot});
     await check('Карточки действий находятся в ленте и показывают результаты', "return !!document.querySelector('.messages .agent-actions')&&!!document.querySelector('.agent-action[data-state=completed]')&&!!document.querySelector('.agent-action[data-state=failed]')&&!document.querySelector('.composer-area .agent-trace');");
     const model=process.env.XOPILOT_TEST_MODEL;
     if(model){
@@ -57,3 +52,116 @@ module.exports=async function({root,evaluate,wait,click,input,close,check,until,
         await click('Выбор модели');await click('Освободить память');await close();
     }
 };
+
+
+async function checkProfile({evaluate,wait,click,input,close,check,until,resize,requests,screenshot}) {
+    const accountRequests=requests.length;
+    await click('Аккаунт');
+    await check('Локальный профиль отделён от аккаунта', "return document.querySelector('.profile-device-badge')?.textContent==='На этом устройстве'&&document.querySelector('.account-connection')?.textContent==='Не подключён'&&!document.querySelector('.account-local-trigger,.local-account-panel');");
+    await check('Размер диалога сохранён, ник и аватар редактируются напрямую', "const d=document.querySelector('.dialog-account'),r=d.getBoundingClientRect();return Math.abs(r.width-Math.min(798,innerWidth-64))<1&&Math.abs(r.height-Math.min(708,innerHeight-48))<1&&!!d.querySelector('button.profile-name')&&!!d.querySelector('label.profile-avatar-action input[type=file]')&&d.querySelectorAll('.profile-statistics .profile-stat').length===3;");
+    screenshot('profile-desktop');
+    const layout = await evaluate(`const body=document.querySelector('.dialog-account .dialog-body');return {viewport:innerHeight,height:body.clientHeight,scroll:body.scrollTop,cards:[...body.querySelectorAll('.profile-identity,.cloud-account-card,.profile-details,.profile-usage')].map(card=>card.getBoundingClientRect().toJSON())};`);
+    await check('Заголовок профиля виден, четыре карточки выровнены', `
+        const dialog=document.querySelector('.dialog-account');
+        const body=dialog.querySelector('.dialog-body').getBoundingClientRect();
+        const cards=[...dialog.querySelectorAll('.profile-identity,.cloud-account-card,.profile-details,.profile-usage')].map(card=>card.getBoundingClientRect());
+        const title=dialog.querySelector('#profile-local-title').getBoundingClientRect();
+        return cards.length===4 && cards[0].top>=body.top && title.top>=cards[0].top
+            && cards[3].bottom<=body.bottom && cards.every(card=>Math.abs(card.left-cards[0].left)<1 && Math.abs(card.right-cards[0].right)<1);
+    `).catch(error=>{throw Error(error.message+' '+JSON.stringify(layout));});
+    const leaveField = async () => {
+        await evaluate("setTimeout(()=>document.querySelector('.dialog-account').focus({preventScroll:true}),0);return true;");
+        await wait(170);
+    };
+    await click('Изменить возраст');
+    await check('Возраст редактируется в той же строке без дополнительных кнопок', `
+        const field=document.querySelector('#profile-age-input');
+        const row=document.querySelector('.profile-age-row');
+        return !!field && document.activeElement===field && !row.querySelector('button') && row.clientHeight<=44;
+    `);
+    screenshot('profile-age-desktop');
+    await input('.profile-age-input','131');
+    await leaveField();
+    await until("return !!document.querySelector('#profile-age-error');", 'Подсказка о неверном возрасте не появилась');
+    await check('Неверный возраст остаётся в поле и подсвечивается', "return document.querySelector('#profile-age-error')?.textContent.includes('от 0 до 130')&&document.querySelector('#profile-age-input').value==='131';");
+    await evaluate("document.querySelector('#profile-age-input').focus();return true;");
+    await input('.profile-age-input','42');
+    await leaveField();
+    await check('При выходе из поля возраст сохраняется автоматически', "return document.querySelector('.profile-age-value').innerText.includes('42') && !document.querySelector('#profile-age-input');");
+    await close();
+    await click('Аккаунт');
+    await check('Возраст сохранился после повторного открытия профиля', "return document.querySelector('.profile-age-value').innerText.includes('42');");
+    await click('Изменить возраст');
+    await input('.profile-age-input','');
+    await leaveField();
+    await check('Пустое поле при выходе удаляет возраст', "return document.querySelector('.profile-age-value').innerText.includes('Не указан');");
+    await click('Изменить имя');
+    await check('Ник редактируется на месте и сразу получает фокус', "return document.activeElement===document.querySelector('.profile-name-input')&&!document.querySelector('.profile-identity-copy button');");
+    screenshot('profile-name-desktop');
+    await input('.profile-name-input','   ');
+    await leaveField();
+    await check('Пустой ник не сохраняется', "return !!document.querySelector('#profile-name-error')&&!!document.querySelector('.profile-name-input');");
+    await evaluate("document.querySelector('.profile-name-input').focus();return true;");
+    await input('.profile-name-input','Ник UI-проверки');
+    await leaveField();
+    await check('Ник сохраняется при выходе из поля', "return document.querySelector('.profile-name span:first-child')?.textContent==='Ник UI-проверки'&&!document.querySelector('.profile-name-input');");
+    await check('Кнопки входа одинаковые, регистрация отдельной строкой', "const a=document.querySelectorAll('.account-auth-actions button'),r=a[0].getBoundingClientRect(),s=a[1].getBoundingClientRect(),register=document.querySelector('.account-register');return a.length===2&&Math.abs(r.width-s.width)<1&&Math.abs(r.height-s.height)<1&&Math.abs(r.top-s.top)<1&&getComputedStyle(a[0]).backgroundColor===getComputedStyle(a[1]).backgroundColor&&register.getBoundingClientRect().top>=r.bottom&&register.innerText.includes('Нет аккаунта?');");
+    await click('Создать аккаунт');
+    await check('Регистрация по почте остаётся серверной', "return document.querySelector('.account-auth-form input[type=email]')!==null&&document.querySelectorAll('.account-auth-form input[type=password]').length===2;");
+    await click('Отмена');
+    let expectedName='Ник UI-проверки';
+    resize(390);await wait(400);
+    if(await evaluate("return innerWidth<=449;")){
+        await check('На узком экране карточки профиля и кнопки входа помещаются по ширине', `
+            const body=document.querySelector('.dialog-account .dialog-body');
+            const buttons=[...body.querySelectorAll('.account-auth-actions button')].map(button=>button.getBoundingClientRect());
+            return body.scrollWidth<=body.clientWidth && buttons[0].bottom<=buttons[1].top && Math.abs(buttons[0].width-buttons[1].width)<1;
+        `);
+        screenshot('profile-narrow');
+        await click('Изменить возраст');
+        await check('Поле возраста помещается в одну строку на узком экране', `
+            const row=document.querySelector('.profile-age-row');
+            const field=row.querySelector('#profile-age-input').getBoundingClientRect();
+            const label=row.querySelector('label').getBoundingClientRect();
+            return row.clientHeight<=44 && label.right<=field.left && field.right<=row.getBoundingClientRect().right;
+        `);
+        screenshot('profile-age-narrow');
+        await input('.profile-age-input','21');
+        await leaveField();
+        await check('На узком экране возраст тоже сохраняется при выходе из поля', "return document.querySelector('.dialog-account .profile-age-value')?.innerText.includes('21')&&!document.querySelector('#profile-age-input');");
+        await click('Изменить имя');
+        await check('Поле ника помещается в карточке на узком экране', `
+            const field=document.querySelector('.profile-name-input').getBoundingClientRect();
+            const card=document.querySelector('.profile-identity').getBoundingClientRect();
+            return field.left>=card.left && field.right<=card.right;
+        `);
+        screenshot('profile-name-narrow');
+        expectedName='Ник на узком экране';
+        await input('.profile-name-input',expectedName);
+        await leaveField();
+    }
+    resize(1000);await wait(350);await close();
+    await click('Настройки');
+    await click('Профиль и аккаунт');
+    await check('Из настроек открывается профиль с тем же оформлением', `
+        const dialog=document.querySelector('.dialog-account');
+        const age=dialog?.querySelector('.profile-age-value');
+        const register=dialog?.querySelector('.account-register-link');
+        const actions=dialog?.querySelector('.account-auth-actions');
+        const header=dialog?.querySelector('.dialog-status');
+        const local=dialog?.querySelector('.profile-identity')?.getBoundingClientRect();
+        const body=dialog?.querySelector('.dialog-body')?.getBoundingClientRect();
+        return !!age && !!register && !!header && local.top>=body.top
+            && getComputedStyle(age).display==='inline-flex'
+            && getComputedStyle(register).borderTopWidth==='0px'
+            && getComputedStyle(actions).display==='grid'
+            && getComputedStyle(header).display==='none';
+    `);
+    await check('Ник сохранился после повторного открытия профиля', `return document.querySelector('.profile-name span:first-child')?.textContent===${JSON.stringify(expectedName)};`);
+    screenshot('profile-from-settings');
+    await click('Назад к настройкам');
+    await close();
+    assert.equal(requests.length,accountRequests,'Профиль не должен обращаться к серверу без нажатия входа');
+}
+
+module.exports.profile = checkProfile;

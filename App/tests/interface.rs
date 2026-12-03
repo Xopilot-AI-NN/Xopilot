@@ -84,7 +84,7 @@ fn all_migrated_screens_render_with_real_store_context() {
         "Сообщение пользователя",
         "<strong>Настоящий Markdown</strong>",
         "Сохранить модель",
-        "Продолжить с Google",
+        "Войти через Google",
         "Новое пространство",
         "Сохранить",
         "Поиск шаблонов",

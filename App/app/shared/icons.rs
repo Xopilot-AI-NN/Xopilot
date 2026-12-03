@@ -53,6 +53,7 @@ pub fn glyph(name: &str) -> &'static str {
         "more_horiz" => "\u{e402}",
         "person" => "\u{e491}",
         "person_outline" => "\u{e497}",
+        "photo_camera" => "\u{f29b}",
         "search" => "\u{e567}",
         "send" => "\u{e571}",
         "send_rounded" => "\u{f0147}",

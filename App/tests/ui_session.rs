@@ -27,6 +27,7 @@ fn session_and_draft_survive_reopening_database() {
         chat_scroll: -180.0,
     };
     let draft = Draft {
+        reply_to: None,
         text: "Неотправленный текст".into(),
         files: vec![],
     };

@@ -62,8 +62,66 @@ pub fn build_model_row(
                 class: "model-card-main",
                 span {
                     class: "model-icon tone-ai",
-                    icons::build_icon {
-                        name: "smart_toy_outlined",
+                    if spec.name.to_lowercase().contains("gemma") { // [Gemini] Добавил иконку Gemma для семейства моделей Gemma 4.
+                        svg {
+                            xmlns: "http://w3.org",
+                            view_box: "0 0 24 24",
+                            width: "24",
+                            height: "24",
+                            fill: "none",
+                            defs {
+                                linearGradient {
+                                    id: "gemma_grad",
+                                    x1: "2",
+                                    y1: "2",
+                                    x2: "22",
+                                    y2: "22",
+                                    gradient_units: "userSpaceOnUse",
+                                    stop { offset: "0%", stop_color: "#B1C5FF" }
+                                    stop { offset: "45%", stop_color: "#446EFF" }
+                                    stop { offset: "100%", stop_color: "#2E96FF" }
+                                }
+                            }
+                            // Внешняя чертёжная окружность
+                            circle {
+                                cx: "12",
+                                cy: "12",
+                                r: "9.5",
+                                stroke: "url(#gemma_grad)",
+                                stroke_width: "1",
+                                stroke_opacity: "0.45",
+                            }
+                            // Диагональные направляющие
+                            line {
+                                x1: "4.5",
+                                y1: "4.5",
+                                x2: "19.5",
+                                y2: "19.5",
+                                stroke: "url(#gemma_grad)",
+                                stroke_width: "0.9",
+                                stroke_opacity: "0.4",
+                            }
+                            line {
+                                x1: "19.5",
+                                y1: "4.5",
+                                x2: "4.5",
+                                y2: "19.5",
+                                stroke: "url(#gemma_grad)",
+                                stroke_width: "0.9",
+                                stroke_opacity: "0.4",
+                            }
+                            // Центральная четырёхконечная звезда Gemma
+                            path {
+                                d: "M12 2.5C12.3 7.8 16.2 11.7 21.5 12C16.2 12.3 12.3 16.2 12 21.5C11.7 16.2 7.8 12.3 2.5 12C7.8 11.7 11.7 7.8 12 2.5Z",
+                                stroke: "url(#gemma_grad)",
+                                stroke_width: "1.6",
+                                stroke_linejoin: "round",
+                                fill: "url(#gemma_grad)",
+                                fill_opacity: "0.18",
+                            }
+                        }
+                    } else {
+                        icons::build_icon { name: "smart_toy_outlined" }
                     }
                 }
                 span {

@@ -773,10 +773,26 @@ blockquote {
     white-space: nowrap;
     text-overflow: ellipsis;
     font-size: 12px;
+    line-height: 1.2;
 }
 
 .model-robot .material-icons {
     font-size: 18px;
+}
+
+.model-robot {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    width: 18px;
+    height: 18px;
+}
+
+.model-robot svg {
+    display: block;
+    width: 16px;
+    height: 16px;
 }
 
 .model-button>.material-icons {
@@ -2031,6 +2047,10 @@ blockquote {
     border-radius: 18px;
 }
 
+.dialog-workspaces .page-content > .row + .outlined-search {
+    margin-block-start: 8px;
+}
+
 .dialog-chats {
     width: min(648px, calc(100vw - 64px));
     height: min(600px, calc(100dvh - 48px));
@@ -2444,10 +2464,6 @@ select.preference-select,
         height: 34px;
     }
 
-    .account-auth-actions .google-signin {
-        width: 100%;
-        justify-content: center;
-    }
 }
 
 /* Все дополнительные окна держат размер главных настроек; прокручивается содержимое. */
@@ -2637,89 +2653,6 @@ select.preference-select,
 .action-details {
     border-top: 1px solid var(--line);
     padding: 10px 14px;
-}
-
-.profile-name-inline-editor {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    width: 100%;
-    max-width: 340px;
-}
-
-.profile-name-inline-editor .profile-name-input {
-    flex: 1;
-    min-width: 0;
-    height: 44px;
-    padding: 0 14px;
-
-    background: var(--selection);
-    color: var(--text);
-    border: 1px solid var(--line);
-    border-radius: 14px;
-
-    font: inherit;
-    font-size: 17px;
-    font-weight: 600;
-
-    outline: none;
-    box-sizing: border-box;
-    transition:
-        border-color 180ms ease,
-        box-shadow 180ms ease,
-        background 180ms ease;
-}
-
-.profile-name-inline-editor .profile-name-input:focus {
-    border-color: var(--accent);
-    box-shadow: 0 0 0 2px var(--accent);
-}
-
-.profile-name-inline-editor .profile-name-action {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
-
-    width: 40px;
-    height: 40px;
-    padding: 0;
-
-    border: 1px solid var(--line);
-    border-radius: 14px;
-    background: var(--raised);
-    color: var(--text);
-
-    font-size: 20px;
-    transition:
-        background 180ms ease,
-        border-radius 180ms ease,
-        transform 180ms ease;
-}
-
-.profile-name-inline-editor .profile-name-action[type="submit"] {
-    background: var(--accent);
-    color: var(--surface);
-    border-color: transparent;
-}
-
-.profile-name-inline-editor .profile-name-action:hover {
-    border-radius: 20px;
-    transform: scale(1.04);
-}
-
-.profile-name-inline-editor .profile-name-action[type="button"]:hover {
-    background: var(--selection);
-}
-
-.profile-name-inline-editor .profile-name-action:active {
-    transform: scale(0.96);
-}
-
-@media (prefers-reduced-motion: reduce) {
-    .profile-name-inline-editor * {
-        transition: none;
-    }
 }
 
 .action-details pre {
@@ -3105,8 +3038,6 @@ select.preference-select,
 @media(max-width:600px){.agent-mode-label{max-width:62px}.reasoning-depth-label{display:none}.reasoning-control{padding:8px}.composer-tools{flex-wrap:wrap}}
 .reasoning-trace p {max-height:16rem;overflow:auto;overscroll-behavior:contain;}
 .live-phase {max-width:140px;font-size:12px;}
-.pending-note {opacity:.7;}
-.pending-note .message-bubble {border-style:dashed;}
 
 /* Размер холста зависит от рисунка. Жест на белой области рисует, вокруг — прокручивает окно. */
 .drawing-editor {
@@ -3146,4 +3077,353 @@ select.preference-select,
     background: white;
     touch-action: none;
     cursor: crosshair;
+}
+
+/* Метка показывает участок края, который Android выделил для бокового меню. */
+:root[data-xopilot-drawer-edge="true"] .app[data-platform="android"]::before {
+    content: "";
+    position: fixed;
+    left: 1px;
+    top: var(--drawer-edge-mid);
+    width: 6px;
+    height: 32px;
+    transform: translateY(-50%);
+    border-radius: 3px;
+    background: var(--accent);
+    opacity: .55;
+    pointer-events: none;
+    z-index: 4;
+}
+
+.reply-draft {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.reply-preview {
+    display: block;
+    min-width: 0;
+    max-width: 100%;
+    margin-bottom: 4px;
+    padding: 4px 8px;
+    border: 0;
+    border-inline-start: 2px solid currentColor;
+    background: transparent;
+    color: inherit;
+    text-align: start;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* Карточки профиля используют размеры и цвета текущей темы. */
+.dialog-account .dialog-status {
+    display: none;
+}
+
+.dialog-account .account-page {
+    display: grid;
+    gap: 10px;
+    padding-block: 4px;
+    --profile-card-inset: 16px;
+}
+
+.dialog-account :is(.profile-identity, .cloud-account-card, .profile-details, .profile-usage) {
+    margin: 0;
+    padding: 11px var(--profile-card-inset);
+    border: 1px solid var(--line);
+    border-radius: 18px;
+    background: var(--raised);
+}
+
+.dialog-account .profile-section-label,
+.dialog-account .account-cloud-heading h2 {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 650;
+    line-height: 1.35;
+}
+
+.dialog-account .profile-identity {
+    gap: 14px;
+}
+
+.dialog-account .profile-identity .profile-section-label {
+    color: var(--muted);
+    font-size: 12px;
+}
+
+.dialog-account .profile-identity-copy {
+    flex: 1;
+}
+
+.dialog-account .profile-name {
+    max-width: 100%;
+    font-size: 19px;
+    gap: 7px;
+}
+
+.dialog-account .profile-name span:first-child {
+    min-width: 0;
+}
+
+.dialog-account .profile-name .material-icons {
+    color: var(--accent);
+    font-size: 16px;
+    flex-shrink: 0;
+}
+
+.dialog-account .profile-name:hover {
+    color: var(--accent);
+}
+
+.dialog-account .profile-avatar-action .profile-avatar {
+    width: 58px;
+    height: 58px;
+}
+
+.dialog-account .profile-avatar-action:hover .avatar-edit {
+    background: var(--accent);
+    color: var(--surface);
+}
+
+.dialog-account .profile-device-badge {
+    color: var(--muted);
+    font-size: 12px;
+}
+
+.dialog-account .account-cloud-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 6px 12px;
+}
+
+.dialog-account .account-connection {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    border-radius: 999px;
+    padding: 4px 9px;
+    background: var(--surface);
+    color: var(--muted);
+    font-size: 12px;
+}
+
+.dialog-account .account-connection::before {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: currentColor;
+}
+
+.dialog-account .account-connection.connected {
+    color: var(--accent);
+}
+
+.dialog-account .account-local-note,
+.dialog-account .account-cloud-email {
+    margin: 8px 0 0;
+    overflow-wrap: anywhere;
+}
+
+.dialog-account .account-auth-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    margin-top: 12px;
+}
+
+.dialog-account .account-auth-actions .button {
+    min-width: 0;
+    min-height: 42px;
+    padding: 8px 10px;
+    border-radius: 12px;
+    background: var(--surface);
+    text-align: center;
+}
+
+.dialog-account .account-auth-actions .button:hover:not(:disabled) {
+    background: var(--selection);
+}
+
+.dialog-account .google-letter {
+    font-size: 17px;
+    line-height: 1;
+}
+
+.dialog-account .account-register {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    column-gap: 6px;
+    margin-top: 5px;
+    color: var(--muted);
+    font-size: 13px;
+}
+
+.dialog-account .account-register-link {
+    min-height: 36px;
+    padding: 4px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--accent);
+    font: inherit;
+    text-underline-offset: 3px;
+}
+
+.dialog-account .account-register-link:not(:disabled):hover,
+.dialog-account .account-register-link:focus-visible {
+    text-decoration: underline;
+}
+
+.dialog-account .profile-details-values {
+    margin: 8px 0 0;
+}
+
+.dialog-account .profile-details-values > div {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 4px 12px;
+    min-height: 42px;
+}
+
+.dialog-account .profile-details-values > div + div {
+    border-top: 1px solid var(--line);
+}
+
+.dialog-account .profile-details-values dt {
+    color: var(--muted);
+}
+
+.dialog-account .profile-details-values dd {
+    min-width: 0;
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
+.dialog-account .profile-detail-action {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-width: 36px;
+    min-height: 36px;
+    padding: 4px 8px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--surface);
+    color: var(--text);
+    font: inherit;
+}
+
+.dialog-account .profile-detail-action:hover {
+    background: var(--selection);
+}
+
+.dialog-account .profile-detail-action .material-icons {
+    color: var(--accent);
+    font-size: 16px;
+}
+
+.dialog-account .profile-age-row dd {
+    text-align: end;
+}
+
+.dialog-account :is(.profile-age-input, .profile-name-input) {
+    box-sizing: border-box;
+    max-width: 100%;
+    height: 36px;
+    padding: 4px 8px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--surface);
+    color: var(--text);
+    font: inherit;
+}
+
+.dialog-account .profile-age-input {
+    width: 118px;
+    text-align: end;
+    font-variant-numeric: tabular-nums;
+}
+
+.dialog-account .profile-name-input {
+    width: min(100%, 340px);
+    font-size: 19px;
+    font-weight: 600;
+}
+
+.dialog-account :is(.profile-age-input, .profile-name-input):focus {
+    border-color: var(--accent);
+    outline: none;
+}
+
+.dialog-account .profile-age-input::placeholder {
+    color: var(--muted);
+}
+
+.dialog-account :is(.profile-age-note, .profile-name-note) {
+    margin: 4px 0 0;
+    font-size: 12px;
+}
+
+.dialog-account .profile-statistics {
+    margin-top: 10px;
+    gap: 0;
+    align-items: stretch;
+}
+
+.dialog-account .profile-stat {
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    min-width: 0;
+    padding: 4px;
+    border-radius: 0;
+    color: var(--muted);
+    background: transparent;
+    text-align: center;
+    overflow-wrap: anywhere;
+    font-size: 12px;
+}
+
+.dialog-account .profile-stat + .profile-stat {
+    border-left: 1px solid var(--line);
+}
+
+.dialog-account .profile-stat strong {
+    color: var(--text);
+    font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 449px) {
+    .dialog-account .account-page {
+        --profile-card-inset: 12px;
+        gap: 8px;
+    }
+
+    .dialog-account .profile-identity .profile-avatar {
+        width: 44px;
+        height: 44px;
+    }
+
+    .dialog-account .account-auth-actions {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .dialog-account .profile-stat {
+        font-size: 11px;
+    }
+
+    .dialog-account .profile-stat strong {
+        font-size: 14px;
+    }
 }

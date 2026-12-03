@@ -50,7 +50,8 @@ module.exports = async function offline({
     if (section === "Профиль и аккаунт") {
       await click("Изменить имя");
       await input("input.profile-name-input", "UI Test");
-      await click("Сохранить имя");
+      await evaluate("setTimeout(()=>document.querySelector('.dialog-account').focus({preventScroll:true}),0);return true;");
+      await until("return document.querySelector('.profile-name span:first-child')?.textContent==='UI Test';", "Имя не сохранилось при выходе из поля");
       await check(
         "Имя сохранено через Rust",
         "return document.querySelector('.profile-name').textContent.includes('UI Test');",

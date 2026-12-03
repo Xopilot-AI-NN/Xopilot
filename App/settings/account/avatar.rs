@@ -113,7 +113,7 @@ pub fn build_avatar(
             span {
                 class: "avatar-edit",
                 icons::build_icon {
-                    name: if *working.read() { "hourglass_empty" } else { "edit" },
+                    name: if *working.read() { "hourglass_empty" } else { "photo_camera" },
                 }
             }
             input {

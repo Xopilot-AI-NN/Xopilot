@@ -47,6 +47,29 @@ pub struct StoredMessage {
     pub elapsed_seconds: Option<f64>,
 }
 
+impl StoredMessage {
+    /// Префикс отличает ссылку от старых ответов, где поле могло содержать любой текст.
+    pub fn reply_reference(id: i64) -> String {
+        format!("message:{id}")
+    }
+
+    pub fn reply_to_id(&self) -> Option<i64> {
+        self.reply_to
+            .as_deref()?
+            .strip_prefix("message:")?
+            .parse()
+            .ok()
+    }
+
+    pub fn reply_original<'a>(
+        &self,
+        history: &'a [Self],
+    ) -> Option<&'a Self> {
+        let id = self.reply_to_id()?;
+        history.iter().find(|message| message.id == id)
+    }
+}
+
 pub struct Database {
     conn: Connection,
 }
@@ -289,6 +312,81 @@ impl Database {
         Ok(message_id)
     }
 
+    /// Записывает реплику чата и возвращает её без повторной загрузки всей ленты.
+    /// При отправке пользователя заодно очищает сохранённый черновик и задаёт название пустого чата.
+    #[allow(clippy::too_many_arguments)]
+    pub fn append_chat_message(
+        &self,
+        chat_id: i64,
+        role: &str,
+        content: &str,
+        reply_to_id: Option<i64>,
+        attachments: &[(String, String)],
+        elapsed_seconds: Option<f64>,
+        clear_draft: bool,
+    ) -> Result<StoredMessage> {
+        let tx = self.conn.unchecked_transaction()?;
+        let reply_to = if let Some(id) = reply_to_id {
+            let exists: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM messages WHERE chat_id=?1 AND id=?2)",
+                params![chat_id, id],
+                |r| r.get(0),
+            )?;
+            if !exists {
+                return Err(
+                    rusqlite::Error::QueryReturnedNoRows,
+                );
+            }
+            Some(StoredMessage::reply_reference(id))
+        } else {
+            None
+        };
+        let created_at = now();
+        tx.execute(
+            "INSERT INTO messages(chat_id,role,content,reply_to,created_at,elapsed_seconds) VALUES(?1,?2,?3,?4,?5,?6)",
+            params![chat_id, role, content, reply_to, created_at, elapsed_seconds],
+        )?;
+        let id = tx.last_insert_rowid();
+        for (name, path) in attachments {
+            tx.execute(
+                "INSERT INTO message_attachments(message_id,name,path) VALUES(?1,?2,?3)",
+                params![id, name, path],
+            )?;
+        }
+        if role == "user" {
+            let title = if content.trim().is_empty() {
+                attachments
+                    .first()
+                    .map_or("Новый чат", |file| {
+                        file.0.as_str()
+                    })
+            } else {
+                content.trim()
+            };
+            tx.execute(
+                "UPDATE chats SET title=?2 WHERE id=?1 AND NOT EXISTS(SELECT 1 FROM messages WHERE chat_id=?1 AND id<>?3)",
+                params![chat_id, title.chars().take(50).collect::<String>(), id],
+            )?;
+        }
+        if clear_draft {
+            tx.execute(
+                "DELETE FROM settings WHERE key=?1",
+                [format!("draft:{chat_id}")],
+            )?;
+        }
+        tx.commit()?;
+        Ok(StoredMessage {
+            id,
+            role: role.into(),
+            content: content.into(),
+            quote: None,
+            reply_to,
+            attachments: attachments.to_vec(),
+            created_at,
+            elapsed_seconds,
+        })
+    }
+
     /// Правит текст уже отправленного сообщения (редактирование в UI). Цитату/ответ/вложения пока не трогает (известное ограничение, будет расширено при необходимости).
     /// Возвращает Ok(false), если сообщение с таким id не найдено.
     pub fn update_message(
@@ -493,10 +591,23 @@ impl Database {
         header
             .map(|(title, created_at)| {
                 let messages = self.get_messages(chat_id)?;
-                Ok(
-                    serde_json::json!({"title":title,"created_at":created_at,"messages":messages})
-                        .to_string(),
-                )
+                let positions: std::collections::HashMap<_, _> = messages
+                    .iter()
+                    .enumerate()
+                    .map(|(index, message)| (message.id, index))
+                    .collect();
+                let messages: Vec<_> = messages
+                    .iter()
+                    .map(|message| {
+                        let mut value = serde_json::json!(message);
+                        if let Some(id) = message.reply_to_id() {
+                            value["reply_to"] = serde_json::Value::Null;
+                            value["reply_to_index"] = serde_json::json!(positions.get(&id));
+                        }
+                        value
+                    })
+                    .collect();
+                Ok(serde_json::json!({"title":title,"created_at":created_at,"messages":messages}).to_string())
             })
             .transpose()
     }
@@ -551,7 +662,11 @@ impl Database {
                 )?;
                 tx.last_insert_rowid()
             };
-            for m in messages {
+            let mut ids =
+                Vec::with_capacity(messages.len());
+            for (index, m) in
+                messages.into_iter().enumerate()
+            {
                 if m.elapsed_seconds.is_some_and(|v| {
                     !v.is_finite() || v < 0.0
                 }) {
@@ -559,8 +674,28 @@ impl Database {
                         rusqlite::Error::InvalidQuery,
                     );
                 }
-                tx.execute("INSERT INTO messages(chat_id,role,content,quote,reply_to,created_at,elapsed_seconds) VALUES(?1,?2,?3,?4,?5,?6,?7)",params![id,m.role,m.content,m.quote,m.reply_to,m.created_at,m.elapsed_seconds])?;
+                let reply_to = if let Some(position) = value
+                    ["messages"][index]
+                    .get("reply_to_index")
+                {
+                    let target = position
+                        .as_u64()
+                        .and_then(|index| {
+                            usize::try_from(index).ok()
+                        })
+                        .and_then(|index| {
+                            ids.get(index).copied()
+                        });
+                    // Ноль обозначает удалённый оригинал. Чужой локальный ID не переносим.
+                    Some(StoredMessage::reply_reference(
+                        target.unwrap_or(0),
+                    ))
+                } else {
+                    m.reply_to
+                };
+                tx.execute("INSERT INTO messages(chat_id,role,content,quote,reply_to,created_at,elapsed_seconds) VALUES(?1,?2,?3,?4,?5,?6,?7)",params![id,m.role,m.content,m.quote,reply_to,m.created_at,m.elapsed_seconds])?;
                 let mid = tx.last_insert_rowid();
+                ids.push(mid);
                 for (name, path) in m.attachments {
                     tx.execute(
                         "INSERT INTO message_attachments(message_id,name,path) VALUES(?1,?2,?3)",

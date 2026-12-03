@@ -14,7 +14,7 @@ module.exports=async({evaluate,wait,click,input,check,until,screenshot})=>{
  await evaluate("setTimeout(()=>document.querySelector('#reasoning-menu').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true})),0);return true;");await wait(100);
  await input('#chat-prompt','Исходный запрос для уточнения');await click('Отправить сообщение');
  await until("return document.querySelector('button[title=\"Остановить ответ\"]')&&document.querySelector('.message.assistant').innerText.includes('Потоковый ответ');",'Нет потокового ответа');
- await input('#chat-prompt','Уточнение пользователя');await click('Уточнить текущую задачу');
+ await input('#chat-prompt','Уточнение пользователя');await click('Отправить сообщение');
  await until("return !document.querySelector('button[title=\"Остановить ответ\"]');",'Уточнение не завершилось',15000);
  await check('Уточнение текущей задачи сохранено',"return [...document.querySelectorAll('.message.user')].some(x=>x.innerText.includes('Уточнение пользователя'));");
  await check('ИИ учёл уточнение до окончательного ответа',"return document.querySelector('.message.assistant .message-bubble').innerText.includes('Уточнение учтено');");

@@ -45,6 +45,26 @@ pub fn state(store: &Store) -> Result<Option<Value>> {
         .filter(|s| !s.is_empty())
         .map(|_| value.clone()))
 }
+/// Подписка показывается только для активного входа, без догадок о тарифе.
+pub fn subscription_text(account: Option<&Value>) -> &str {
+    match account {
+        None => "Войдите в аккаунт",
+        Some(account) => subscription_name(account).unwrap_or("Неизвестно"),
+    }
+}
+
+fn subscription_name(profile: &Value) -> Option<&str> {
+    profile
+        .get("subscription")?
+        .as_str()
+        .map(str::trim)
+        .filter(|value| {
+            !value.is_empty()
+                && value.chars().count() <= 80
+                && !value.chars().any(char::is_control)
+        })
+}
+
 /// Забывает серверную сессию только на этом устройстве.
 pub fn forget(store: &Store) -> Result<()> {
     store.write(KEY, &Value::Null)
@@ -227,6 +247,11 @@ async fn persist_login(
             object.insert(key.into(), value.clone());
         }
     }
+    // Тариф берём только из /me, а не из ответа с токенами.
+    object.remove("subscription");
+    if let Some(name) = subscription_name(&profile) {
+        object.insert("subscription".into(), name.into());
+    }
     object.insert("endpoint".into(), endpoint.into());
     object.insert("device_name".into(), device().into());
     let expires = object
@@ -400,4 +425,23 @@ pub async fn cancel_google(flow: &GoogleFlow) {
         None,
     )
     .await;
+}
+
+#[cfg(test)]
+mod subscription_tests {
+    use super::{json, subscription_text};
+
+    #[test]
+    fn subscription_requires_account_and_uses_reported_name() {
+        assert_eq!(subscription_text(None), "Войдите в аккаунт");
+        assert_eq!(subscription_text(Some(&json!({}))), "Неизвестно");
+        assert_eq!(
+            subscription_text(Some(&json!({"subscription": ""}))),
+            "Неизвестно"
+        );
+        assert_eq!(
+            subscription_text(Some(&json!({"subscription": " Zephyr Plus "}))),
+            "Zephyr Plus"
+        );
+    }
 }

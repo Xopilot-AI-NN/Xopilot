@@ -27,6 +27,7 @@ run.sh
 /dist/
 *.env
 key.properties
+.codex/
 
 # Прежние локальные окружения и кэш не входят в Rust-приложение.
 /python/

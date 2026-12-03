@@ -34,7 +34,7 @@ pub fn build_chat() -> Element {
         value.workspace_name.clone()
     };
     let streaming = value.streaming.clone();
-    let pending_notes = value.pending_notes.clone();
+    let reply_jump = value.reply_jump;
     let busy = value.busy;
     drop(value);
     use_effect(use_reactive((&active,), move |_| {
@@ -45,6 +45,20 @@ pub fn build_chat() -> Element {
         popup.set(false);
         deleting.set(false);
     }));
+    use_effect(use_reactive(
+        (&reply_jump,),
+        move |(target,)| {
+            if let Some(id) = target {
+                query.set(String::new());
+                searching.set(false);
+                bookmarks_only.set(false);
+                state.write().reply_jump = None;
+                document::eval(&format!(
+                    "requestAnimationFrame(() => requestAnimationFrame(() => document.getElementById('chat-message-{id}')?.scrollIntoView({{block:'center'}})));"
+                ));
+            }
+        },
+    ));
     let needle = query.read().to_lowercase();
     let filtered: Vec<_> = messages
         .iter()
@@ -317,14 +331,6 @@ pub fn build_chat() -> Element {
                     class: "messages",
                     id: "chat-messages",
                     "aria-label": "Сообщения",
-                    for (index,note) in pending_notes.iter().enumerate() {
-                        article {
-                            key: "pending-note-{index}",
-                            class: "message user pending-note",
-                            div {class:"message-bubble", "{note}"}
-                            small {class:"notice", "Уточнение · ожидает безопасного шага"}
-                        }
-                    }
                     if busy {
                         crate::app::shared::components::reply_activity::build_reply_activity {
                             text: streaming,
@@ -333,6 +339,7 @@ pub fn build_chat() -> Element {
                     for item in filtered {
                         div {
                             key: "{item.id}",
+                            id: "chat-message-{item.id}",
                             class: "message-turn",
                             message::build_message {
                                 message: item.clone(),

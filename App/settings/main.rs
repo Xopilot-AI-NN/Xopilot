@@ -60,6 +60,7 @@ pub fn build_settings_dialog() -> Element {
     rsx! {
         dialog::build_dialog {
             title,
+            variant: if selected == Some(0) { "account" } else { "general" },
             settings: true,
             immediate: true,
             back,

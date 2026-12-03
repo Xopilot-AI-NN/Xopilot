@@ -15,6 +15,11 @@ if (document.querySelector('.app')?.dataset.platform === 'android') {
         history.pushState({xopilot: true}, '', location.href);
         dioxus.send({kind: 'back', ...scrolls()});
     });
+
+    installDrawerSwipe(
+        () => dioxus.send({kind: 'open_drawer'}),
+        edge => dioxus.send({kind: 'drawer_edge', edge}),
+    );
 }
 // Снимок прокрутки применяется после первого пакета DOM с загруженной перепиской.
 const restore = () => {

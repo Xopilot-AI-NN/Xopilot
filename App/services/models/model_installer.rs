@@ -22,6 +22,8 @@ pub struct Model {
     pub url: &'static str,
     pub sha256: &'static str,
 }
+// Модели litert чтобы занимали меньше места и работали на слабом оборудовании.
+// А ну и дифицит памяти...
 pub const MODELS: &[Model] = &[
     Model {
         id: "gemma-4-e2b",
@@ -47,6 +49,14 @@ pub const MODELS: &[Model] = &[
         size: "6.88 GB",
         url: "https://huggingface.co/litert-community/gemma-4-12B-it-litert-lm/resolve/main/gemma-4-12B-it.litertlm?download=true",
         sha256: "58fd31b778ca2c21c80d634fb34fc5a89d11d563a38dfd3cbf1b40dbf252a8b6",
+    },
+    Model {
+        id: "gemma4:31b",
+        name: "Gemma 4 31B GPU",
+        filename: "gemma-4-31B-it-gpu.litertlm",
+        size: "19.8 GB",
+        url: "https://huggingface.co/litert-community/gemma-4-31B-it-litert-lm/resolve/main/gemma-4-31B-it-gpu.litertlm?download=true",
+        sha256: "a01a9bc1a569a39a5b872aaf959521af2fefdc234164db9209d24c4d844eed96",
     },
 ];
 /// Находит поддерживаемую модель по ID или имени файла.

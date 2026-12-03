@@ -98,6 +98,11 @@ pub fn build_menu() -> Element {
 #[component]
 pub fn build_menu_overlay() -> Element {
     let mut state = use_context::<Signal<AppState>>();
+    #[cfg(target_os = "android")]
+    let webview = {
+        use dioxus::mobile::wry::WebViewExtAndroid;
+        dioxus::mobile::use_window().webview.handle()
+    };
     let mut query = use_signal(String::new);
     let value = state.read();
     let chats = value.chats.clone();
@@ -107,10 +112,34 @@ pub fn build_menu_overlay() -> Element {
     drop(value);
     use_effect(use_reactive((&open,), move |(open,)| {
         if open {
+            #[cfg(target_os = "android")]
+            {
+                // Убираем фокус с черновика до переноса фокуса в меню.
+                document::eval(concat!(
+                    "document.activeElement?.blur?.();\n",
+                    include_str!(
+                        "../shared/dialog_focus.js"
+                    ),
+                ));
+                crate::app::shared::android_drawer::hide_keyboard(webview);
+            }
+            #[cfg(not(target_os = "android"))]
             document::eval(include_str!(
                 "../shared/dialog_focus.js"
             ));
         } else {
+            #[cfg(target_os = "android")]
+            document::eval(
+                r#"
+                await new Promise(requestAnimationFrame);
+                if (!document.querySelector('[aria-modal="true"]')) {
+                    const menu = [...document.querySelectorAll('button[aria-label="Открыть меню"]')]
+                        .find(button => button.getClientRects().length);
+                    menu?.focus({preventScroll:true});
+                }
+            "#,
+            );
+            #[cfg(not(target_os = "android"))]
             document::eval(
                 "document.getElementById('chat-prompt')?.focus({preventScroll:true});",
             );

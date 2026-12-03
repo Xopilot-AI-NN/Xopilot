@@ -22,7 +22,10 @@ pub struct AppState {
     pub messages: Vec<StoredMessage>,
     pub bookmarks: std::collections::HashSet<i64>,
     pub draft: Draft,
-    pub message_queue: std::collections::VecDeque<Draft>,
+    pub message_queue: std::collections::VecDeque<i64>,
+    pub history_revision: u64,
+    pub reply_jump: Option<i64>,
+    pub changing_chat: bool,
     pub screen: Screen,
     pub sidebar: bool,
     pub theme: String,
@@ -42,7 +45,6 @@ pub struct AppState {
     pub busy: bool,
     pub uploading: bool,
     pub live_active: bool,
-    pub pending_notes: Vec<String>,
     pub streaming: String,
     pub cancelled: Option<CancellationToken>,
     pub error: Option<String>,
@@ -60,22 +62,65 @@ pub struct AppState {
 }
 
 impl AppState {
-    /// Добавил отправку следующего сообщения без блокировки редактора.
-    /// Проверки выполняются до перемещения черновика, чтобы не потерять текст.
-    pub fn enqueue_draft(&mut self) -> Result<()> {
-        if self.draft.text.trim().is_empty()
-            && self.draft.files.is_empty()
+    /// Записываю сообщение сразу. В очереди остаётся только ID для будущей генерации.
+    pub fn enqueue_message(
+        &mut self,
+        draft: &Draft,
+        clear_draft: bool,
+    ) -> Result<()> {
+        if draft.text.trim().is_empty()
+            && draft.files.is_empty()
         {
             return Ok(());
         }
-        self.active.context("Чат не выбран")?;
         anyhow::ensure!(
-            self.message_queue.len() < 20,
-            "В очереди уже 20 сообщений"
+            !self.changing_chat,
+            "Подождите, пока откроется чат"
         );
-        self.message_queue
-            .push_back(std::mem::take(&mut self.draft));
+        let chat = self.active.context("Чат не выбран")?;
+        let store = self
+            .store
+            .as_ref()
+            .context("Хранилище ещё не открыто")?;
+        let message = store.with(|db| {
+            Ok(db.append_chat_message(
+                chat,
+                "user",
+                &draft.text,
+                draft.reply_to,
+                &draft.files,
+                None,
+                clear_draft,
+            )?)
+        })?;
+        self.message_queue.push_back(message.id);
+        self.append_visible(message);
         Ok(())
+    }
+
+    fn append_visible(&mut self, message: StoredMessage) {
+        if let Some(chat) = self
+            .chats
+            .iter_mut()
+            .find(|item| Some(item.id) == self.active)
+        {
+            if chat.count == 0 && message.role == "user" {
+                let title =
+                    if message.content.trim().is_empty() {
+                        message.attachments.first().map_or(
+                            "Новый чат",
+                            |file| file.0.as_str(),
+                        )
+                    } else {
+                        message.content.trim()
+                    };
+                chat.title =
+                    title.chars().take(50).collect();
+            }
+            chat.count += 1;
+        }
+        self.messages.push(message);
+        self.history_revision += 1;
     }
 
     /// Применяет снимок текущего чата к сигналам окна.
@@ -265,6 +310,14 @@ pub async fn refresh(
     requested: Option<i64>,
 ) -> Result<()> {
     let store = store(state)?;
+    let (active, session, revision) = {
+        let value = state.peek();
+        (
+            value.active,
+            value.session_revision,
+            value.history_revision,
+        )
+    };
     let snapshot =
         services::runtime::background(async move {
             let snapshot = services::chat_store::snapshot(
@@ -286,12 +339,26 @@ pub async fn refresh(
         .await?;
     let (snapshot, agent, actions) = snapshot;
     let mut value = state.write();
+    if value.active != active
+        || value.session_revision != session
+    {
+        return Ok(());
+    }
     // Обновление заголовка/истории не должно затирать ещё набираемый текст.
     let draft = (value.active == Some(snapshot.active))
         .then(|| value.draft.clone());
+    // Старый снимок закладок или заголовка не должен заменить только что отправленные реплики.
+    if value.active == Some(snapshot.active)
+        && value.history_revision != revision
+    {
+        value.bookmarks = snapshot.bookmarks;
+        return Ok(());
+    }
     value.apply(snapshot);
     value.agent = agent;
-    value.action_history = actions;
+    if !value.busy {
+        value.action_history = actions;
+    }
     if let Some(draft) = draft {
         value.draft = draft;
     }
@@ -322,6 +389,33 @@ pub async fn persist_draft(
     Ok(())
 }
 
+pub(crate) struct ChatChange(Signal<AppState>);
+
+impl ChatChange {
+    pub(crate) fn begin(
+        mut state: Signal<AppState>,
+    ) -> Result<Self> {
+        anyhow::ensure!(
+            !state.read().busy,
+            "Дождитесь завершения ответа"
+        );
+        anyhow::ensure!(
+            !state.read().changing_chat,
+            "Подождите, пока откроется чат"
+        );
+        state.write().changing_chat = true;
+        Ok(Self(state))
+    }
+}
+
+impl Drop for ChatChange {
+    fn drop(&mut self) {
+        if let Ok(mut value) = self.0.try_write() {
+            value.changing_chat = false;
+        }
+    }
+}
+
 /// Переключает чат после проверки занятости и сбрасывает контекст модели.
 pub async fn switch_chat(
     mut state: Signal<AppState>,
@@ -346,6 +440,7 @@ pub async fn switch_chat(
             "Остановите текущий ответ перед сменой чата"
         );
     }
+    let _change = ChatChange::begin(state)?;
     persist_draft(state).await?;
     services::runtime::blocking(
         services::litert::reset_context,
@@ -382,7 +477,11 @@ pub async fn new_chat(
             "Остановите текущий ответ перед созданием чата"
         );
     }
-    let draft = state.read().draft.clone();
+    let draft = Draft {
+        reply_to: None,
+        ..state.read().draft.clone()
+    };
+    let _change = ChatChange::begin(state)?;
     persist_draft(state).await?;
     services::runtime::blocking(
         services::litert::reset_context,
@@ -428,6 +527,7 @@ pub async fn delete_chat(
             "Остановите текущий ответ перед удалением чата"
         );
     }
+    let _change = ChatChange::begin(state)?;
     let store = store(state)?;
     services::runtime::background(async move {
         store
@@ -445,9 +545,7 @@ pub async fn delete_chat(
     refresh(state, None).await
 }
 
-/// Сохраняет запрос, принимает поток ответа и результаты инструментов, затем обновляет историю.
-/// Добавил очередь сообщений после полного завершения ответа и действий агента.
-/// Новый текст остаётся в редакторе пока предыдущая задача работает.
+/// Enter и кнопка сохраняют реплику одним путём даже во время стриминга.
 pub async fn send(
     mut state: Signal<AppState>,
 ) -> Result<()> {
@@ -455,119 +553,101 @@ pub async fn send(
         !state.read().uploading,
         "Дождитесь чтения вложений"
     );
-    let _ = store(state)?;
-    state.write().enqueue_draft()?;
-    if state.read().busy {
-        return Ok(());
+    {
+        let mut value = state.write();
+        let draft = value.draft.clone();
+        if draft.text.trim().is_empty()
+            && draft.files.is_empty()
+        {
+            return Ok(());
+        }
+        value.enqueue_message(&draft, true)?;
+        value.draft = Draft::default();
     }
-    send_pending(state).await
+    send_pending(state).await.map(|_| ())
 }
 
-/// Live добавляет только расшифрованную реплику. Набранный вручную черновик остаётся в редакторе.
+/// Live отправляет расшифровку, сохраняя набираемый вручную черновик.
 pub async fn send_live(
     mut state: Signal<AppState>,
     text: String,
-) -> Result<()> {
+) -> Result<String> {
     anyhow::ensure!(
         !state.read().busy && !state.read().uploading,
         "Предыдущая задача ещё выполняется"
     );
-    state.write().message_queue.push_back(Draft {
-        text,
-        files: Vec::new(),
-    });
-    send_pending(state).await
+    state.write().enqueue_message(
+        &Draft {
+            text,
+            ..Default::default()
+        },
+        false,
+    )?;
+    Ok(send_pending(state).await?.unwrap_or_default())
 }
 
-/// Одна задача обслуживает очередь, параллельный поток генерации не запускается.
+/// Владелец очереди выбирается до первого await. Следующие отправки только добавляют ID.
 async fn send_pending(
     mut state: Signal<AppState>,
-) -> Result<()> {
+) -> Result<Option<String>> {
+    if state.read().busy
+        || state.read().message_queue.is_empty()
+    {
+        return Ok(None);
+    }
+    state.write().busy = true;
+    let mut first = None;
     loop {
         let next = state.write().message_queue.pop_front();
-        let Some(draft) = next else { break };
-        // При ошибке запрос мог уже попасть в историю. Автоматически его не повторяю.
-        // Следующие сообщения остаются в очереди до явного продолжения.
-        send_one(state, draft).await?;
+        let Some(request_id) = next else { break };
+        let result = send_one(state, request_id).await;
+        if first.is_none() {
+            first = Some(result);
+        } else {
+            report(state, result.map(|_| ()));
+        }
     }
-    Ok(())
+    state.write().busy = false;
+    first.unwrap_or(Ok(None))
 }
 
-/// Выполняет один запрос. Редактор следующего сообщения больше не очищается ответом ИИ.
+/// Выполняю первую реплику с прежним стримингом и инструментами агента.
 async fn send_one(
     mut state: Signal<AppState>,
-    draft: Draft,
-) -> Result<()> {
+    request_id: i64,
+) -> Result<Option<String>> {
     let id =
         state.read().active.context("Чат не выбран")?;
     let store = store(state)?;
-    // Блокируем повторный Enter до первого await.
     let token = CancellationToken::new();
     {
         let mut value = state.write();
-        value.busy = true;
         value.streaming.clear();
         value.cancelled = Some(token.clone());
         value.error = None;
         value.task_completion = None;
     }
     let started = std::time::Instant::now();
-    let worker_store = store.clone();
     let agent_settings = state.read().agent.clone();
     let control = services::agent::Control::default();
-    let recovery_control = control.clone();
-    let _control_lifetime = control.close_on_drop();
     state.write().agent_control = Some(control.clone());
-    let recovery_draft = draft.clone();
-    let prepared = services::runtime::background(async move {
-        tokio::task::spawn_blocking(move || -> Result<_> {
-            let config = services::generation::selected(&worker_store)?;
-            // Необязательное автоизвлечение не должно блокировать отправку сообщения,
-            // например при заполненной памяти или повреждённой старой записи профиля.
-            if let Err(error) = services::user_memory::capture(&worker_store, &draft.text) {
+    let result = async {
+        let history = {
+            let value = state.read();
+            services::reply_series::history_for_request(&value.messages, request_id, &value.message_queue)?
+        };
+        let request = history.last().context("Сообщение отсутствует в истории")?.content.clone();
+        let worker_store = store.clone();
+        let (config, workspace) = services::runtime::blocking(move || {
+            // Ошибка извлечения памяти не должна мешать ответу на сохранённое сообщение.
+            if let Err(error) = services::user_memory::capture(&worker_store, &request) {
                 tracing::warn!("Не удалось автоматически сохранить память: {error}");
             }
-            let workspace = services::workspaces::chat_workspace(&worker_store, id)?;
-            let history = worker_store.with(|db| {
-                let request_id =
-                    db.add_message_full(id, "user", &draft.text, None, None, &draft.files, None)?;
-                let history = db.get_messages(id)?;
-                if history.len() == 1 {
-                    let title = if draft.text.trim().is_empty() {
-                        draft
-                            .files
-                            .first()
-                            .map(|f| f.0.as_str())
-                            .unwrap_or("Новый чат")
-                    } else {
-                        draft.text.trim()
-                    };
-                    db.rename_chat(id, &title.chars().take(50).collect::<String>())?;
-                }
-                Ok((history, request_id))
-            })?;
-            Ok((config, history.0, workspace, history.1))
-        })
-        .await?
-    })
-    .await;
-    if prepared.is_err() {
-        // Если сохранение запроса не началось, возвращаю текст без замены нового черновика.
-        let mut value = state.write();
-        if value.draft.text.is_empty()
-            && value.draft.files.is_empty()
-        {
-            value.draft = recovery_draft;
-        } else {
-            value.message_queue.push_front(recovery_draft);
-        }
-    }
-    let request_identity =
-        prepared.as_ref().ok().map(|(_, _, _, id)| *id);
-    let result = async {
-        let (config, history, workspace, request_id) = prepared?;
-        // Обновляю историю, сохраняя текст следующего сообщения в редакторе.
-        refresh(state, Some(id)).await?;
+            Ok((
+                services::generation::selected(&worker_store)?,
+                services::workspaces::chat_workspace(&worker_store, id)?,
+            ))
+        }).await?;
         // Кодеки WebView работают в UI-контексте. Подготовленные данные
         // кешируются по содержимому и повторно используются из истории.
         services::media::prepare_history(&history, &token).await?;
@@ -589,8 +669,9 @@ async fn send_one(
             control,
             events,
         };
+        let first_config = config.clone();
         let task = services::runtime::runtime().spawn(async move {
-            services::agent_modes::run(config, messages, request_token, tx, context).await
+            services::agent_modes::run(first_config, messages, request_token, tx, context).await
         });
         let (mut text_open, mut events_open) = (true, true);
         while text_open || events_open {
@@ -607,13 +688,7 @@ async fn send_one(
                     match event {
                         Some(services::agent::Event::Text(text)) => state.write().streaming.push_str(&text),
                         Some(services::agent::Event::ResetText) => state.write().streaming.clear(),
-                        Some(services::agent::Event::NotesApplied {messages,notes}) => {
-                            let mut value=state.write();
-                            value.messages=messages;
-                            for note in notes {
-                                if let Some(index)=value.pending_notes.iter().position(|pending|pending==&note){value.pending_notes.remove(index);}
-                            }
-                        },
+                        Some(services::agent::Event::NotesApplied { .. }) => {}
                         Some(services::agent::Event::Deliberation {id,title,text,state:phase}) => {
                             let mut value = state.write();
                             let actions = value.action_history.entry(request_id).or_default();
@@ -674,41 +749,28 @@ async fn send_one(
             services::runtime::blocking(move || services::task_history::save(&store,request_id,&actions)).await?;
         }
         let answer = outcome?;
-        let elapsed = started.elapsed().as_secs_f64();
-        services::runtime::background(async move {
-            store
-                .run(move |db| {
-                    db.add_message_full(id, "ai", &answer, None, None, &[], Some(elapsed))?;
-                    Ok(())
-                })
-                .await
-        })
-        .await?;
-        refresh(state, Some(id)).await?;
-        Ok(())
-    }
-    .await;
-    let unconsumed = recovery_control.take_pending();
-    if !unconsumed.is_empty() {
-        let mut value = state.write();
-        if !value.draft.text.is_empty() {
-            value.draft.text.push('\n');
+        if token.is_cancelled() {
+            return Ok(None);
         }
-        value.draft.text.push_str(&unconsumed.join("\n"));
-    }
+        publish_reply(state, &store, id, &answer, started)?;
+        state.write().agent_control = None;
+        if !state.peek().live_active
+            && let Err(error) = send_follow_ups(state, &store, id, request_id, config, &token).await
+        {
+            tracing::warn!("Не удалось продолжить серию реплик: {error:#}");
+        }
+        Ok(Some(answer))
+    }.await;
     {
         let mut value = state.write();
-        value.busy = false;
         value.cancelled = None;
         value.agent_control = None;
-        value.pending_notes.clear();
         value.agent_progress.clear();
         value.approval = None;
         value.streaming.clear();
         if agent_settings.enabled {
-            let actions = request_identity.and_then(|id| {
-                value.action_history.get(&id)
-            });
+            let actions =
+                value.action_history.get(&request_id);
             let tools_ok = actions.is_none_or(|actions| {
                 actions
                     .iter()
@@ -744,7 +806,11 @@ async fn send_one(
             );
         }
     }
-    if token.is_cancelled() { Ok(()) } else { result }
+    if token.is_cancelled() {
+        Ok(None)
+    } else {
+        result
+    }
 }
 
 /// Отмечает ожидание решения в карточке и однократно отвечает запросу подтверждения.
@@ -768,9 +834,8 @@ pub fn answer_action(
 }
 
 /// Отменяет активную генерацию и выполняемые инструменты через общий токен.
-pub fn cancel(mut state: Signal<AppState>) {
-    // Остановка отменяет также очередь, чтобы задачи не запускались неожиданно.
-    state.write().message_queue.clear();
+pub fn cancel(state: Signal<AppState>) {
+    // Отмена останавливает текущую серию. Другие отправленные сообщения ждут своей очереди.
     if let Some(token) = &state.read().cancelled {
         token.cancel();
     }
@@ -807,22 +872,136 @@ pub async fn export_chat(
     Ok(())
 }
 
-/// Добавил второй способ отправки: уточнение действующей задачи на ближайшем безопасном шаге.
-pub fn steer(mut state: Signal<AppState>) -> Result<()> {
-    let mut value = state.write();
-    anyhow::ensure!(value.busy, "Нет выполняющейся задачи");
+/// Публикую реплику одним обновлением: поток исчезает вместе с появлением постоянного пузырька.
+fn publish_reply(
+    mut state: Signal<AppState>,
+    store: &Store,
+    chat: i64,
+    answer: &str,
+    started: std::time::Instant,
+) -> Result<()> {
     anyhow::ensure!(
-        value.draft.files.is_empty(),
-        "Вложения отправляются отдельным сообщением в очередь"
+        !answer.trim().is_empty(),
+        "Модель вернула пустой ответ"
     );
-    let control = value
-        .agent_control
-        .as_ref()
-        .context("Задача ещё подготавливается")?;
-    control.submit(&value.draft.text)?;
-    let note = value.draft.text.clone();
-    value.pending_notes.push(note);
-    value.draft.text.clear();
-    value.notice=Some("Уточнение принято. ИИ учтёт его на ближайшем безопасном шаге".into());
+    let message = store.with(|db| {
+        Ok(db.append_chat_message(
+            chat,
+            "ai",
+            answer,
+            None,
+            &[],
+            Some(started.elapsed().as_secs_f64()),
+            false,
+        )?)
+    })?;
+    let mut value = state.write();
+    value.append_visible(message);
+    value.streaming.clear();
+    Ok(())
+}
+
+/// Черновик второй и третьей реплики не стримится в историю. Если во время генерации
+/// пришла новая реплика, передаю модели свежую ленту и прошу сверить черновик.
+async fn send_follow_ups(
+    mut state: Signal<AppState>,
+    store: &Store,
+    chat: i64,
+    request_id: i64,
+    config: services::generation::Configuration,
+    token: &CancellationToken,
+) -> Result<()> {
+    use services::reply_series::{
+        self, MAX_PENDING, MAX_REPLIES, MAX_REVISIONS,
+    };
+    for _ in 1..MAX_REPLIES {
+        let started = std::time::Instant::now();
+        let mut draft = None;
+        let mut published = false;
+        for _ in 0..MAX_REVISIONS {
+            if token.is_cancelled() {
+                return Ok(());
+            }
+            let (revision, history, pending) = {
+                let value = state.read();
+                (
+                    value.history_revision,
+                    value.messages.clone(),
+                    value
+                        .message_queue
+                        .iter()
+                        .copied()
+                        .collect::<Vec<_>>(),
+                )
+            };
+            // При большой очереди обрабатываем запросы по порядку, без короткого обзора всех тем.
+            if pending.len() > MAX_PENDING {
+                return Ok(());
+            }
+            let allowed = history
+                .iter()
+                .filter(|message| {
+                    pending.contains(&message.id)
+                        && reply_series::can_cover(message)
+                })
+                .map(|message| message.id)
+                .collect::<Vec<_>>();
+            let messages = reply_series::prompt(
+                &history,
+                request_id,
+                &pending,
+                draft.as_ref(),
+            );
+            let (tx, _) =
+                tokio::sync::mpsc::unbounded_channel();
+            let config = config.clone();
+            let request_token = token.clone();
+            let output =
+                services::runtime::background(async move {
+                    services::generation::reply(
+                        config,
+                        messages,
+                        request_token,
+                        tx,
+                    )
+                    .await
+                })
+                .await?;
+            draft = reply_series::decide(
+                &output, draft, &allowed,
+            )?;
+            if token.is_cancelled() {
+                return Ok(());
+            }
+            // От проверки до записи нет await: обработчик отправки не может вмешаться
+            // между публикацией ответа и снятием отвеченных уточнений с очереди.
+            if state.peek().history_revision != revision {
+                continue;
+            }
+            let Some(answer) = draft else { return Ok(()) };
+            if history.iter().any(|message| {
+                message.role == "ai"
+                    && message.content.trim() == answer.text
+            }) {
+                return Ok(());
+            }
+            publish_reply(
+                state,
+                store,
+                chat,
+                &answer.text,
+                started,
+            )?;
+            state
+                .write()
+                .message_queue
+                .retain(|id| !answer.covered.contains(id));
+            published = true;
+            break;
+        }
+        if !published {
+            break;
+        }
+    }
     Ok(())
 }

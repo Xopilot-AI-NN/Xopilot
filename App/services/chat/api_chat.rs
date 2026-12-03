@@ -135,8 +135,19 @@ pub fn build_messages(
         if let Some(quote) = &message.quote {
             text.push_str(&format!("\nЦитата:\n{quote}"));
         }
-        if let Some(reply) = &message.reply_to {
-            text.push_str(&format!("\nОтвет на:\n{reply}"));
+        if let Some(original) =
+            message.reply_original(history)
+        {
+            text.push_str(&format!(
+                "\nОтвет на сообщение:\n{}",
+                original.content
+            ));
+        } else if let Some(reply) = &message.reply_to {
+            if message.reply_to_id().is_none() {
+                text.push_str(&format!(
+                    "\nОтвет на:\n{reply}"
+                ));
+            }
         }
         for note in parts.text_notes {
             text.push('\n');
@@ -229,6 +240,71 @@ fn decode_line(
     Ok((delta.as_str().map(str::to_owned), false))
 }
 
+fn is_google_ai_studio(url: &reqwest::Url) -> bool {
+    url.host_str()
+        == Some("generativelanguage.googleapis.com")
+        && matches!(
+            url.path(),
+            "/v1beta/openai/chat/completions"
+                | "/v1/openai/chat/completions"
+        )
+}
+
+fn retry_delay(
+    headers: &reqwest::header::HeaderMap,
+    backoff: u64,
+) -> Option<Duration> {
+    let seconds =
+        match headers.get(reqwest::header::RETRY_AFTER) {
+            None => backoff,
+            // Не повторяем раньше указанного времени. HTTP-дата не сокращает паузу до backoff.
+            Some(value) => value
+                .to_str()
+                .ok()?
+                .parse::<u64>()
+                .ok()?
+                .max(backoff),
+        };
+    (seconds <= 10).then(|| Duration::from_secs(seconds))
+}
+
+async fn send_request(
+    client: &reqwest::Client,
+    request: reqwest::Request,
+    retry_google_503: bool,
+    cancelled: &CancellationToken,
+) -> Result<reqwest::Response> {
+    let mut backoffs = [1, 2].into_iter();
+    loop {
+        let response = tokio::select! {
+            biased;
+            _ = cancelled.cancelled() => bail!("Запрос отменён"),
+            response = client.execute(request.try_clone().context("Не удалось подготовить запрос API")?) =>
+                response.context("Не удалось подключиться к API")?,
+        };
+        if !retry_google_503
+            || response.status()
+                != reqwest::StatusCode::SERVICE_UNAVAILABLE
+        {
+            return Ok(response);
+        }
+        let Some(delay) =
+            backoffs.next().and_then(|backoff| {
+                retry_delay(response.headers(), backoff)
+            })
+        else {
+            return Ok(response);
+        };
+        // Повторяем только явный HTTP 503, пока поток ответа ещё не начался.
+        drop(response);
+        tokio::select! {
+            biased;
+            _ = cancelled.cancelled() => bail!("Запрос отменён"),
+            _ = tokio::time::sleep(delay) => {},
+        }
+    }
+}
+
 /// Принимает поток Chat Completions с отменой и сетевыми таймаутами.
 pub async fn generate_reply(
     config: ApiConfig,
@@ -249,11 +325,20 @@ pub async fn generate_reply(
     if !config.key.is_empty() {
         request = request.bearer_auth(&config.key);
     }
-    let response = tokio::select! {
-        _ = cancelled.cancelled() => bail!("Запрос отменён"),
-        response = request.send() => response.context("Не удалось подключиться к API")?,
-    };
+    let request = request.build()?;
+    let google = is_google_ai_studio(request.url());
+    let response =
+        send_request(&client, request, google, &cancelled)
+            .await?;
     let status = response.status();
+    if google
+        && status
+            == reqwest::StatusCode::SERVICE_UNAVAILABLE
+    {
+        bail!(
+            "Google AI Studio вернул HTTP 503: сервис или выбранная модель временно недоступны. Попробуйте позже или выберите другую модель в настройках API."
+        );
+    }
     ensure!(
         status.is_success(),
         "API вернул HTTP {}. Проверьте модель, адрес и доступ к провайдеру.",
@@ -360,6 +445,103 @@ mod tests {
             .is_ok()
         );
     }
+    #[test]
+    fn retry_is_scoped_to_google_and_respects_retry_after()
+    {
+        let google = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
+        assert!(is_google_ai_studio(
+            &google.parse().unwrap()
+        ));
+        let other = google.replace(
+            "googleapis.com",
+            "googleapis.com.example.org",
+        );
+        assert!(!is_google_ai_studio(
+            &other.parse().unwrap()
+        ));
+
+        let mut headers = reqwest::header::HeaderMap::new();
+        assert_eq!(
+            retry_delay(&headers, 1),
+            Some(Duration::from_secs(1))
+        );
+        headers.insert(
+            reqwest::header::RETRY_AFTER,
+            "5".parse().unwrap(),
+        );
+        assert_eq!(
+            retry_delay(&headers, 2),
+            Some(Duration::from_secs(5))
+        );
+        headers.insert(
+            reqwest::header::RETRY_AFTER,
+            "60".parse().unwrap(),
+        );
+        assert_eq!(retry_delay(&headers, 2), None);
+    }
+
+    #[tokio::test]
+    async fn temporary_503_is_retried_before_streaming() {
+        use tokio::io::{
+            AsyncBufReadExt, AsyncWriteExt, BufReader,
+        };
+
+        let server =
+            tokio::net::TcpListener::bind("127.0.0.1:0")
+                .await
+                .unwrap();
+        let url = format!(
+            "http://{}/chat/completions",
+            server.local_addr().unwrap()
+        );
+        let mock = tokio::spawn(async move {
+            for status in [
+                "503 Service Unavailable",
+                "503 Service Unavailable",
+                "200 OK",
+            ] {
+                let (socket, _) =
+                    server.accept().await.unwrap();
+                let mut socket = BufReader::new(socket);
+                loop {
+                    let mut line = String::new();
+                    assert_ne!(
+                        socket
+                            .read_line(&mut line)
+                            .await
+                            .unwrap(),
+                        0
+                    );
+                    if line == "\r\n" {
+                        break;
+                    }
+                }
+                socket.get_mut().write_all(format!(
+                    "HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                ).as_bytes()).await.unwrap();
+            }
+        });
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(5))
+            .build()
+            .unwrap();
+        let request = client.post(url).build().unwrap();
+        let response = send_request(
+            &client,
+            request,
+            true,
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            response.status(),
+            reqwest::StatusCode::OK
+        );
+        mock.await.unwrap();
+    }
+
     /// Проверяет разбор фрагментированного UTF-8 и переводов CRLF в SSE.
     #[test]
     fn stream_survives_fragmented_unicode_and_crlf() {

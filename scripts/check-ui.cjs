@@ -7,6 +7,7 @@ const path = require('node:path');
 const net = require('node:net');
 const http = require('node:http');
 const assert = require('node:assert/strict');
+const replySeries = require('./ui/reply_series.cjs');
 const {spawn, execFileSync} = require('node:child_process');
 const repository = path.resolve(__dirname, '..');
 const root = fs.mkdtempSync('/tmp/xopilot-ui-check-');
@@ -101,7 +102,7 @@ async function start() {
         try{await evaluate('return document.readyState;');break;}
         catch(error){if(attempt>=100||child.exitCode!==null||child.signalCode!==null||!['ENOENT','ECONNREFUSED'].includes(error.code))throw error;await wait(50);}
     }
-    await until("return !!document.querySelector('#chat-prompt');", 'История не открылась');
+    await until("return !!document.querySelector('.app[data-ready=true] #chat-prompt');", 'История не открылась');
     if (process.env.NIRI_SOCKET) {
         const windows = JSON.parse(execFileSync('niri', ['msg', '--json', 'windows']));
         windowId = windows.find(w => w.pid === child.pid)?.id;
@@ -128,6 +129,7 @@ const server = http.createServer(async (request, response) => {
     const message=JSON.parse(body);
     const system=message.messages[0]?.content || '';
     const jsonReply=content=>{response.writeHead(200,{'Content-Type':'application/json'});response.end(JSON.stringify({choices:[{message:{content}}]}));};
+    if(await replySeries.mock(system,message.messages,jsonReply))return;
     if(system.includes('Give a short public work plan')){await wait(120);jsonReply('Проверю данные, составлю план и сверю результат.');return;}
     if(system.includes('research specialist')){
         const read=message.messages.some(m=>m.role==='assistant'&&String(m.content).includes('list_canvases'));
@@ -156,6 +158,22 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
 (async () => {
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     await start();
+    if (process.env.XOPILOT_PROFILE_TEST_ONLY) {
+        await click('Настройки'); await click('Персонализация');
+        await click('Тема оформления'); await click('Лес'); await close();
+        await require('./check-ui-features.cjs').profile({evaluate,wait,click,input,close,check,until,resize,requests,screenshot});
+        console.log(`${results.length} проверок профиля пройдено. Артефакты: ${root}`);
+        return;
+    }
+    if (process.env.XOPILOT_CHAT_TEST_ONLY) {
+        await click('Выбор модели'); await click('Подключить API');
+        await input('.dialog input[placeholder="https://example.com/v1"]', `http://127.0.0.1:${server.address().port}/v1`);
+        await input('.dialog input[placeholder="Идентификатор из каталога провайдера"]', 'interface-test');
+        await click('Сохранить модель'); await close(); await close();
+        await replySeries.run({evaluate,wait,click,input,check,until,start,stop,requests});
+        console.log('Сценарии серии реплик пройдены');
+        return;
+    }
     await input('#chat-prompt', 'Черновик первого чата');
     await click('Открыть меню');
     await check('Выдвижное меню принимает клики и получает фокус', "return !document.querySelector('.drawer-layer').inert && document.activeElement.classList.contains('drawer');");
@@ -168,10 +186,8 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
         if (section === 'Профиль и аккаунт') {
             await click('Изменить имя');
             await input('input.profile-name-input', 'Имя UI-проверки');
-            await click('Назад к настройкам');
-            await check('Несохранённый профиль защищён при возврате', "return document.querySelector('[role=alertdialog]')?.contains(document.activeElement);");
-            await click('Остаться');
-            await click('Сохранить имя');
+            await evaluate("setTimeout(()=>document.querySelector('.dialog-account').focus({preventScroll:true}),0);return true;");
+            await until("return document.querySelector('.profile-name span:first-child')?.textContent==='Имя UI-проверки';", 'Ник не сохранился при выходе из поля');
         }
         if (section === 'Модели') {
             await check('Скачивание расположено справа внутри карточки модели', "return [...document.querySelectorAll('.model-card')].every(card=>{const row=card.getBoundingClientRect(),button=card.querySelector('button').getBoundingClientRect();return button.right<=row.right&&button.left>row.left+row.width/2&&button.top>=row.top&&button.bottom<=row.bottom;});");
@@ -265,7 +281,8 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
     await check('Ответ отображается по мере получения SSE', "return !!document.querySelector('button[title="+JSON.stringify('Остановить ответ')+"]') && document.querySelector('.message.assistant').innerText.includes('Потоковый ответ');");
     await check('Можно писать пока ИИ отвечает', "return !document.querySelector('#chat-prompt').disabled;");
     await input('#chat-prompt', 'Следующий запрос из очереди');
-    await click('Отправить после завершения задачи');
+    await click('Отправить сообщение');
+    await check('Сообщение из очереди сразу видно в истории', "return [...document.querySelectorAll('.message-turn .user .message-bubble')].some(x=>x.innerText==='Следующий запрос из очереди');");
     await input('#chat-prompt', 'Новый черновик во время ответа');
     await until("return !document.querySelector('button[title="+JSON.stringify('Остановить ответ')+"]');", 'Ответ не завершился');
     await check('Ответы не стирают новый черновик', "return document.querySelector('#chat-prompt').value === 'Новый черновик во время ответа';");
@@ -314,9 +331,11 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
         await wait(300);
         execFileSync('niri', ['msg', 'action', 'screenshot-window', '--id', String(windowId), '--path', path.join(root, 'mobile-drawer.png')]);
         await click('Настройки'); await click('Профиль и аккаунт');
-        await click('Изменить имя'); await input('input.profile-name-input', 'Несохранённое имя'); await close();
-        execFileSync('niri', ['msg', 'action', 'screenshot-window', '--id', String(windowId), '--path', path.join(root, 'mobile-unsaved.png')]);
-        await click('Остаться'); await click('Сохранить имя'); await close();
+        await click('Изменить имя'); await input('input.profile-name-input', 'Имя на узком экране');
+        screenshot('mobile-profile-name');
+        await evaluate("setTimeout(()=>document.querySelector('.dialog-account').focus({preventScroll:true}),0);return true;");
+        await until("return document.querySelector('.profile-name span:first-child')?.textContent==='Имя на узком экране';", 'Ник не сохранился в узком окне');
+        await close();
         resize(1000); await wait(350);
         await click('Поиск, закладки и экспорт'); await click('Закладки');
         execFileSync('niri', ['msg', 'action', 'screenshot-window', '--id', String(windowId), '--path', path.join(root, 'desktop-empty-bookmarks.png')]);
@@ -325,7 +344,11 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
     // Общие с APK сценарии выполняются тем же модулем, без второй реализации проверок.
     await close().catch(()=>{});
     await require('./ui/offline.cjs')(require('./ui/client.cjs')(evaluate,results));
-    if(!process.env.XOPILOT_TEST_MODEL) await require('./ui/agent_modes.cjs')({evaluate,wait,click,input,check,until,screenshot});
+    if(!process.env.XOPILOT_TEST_MODEL) {
+        await require('./ui/agent_modes.cjs')({evaluate,wait,click,input,check,until,screenshot});
+        await click('Открыть меню'); await click('Новый чат');
+        await replySeries.run({evaluate,wait,click,input,check,until,start,stop,requests});
+    }
     fs.writeFileSync(path.join(root, 'result.json'), JSON.stringify({checks:results, httpRequests:requests.length, viewportWidths:windowId?[1000,390]:[1060], platform:'Linux WebKitGTK; Android device not tested'}, null, 2));
     console.log(`${results.length} проверок пройдено. Артефакты: ${root}`);
 })().catch(async error => {

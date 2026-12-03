@@ -35,11 +35,17 @@ pub fn build_cloud_card(
     rsx! {
         section {
             class: "cloud-account-card",
-            if let Some(account) = session.read().as_ref() {
-                h2 {
-                    "Аккаунт Xopilot"
+            div {
+                class: "account-cloud-heading",
+                h2 { "Аккаунт Xopilot" }
+                span {
+                    class: if session.read().is_some() { "account-connection connected" } else { "account-connection" },
+                    if session.read().is_some() { "Подключён" } else { "Не подключён" }
                 }
+            }
+            if let Some(account) = session.read().as_ref() {
                 p {
+                    class: "account-cloud-email",
                     {account["email"].as_str().unwrap_or_default()}
                 }
                 p {
@@ -51,6 +57,8 @@ pub fn build_cloud_card(
                     onclick: move |_| {
                         let result = state::store(state).and_then(|s| cloud::forget(&s));
                         if result.is_ok() {
+                            mode.set(String::new());
+                            message.set(String::new());
                             session.set(None);
                             onchange.call(());
                         }
@@ -59,17 +67,15 @@ pub fn build_cloud_card(
                     "Выйти на этом устройстве"
                 }
             } else {
-                h2 {
-                    "Аккаунт Xopilot"
-                }
                 p {
-                    class: "notice",
-                    "Войдите для подключения аккаунта. Для работы без сервера вход не требуется."
+                    class: "notice account-local-note",
+                    "Для локальной работы вход не нужен."
                 }
                 div {
                     class: "account-auth-actions",
                     button {
                         class: "button google-signin",
+                        r#type: "button",
                         disabled: *busy.read(),
                         onclick: move |_| {
                             busy.set(true);
@@ -132,13 +138,14 @@ pub fn build_cloud_card(
                         },
                         span {
                             class: "google-letter",
+                            "aria-hidden": "true",
                             "G"
                         }
-                        "Продолжить с Google"
+                        "Войти через Google"
                     }
                     button {
                         class: "button",
-                        style: "margin-left: auto;",
+                        r#type: "button",
                         disabled: *busy.read(),
                         onclick: move |_| {
                             mode.set("login".into());
@@ -146,14 +153,21 @@ pub fn build_cloud_card(
                         },
                         "Войти по почте"
                     }
-                    button {
-                        class: "button",
-                        disabled: *busy.read(),
-                        onclick: move |_| {
-                            mode.set("register".into());
-                            message.set(String::new());
-                        },
-                        "Регистрация"
+                }
+                if matches!(mode.read().as_str(), "" | "login") {
+                    div {
+                        class: "account-register",
+                        span { "Нет аккаунта?" }
+                        button {
+                            class: "account-register-link",
+                            r#type: "button",
+                            disabled: *busy.read(),
+                            onclick: move |_| {
+                                mode.set("register".into());
+                                message.set(String::new());
+                            },
+                            "Создать аккаунт"
+                        }
                     }
                 }
                 if !mode.read().is_empty() {
@@ -225,6 +239,7 @@ pub fn build_cloud_card(
                                 "Имя"
                                 input {
                                     value: "{username}",
+                                    autofocus: true,
                                     maxlength: 50,
                                     required: true,
                                     oninput: move |e| username.set(e.value()),
@@ -237,6 +252,7 @@ pub fn build_cloud_card(
                                 "Код из письма"
                                 input {
                                     value: "{code}",
+                                    autofocus: true,
                                     inputmode: "numeric",
                                     maxlength: 6,
                                     required: true,
@@ -251,6 +267,7 @@ pub fn build_cloud_card(
                                     r#type: "email",
                                     value: "{email}",
                                     autocomplete: "email",
+                                    autofocus: mode.read().as_str() == "login",
                                     required: true,
                                     oninput: move |e| email.set(e.value()),
                                 }
@@ -309,10 +326,6 @@ pub fn build_cloud_card(
                             }
                         }
                     }
-                }
-                p {
-                    class: "notice",
-                    "Google, вход по почте и регистрация требуют работающего сервера."
                 }
             }
             if !message.read().is_empty() {

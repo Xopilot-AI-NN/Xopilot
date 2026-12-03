@@ -25,7 +25,7 @@ case "${1:-quick}" in
     ;;
   bridges)
     node scripts/check-mobile-bridges.cjs
-    node --test scripts/check-voice.cjs scripts/check-speech.cjs
+    node --test scripts/check-voice.cjs scripts/check-speech.cjs scripts/check-drawer-swipe.cjs scripts/check-mobile-viewport.cjs
     ;;
   flowmap)
     node --test tools/flowmap/model.test.cjs

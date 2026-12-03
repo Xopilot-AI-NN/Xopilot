@@ -38,6 +38,7 @@ pub fn build_overlay() -> Element {
             rsx! {
                 dialog::build_dialog {
                     title: "Профиль и аккаунт",
+                    variant: "account",
                     settings: true,
                     immediate: true,
                     back: Some(EventHandler::new(move |_| state::dismiss(state))),

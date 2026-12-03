@@ -27,6 +27,7 @@ fn chat_and_draft_keep_their_identity_after_reloading() {
         .with(|db| chat_store::load(db, None))
         .unwrap();
     let draft = Draft {
+        reply_to: None,
         text: "Несохранённая идея".into(),
         files: vec![(
             "note.md".into(),

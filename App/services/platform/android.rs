@@ -91,6 +91,8 @@ pub struct WindowInsets {
     pub right: i32,
     pub bottom: i32,
     pub left: i32,
+    pub gesture_left: i32,
+    pub ime_visible: Option<bool>,
 }
 
 /// Читает реальные системные отступы окна; не подменяет их фиксированными dp.
@@ -130,7 +132,44 @@ pub fn window_insets() -> Result<Option<WindowInsets>> {
                 jni_sig!("I"),
             )?
             .i()?;
+        // API 29 первым сообщает, какую часть окна занимает системный жест «Назад».
+        let gesture_left = if sdk >= 29 {
+            let gestures = env
+                .call_method(
+                    &insets,
+                    jni_str!("getSystemGestureInsets"),
+                    jni_sig!("()Landroid/graphics/Insets;"),
+                    &[],
+                )?
+                .l()?;
+            env.get_field(
+                &gestures,
+                jni_str!("left"),
+                jni_sig!("I"),
+            )?
+            .i()?
+        } else {
+            0
+        };
         if sdk >= 30 {
+            let ime = env
+                .call_static_method(
+                    jni_str!(
+                        "android/view/WindowInsets$Type"
+                    ),
+                    jni_str!("ime"),
+                    jni_sig!("()I"),
+                    &[],
+                )?
+                .i()?;
+            let ime_visible = env
+                .call_method(
+                    &insets,
+                    jni_str!("isVisible"),
+                    jni_sig!("(I)Z"),
+                    &[JValue::Int(ime)],
+                )?
+                .z()?;
             let bars = env
                 .call_static_method(
                     jni_str!(
@@ -190,6 +229,8 @@ pub fn window_insets() -> Result<Option<WindowInsets>> {
                         jni_sig!("I"),
                     )?
                     .i()?,
+                gesture_left,
+                ime_visible: Some(ime_visible),
             }))
         } else {
             // API 26–29: стабильные отступы исключают высоту клавиатуры.
@@ -226,6 +267,8 @@ pub fn window_insets() -> Result<Option<WindowInsets>> {
                         &[],
                     )?
                     .i()?,
+                gesture_left,
+                ime_visible: None,
             }))
         }
     })

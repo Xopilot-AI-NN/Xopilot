@@ -45,10 +45,24 @@ async fn persist(state: Signal<AppState>) {
 #[derive(serde::Deserialize)]
 struct LifecycleEvent {
     kind: String,
+    #[cfg(target_os = "android")]
+    edge: Option<super::android_drawer::Edge>,
     #[serde(default)]
     scrolls: std::collections::HashMap<String, f64>,
     #[serde(default)]
     chat_scroll: f64,
+}
+
+/// Меню можно открывать жестом только в готовом чате без перекрывающих окон.
+#[cfg(target_os = "android")]
+fn can_open_drawer(value: &AppState) -> bool {
+    value.ready
+        && value.store.is_some()
+        && value.screen == Screen::Chat
+        && !value.sidebar
+        && value.approval.is_none()
+        && value.pending_screen.is_none()
+        && value.pending_section.is_none()
 }
 
 /// Фиксирует навигацию при изменении и немедленно при уходе приложения в фон.
@@ -57,6 +71,11 @@ struct LifecycleEvent {
 #[component]
 pub fn build_session_lifecycle() -> Element {
     let mut state = use_context::<Signal<AppState>>();
+    #[cfg(target_os = "android")]
+    let webview = {
+        use dioxus::mobile::wry::WebViewExtAndroid;
+        dioxus::mobile::use_window().webview.handle()
+    };
     let navigation = use_memo(move || {
         let value = state.read();
         (value.ready, snapshot(&value))
@@ -79,12 +98,32 @@ pub fn build_session_lifecycle() -> Element {
         }
     });
     use_future(move || async move {
-        let mut bridge = document::eval(include_str!(
-            "session_lifecycle.js"
+        let mut bridge = document::eval(concat!(
+            include_str!("../menu/drawer_swipe.js"),
+            "\n",
+            include_str!("session_lifecycle.js"),
         ));
         while let Ok(event) =
             bridge.recv::<LifecycleEvent>().await
         {
+            if event.kind == "drawer_edge" {
+                #[cfg(target_os = "android")]
+                super::android_drawer::set_edge(
+                    webview,
+                    event.edge.filter(|_| {
+                        can_open_drawer(&state.peek())
+                    }),
+                );
+                continue;
+            }
+            if event.kind == "open_drawer" {
+                #[cfg(target_os = "android")]
+                if can_open_drawer(&state.peek()) {
+                    state.write().sidebar = true;
+                }
+                // У жеста нет снимка прокрутки. Оставляем текущую позицию чата.
+                continue;
+            }
             {
                 let mut value = state.write();
                 value.session_scrolls = event.scrolls;

@@ -1,74 +1,289 @@
-// Добавил проверки очереди и сохранения нового черновика во время ответа.
+use advanced_xopilot::db::Database;
 use xopilot::{
-    app::state::AppState, services::drafts::Draft,
+    app::state::AppState,
+    services::{db::Store, drafts::Draft, reply_series},
 };
 
-/// Очередь хранит текст и вложения в порядке отправки. Новый ввод остаётся отдельным.
+fn open_chat() -> (tempfile::TempDir, AppState) {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open(
+        dir.path().join("chat.db"),
+        &"c".repeat(64),
+    )
+    .unwrap();
+    let id = db.create_chat("Новый чат").unwrap();
+    (
+        dir,
+        AppState {
+            store: Some(Store::new(db)),
+            active: Some(id),
+            busy: true,
+            ..Default::default()
+        },
+    )
+}
+
 #[test]
-fn keeps_next_draft_separate_from_running_request() {
-    let mut state = AppState {
-        active: Some(1),
-        busy: true,
-        ..Default::default()
-    };
-    state.draft = Draft {
+fn accepts_while_busy_and_persists_ids_text_and_attachments()
+ {
+    let (_dir, mut state) = open_chat();
+    let chat = state.active.unwrap();
+    let draft = Draft {
         text: "Первое".into(),
         files: vec![(
             "фото.png".into(),
             "/tmp/photo.png".into(),
         )],
+        reply_to: None,
     };
-    state.enqueue_draft().unwrap();
-    state.draft.text = "Второе".into();
-    state.enqueue_draft().unwrap();
-    state.draft.text = "Ещё печатаю".into();
-    assert_eq!(
-        state
-            .message_queue
-            .pop_front()
-            .unwrap()
-            .files
-            .len(),
-        1
-    );
-    assert_eq!(
-        state.message_queue.pop_front().unwrap().text,
-        "Второе"
-    );
-    assert_eq!(state.draft.text, "Ещё печатаю");
+    state.enqueue_message(&draft, true).unwrap();
+    let first = state.message_queue[0];
+    state
+        .enqueue_message(
+            &Draft {
+                text: "Второе".into(),
+                reply_to: Some(first),
+                ..Default::default()
+            },
+            true,
+        )
+        .unwrap();
     assert!(state.busy);
+    let history = state
+        .store
+        .as_ref()
+        .unwrap()
+        .with(|db| Ok(db.get_messages(chat)?))
+        .unwrap();
+    assert_eq!(history, state.messages);
+    assert_eq!(history[0].attachments, draft.files);
+    assert_eq!(history[1].content, "Второе");
+    assert_eq!(history[1].reply_to_id(), Some(first));
+    assert_eq!(
+        history[1].reply_original(&history),
+        Some(&history[0])
+    );
+    assert_eq!(state.message_queue[1], history[1].id);
+    let request = reply_series::history_for_request(
+        &history,
+        first,
+        &state
+            .message_queue
+            .iter()
+            .skip(1)
+            .copied()
+            .collect(),
+    )
+    .unwrap();
+    assert_eq!(request, vec![history[0].clone()]);
 }
 
-/// Переполненная очередь и отсутствие чата не удаляют набранное сообщение.
 #[test]
-fn rejected_request_keeps_draft() {
-    let mut state = AppState::default();
-    state.draft.text = "Сохранить текст".into();
-    assert!(state.enqueue_draft().is_err());
-    assert_eq!(state.draft.text, "Сохранить текст");
-    state.active = Some(1);
-    for _ in 0..20 {
-        state.message_queue.push_back(Draft::default());
-    }
-    assert!(state.enqueue_draft().is_err());
-    assert_eq!(state.draft.text, "Сохранить текст");
-    assert_eq!(state.message_queue.len(), 20);
-}
-
-/// Пустой Enter не создаёт задачи, но вложение без текста можно отправить.
-#[test]
-fn accepts_attachment_without_text() {
-    let mut state = AppState {
-        active: Some(1),
+fn rejection_leaves_local_draft_and_no_message() {
+    let (_dir, mut state) = open_chat();
+    state.draft = Draft {
+        text: "Сохранить текст".into(),
+        reply_to: Some(999),
         ..Default::default()
     };
-    state.enqueue_draft().unwrap();
+    assert!(
+        state
+            .enqueue_message(&state.draft.clone(), true)
+            .is_err()
+    );
+    assert_eq!(state.draft.text, "Сохранить текст");
     assert!(state.message_queue.is_empty());
-    state.draft.files.push((
-        "voice.wav".into(),
-        "/tmp/voice.wav".into(),
-    ));
-    state.enqueue_draft().unwrap();
-    assert_eq!(state.message_queue.len(), 1);
-    assert!(state.draft.files.is_empty());
+    assert!(state.messages.is_empty());
+}
+
+#[test]
+fn inaccessible_reply_ids_and_non_protocol_outputs_are_rejected()
+ {
+    assert!(reply_series::decide(r#"{"decision":"send","text":"Ответ","covered":[99]}"#, None, &[5]).is_err());
+    assert!(
+        reply_series::decide(
+            "Вот внутренний черновик",
+            None,
+            &[]
+        )
+        .is_err()
+    );
+    assert_eq!(
+        reply_series::decide(
+            r#"{"decision":"finish"}"#,
+            None,
+            &[5]
+        )
+        .unwrap(),
+        None
+    );
+}
+
+#[test]
+fn old_quotes_still_load_and_snapshot_remaps_reply_links() {
+    let source =
+        Database::open(":memory:", &"c".repeat(64))
+            .unwrap();
+    let chat = source.create_chat("Старый чат").unwrap();
+    let original = source
+        .add_message_full(
+            chat,
+            "user",
+            "Оригинал",
+            Some("Цитата старого формата"),
+            Some("Старый текст ответа"),
+            &[],
+            None,
+        )
+        .unwrap();
+    source
+        .append_chat_message(
+            chat,
+            "user",
+            "Ответ",
+            Some(original),
+            &[],
+            None,
+            true,
+        )
+        .unwrap();
+
+    let target =
+        Database::open(":memory:", &"c".repeat(64))
+            .unwrap();
+    let occupied =
+        target.create_chat("Другой чат").unwrap();
+    target
+        .add_message_full(
+            occupied,
+            "user",
+            "Чужой чат",
+            None,
+            None,
+            &[],
+            None,
+        )
+        .unwrap();
+    let snapshot =
+        source.sync_chat_snapshot(chat).unwrap().unwrap();
+    let imported = target
+        .apply_sync_chat(
+            None,
+            None,
+            Some(&snapshot),
+            "test_receipt",
+            "{}",
+        )
+        .unwrap()
+        .unwrap();
+    let history = target.get_messages(imported).unwrap();
+    assert_ne!(history[0].id, original);
+    assert_eq!(
+        history[0].quote.as_deref(),
+        Some("Цитата старого формата")
+    );
+    assert_eq!(
+        history[0].reply_to.as_deref(),
+        Some("Старый текст ответа")
+    );
+    assert_eq!(
+        history[1].reply_to_id(),
+        Some(history[0].id)
+    );
+    assert_eq!(
+        target
+            .sync_chat_snapshot(imported)
+            .unwrap()
+            .as_deref(),
+        Some(snapshot.as_str())
+    );
+}
+
+/// Локальная модель получает настоящий запрос сверки. Для запуска укажите .litertlm
+/// в XOPILOT_CHAT_TEST_MODEL_PATH и отдельный XOPILOT_DATA_DIR.
+#[test]
+#[ignore = "требует установленную модель LiteRT"]
+fn local_model_revises_draft_after_cpu_clarification() {
+    use xopilot::services::{generation, runtime};
+    let path = std::env::var_os(
+        "XOPILOT_CHAT_TEST_MODEL_PATH",
+    )
+    .expect(
+        "Укажите .litertlm в XOPILOT_CHAT_TEST_MODEL_PATH",
+    );
+    let db = Database::open(":memory:", &"c".repeat(64))
+        .unwrap();
+    let chat = db.create_chat("unit2").unwrap();
+    let request = db
+        .add_message_full(
+            chat,
+            "user",
+            "как запустить тест на unit2?",
+            None,
+            None,
+            &[],
+            None,
+        )
+        .unwrap();
+    db.add_message_full(chat, "ai", "Сначала открой проект unit2 и найди обычную команду запуска теста.", None, None, &[], None)
+        .unwrap();
+    let clarification = db
+        .add_message_full(
+            chat,
+            "user",
+            "только на CPU",
+            None,
+            None,
+            &[],
+            None,
+        )
+        .unwrap();
+    let draft = reply_series::FollowUp {
+        text: "Перед запуском выбери CUDA и укажи GPU."
+            .into(),
+        covered: vec![],
+    };
+    let messages = reply_series::prompt(
+        &db.get_messages(chat).unwrap(),
+        request,
+        &[clarification],
+        Some(&draft),
+    );
+    let (updates, _) =
+        tokio::sync::mpsc::unbounded_channel();
+    let raw = runtime::runtime()
+        .block_on(generation::reply(
+            generation::Configuration::Local {
+                path: path.into(),
+                backend: "cpu".into(),
+            },
+            messages,
+            tokio_util::sync::CancellationToken::new(),
+            updates,
+        ))
+        .unwrap();
+    let answer = reply_series::decide(
+        &raw,
+        Some(draft),
+        &[clarification],
+    )
+    .unwrap_or_else(|error| panic!("{error:#}: {raw}"))
+    .expect("Модель должна учесть уточнение");
+    println!("Реплика Gemma: {}", answer.text);
+    assert_eq!(
+        answer.covered,
+        [clarification],
+        "{}",
+        answer.text
+    );
+    assert!(
+        answer.text.to_lowercase().contains("cpu"),
+        "{}",
+        answer.text
+    );
+    assert!(
+        !answer.text.to_lowercase().contains("выбери cuda"),
+        "{}",
+        answer.text
+    );
 }

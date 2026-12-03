@@ -25,6 +25,36 @@ pub fn markdown_html(text: &str) -> String {
         .to_string()
 }
 
+/// Текст цитаты берётся из оригинала. Пустое сообщение может содержать только вложения.
+pub fn reply_preview(
+    history: &[StoredMessage],
+    id: i64,
+) -> String {
+    history
+        .iter()
+        .find(|message| message.id == id)
+        .map_or_else(
+            || "Исходное сообщение недоступно".into(),
+            |message| {
+                let text =
+                    if message.content.trim().is_empty() {
+                        message.attachments.first().map_or(
+                            "Сообщение",
+                            |file| file.0.as_str(),
+                        )
+                    } else {
+                        message.content.trim()
+                    };
+                text.split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+                    .chars()
+                    .take(180)
+                    .collect()
+            },
+        )
+}
+
 /// Отображает сообщение, цитаты, длительность и доступные действия.
 #[component]
 pub fn build_message(message: StoredMessage) -> Element {
@@ -45,6 +75,15 @@ pub fn build_message(message: StoredMessage) -> Element {
             class: if user { "message user" } else { "message assistant" },
             div {
                 class: "message-bubble",
+                if let Some(original) = message.reply_to_id() {
+                    button {
+                        class: "reply-preview",
+                        "aria-label": "Перейти к исходному сообщению",
+                        disabled: !state.read().messages.iter().any(|message| message.id == original),
+                        onclick: move |_| state.write().reply_jump = Some(original),
+                        "{reply_preview(&state.read().messages, original)}"
+                    }
+                }
                 if let Some(quote) = message.quote {
                     blockquote {
                         "{quote}"
@@ -64,6 +103,7 @@ pub fn build_message(message: StoredMessage) -> Element {
                             onclick: move |_| {
                                 spawn(async move {
                                     let result = async {
+                                        let _change = state::ChatChange::begin(state)?;
                                         let store = state::store(state)?;
                                         let content = text.read().clone();
                                         services::runtime::background(async move {
@@ -176,24 +216,15 @@ pub fn build_message(message: StoredMessage) -> Element {
                             onclose: move |_| actions.set(false),
                             button {
                                 class: "popup-item",
-                                onclick: {
-                                    let content = message.content.clone();
-                                    move |_| {
-                                        actions.set(false);
-                                        let mut value = state.write();
-                                        if !value.draft.text.is_empty() {
-                                            value.draft.text.push_str("\n\n");
-                                        }
-                                        value
-                                            .draft
-                                            .text
-                                            .push_str(&format!("> {}\n\n", content.replace('\n', "\n> ")));
-                                    }
+                                onclick: move |_| {
+                                    actions.set(false);
+                                    state.write().draft.reply_to = Some(id);
+                                    document::eval("document.getElementById('chat-prompt')?.focus();");
                                 },
                                 icons::build_icon {
                                     name: "format_quote",
                                 }
-                                "Цитировать"
+                                "Ответить"
                             }
                             button {
                                 class: "popup-item",
@@ -283,6 +314,7 @@ pub fn build_message(message: StoredMessage) -> Element {
                         onclick: move |_| {
                             spawn(async move {
                                 let result = async {
+                                    let _change = state::ChatChange::begin(state)?;
                                     let store = state::store(state)?;
                                     services::runtime::background(async move {
                                             store

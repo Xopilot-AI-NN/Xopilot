@@ -13,6 +13,8 @@ pub struct Draft {
     pub text: String,
     #[serde(default)]
     pub files: Vec<(String, String)>,
+    #[serde(default)]
+    pub reply_to: Option<i64>,
 }
 
 /// Восстанавливает текст и пути вложений черновика выбранного чата.

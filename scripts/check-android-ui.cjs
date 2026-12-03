@@ -39,6 +39,15 @@ function androidInput(...args) {
   adb("shell", "cmd", "input", ...args);
 }
 
+// Самый левый край на высоте метки, где приоритет получает Xopilot.
+async function swipeDrawerFromEdge() {
+  const [start, y, end] = await evaluate(`
+    const mid = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--drawer-edge-mid'));
+    return [2, mid, 130].map(value => Math.round(value * devicePixelRatio));
+  `);
+  androidInput("swipe", String(start), String(y), String(end), String(y), "250");
+}
+
 // Возвращаем исходный APK также при остановке прогона через Ctrl+C.
 function restorePrevious() {
   if (replaced && previousApks.length) {
@@ -227,6 +236,12 @@ function screenshot(name) {
   await connect();
   const ui = require("./ui/client.cjs")(evaluate, results);
   await ui.until("return document.querySelector('.app')?.dataset.devTest==='true';", "Запущен Xopilot без режима dev-test");
+  await ui.until("return document.querySelector('.app')?.dataset.ready==='true';", "История не открылась");
+  await ui.until("return document.documentElement.dataset.xopilotDrawerEdge==='true';", "Полоса свайпа не появилась");
+  await swipeDrawerFromEdge();
+  await ui.check("Свайп от левого края открывает меню", "return !!document.querySelector('.drawer-layer.open');");
+  androidInput('keyevent', 'KEYCODE_BACK');
+  await ui.until("return !document.querySelector('.drawer-layer.open');", "Android Back не закрыл меню после свайпа");
   await require("./ui/offline.cjs")(ui);
   if(process.env.XOPILOT_TEST_SPEECH === "1"){
     await ui.click("Открыть меню");await ui.click("Настройки");await ui.click("Персонализация");
@@ -293,7 +308,26 @@ function screenshot(name) {
     "return document.querySelector('.composer').getBoundingClientRect().bottom<=visualViewport.height+1;",
   );
   screenshot("keyboard");
+  await ui.check(
+    "Полоса свайпа активна при открытой клавиатуре",
+    "return document.documentElement.dataset.xopilotDrawerEdge==='true';",
+  );
+  await swipeDrawerFromEdge();
+  await ui.check(
+    "Свайп открывает меню и закрывает клавиатуру",
+    `return !!document.querySelector('.drawer-layer.open') && visualViewport.height >= ${r.height}-40;`,
+  );
+  await ui.check(
+    "Открытое меню целиком помещается на экране",
+    "return document.querySelector('.drawer-layer.open .drawer').getBoundingClientRect().bottom <= visualViewport.height+1;",
+  );
   androidInput("keyevent", "KEYCODE_BACK");
+  await ui.check(
+    "После закрытия меню клавиатура не появляется снова и черновик сохраняется",
+    `const field = document.querySelector('#chat-prompt');
+    return !document.querySelector('.drawer-layer.open') && visualViewport.height >= ${r.height}-40 &&
+        document.activeElement !== field && field.value === 'Черновик перед уходом в фон';`,
+  );
   fs.writeFileSync(
     path.join(root, "result.json"),
     JSON.stringify(

@@ -42,6 +42,8 @@ pub mod generation;
 pub mod message_navigation;
 #[path = "chat/prompt_templates.rs"]
 pub mod prompt_templates;
+#[path = "chat/reply_series.rs"]
+pub mod reply_series;
 #[path = "chat/ui_session.rs"]
 pub mod ui_session;
 

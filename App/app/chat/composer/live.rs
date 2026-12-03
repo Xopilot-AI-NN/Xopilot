@@ -63,7 +63,7 @@ impl Client for LiveClient {
         )
         .await
     }
-    /// Обычный обработчик сохраняет историю, выполняет агента и принимает уточнения.
+    /// Озвучиваем ответ на реплику Live, даже если отдельно в чат успели отправить текст.
     async fn answer(
         &mut self,
         text: String,
@@ -72,23 +72,12 @@ impl Client for LiveClient {
         let sending = state::send_live(self.state, text);
         tokio::pin!(sending);
         tokio::select! {
-            result=&mut sending=>result?,
-            _=token.cancelled()=>{
+            result = &mut sending => result,
+            _ = token.cancelled() => {
                 state::cancel(self.state);
-                sending.await?;
+                sending.await
             }
         }
-        Ok(self
-            .state
-            .read()
-            .messages
-            .iter()
-            .rev()
-            .find(|m| {
-                m.role == "ai" || m.role == "assistant"
-            })
-            .map(|m| m.content.clone())
-            .unwrap_or_default())
     }
     /// Отмена сессии закрывает также уже открытый вывод звука.
     async fn speak(

@@ -23,31 +23,23 @@ pub fn build_prompt() -> Element {
             if state.read().screen == Screen::Chat {
                 crate::app::shared::activity_dock::build_activity_dock {}
             }
-            if !state.read().message_queue.is_empty() {
-                div {
-                    class: "notice",
-                    "После ответа · сообщений в очереди: {state.read().message_queue.len()}"
-                    if !busy {
-                        button {
-                            class: "button",
-                            onclick: move |_| {
-                                spawn(async move {
-                                    let result = state::send(state).await;
-                                    state::report(state, result);
-                                });
-                            },
-                            "Продолжить очередь"
-                        }
-                    }
-                    button {
-                        class: "button",
-                        onclick: move |_| state.write().message_queue.clear(),
-                        "Очистить очередь"
-                    }
-                }
-            }
             div {
                 class: "composer",
+                if let Some(id) = draft.reply_to {
+                    div {
+                        class: "reply-draft",
+                        small {
+                            class: "reply-preview",
+                            "Ответ · {super::super::messages::message::reply_preview(&state.read().messages, id)}"
+                        }
+                        button {
+                            class: "message-action",
+                            "aria-label": "Убрать ответ",
+                            onclick: move |_| state.write().draft.reply_to = None,
+                            icons::build_icon { name: "close" }
+                        }
+                    }
+                }
                 if !draft.files.is_empty() {
                     div {
                         class: "files",

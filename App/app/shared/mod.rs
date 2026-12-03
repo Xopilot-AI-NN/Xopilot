@@ -1,5 +1,7 @@
 // Описание: Объявления модулей shared в общей структуре приложения.
 pub mod activity_dock;
+#[cfg(target_os = "android")]
+pub(in crate::app) mod android_drawer;
 pub mod components;
 pub mod dialog;
 pub mod icons;
