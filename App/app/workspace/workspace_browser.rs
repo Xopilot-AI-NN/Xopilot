@@ -1,174 +1,205 @@
-// Файл: App/app/workspace/workspace_browser.rs
-// Описание: Проекты с инструкциями, папкой и привязкой текущего чата.
+// Описание: Каталог проектов, обзор выбранного проекта и локальные инструменты.
 use super::project_editor;
-use crate::app::shared::icons;
 use crate::{
-    app::state::{self, AppState},
+    app::{
+        shared::icons,
+        state::{self, AppState, Screen},
+    },
     services::{
         self,
+        db::Store,
         workspaces::{self, Workspace, Workspaces},
     },
 };
 use dioxus::prelude::*;
+use std::collections::HashMap;
+
+const STYLES: &str = include_str!("workspace.css");
 
 /// Управляет проектами, папкой и привязками чатов.
 #[component]
 pub fn build_workspaces_dialog() -> Element {
-    let state = use_context::<Signal<AppState>>();
-    let mut data = use_signal(Workspaces::default);
-    let mut current = use_signal(Workspace::default);
-    let mut editing = use_signal(|| false);
+    let mut state = use_context::<Signal<AppState>>();
+    let mut data = use_signal(|| None::<Workspaces>);
+    let mut selected = use_signal(|| None::<String>);
+    let mut draft = use_signal(|| None::<Workspace>);
     let mut query = use_signal(String::new);
-    let mut revision = use_signal(|| 0u64);
-    let mut editor = use_signal(|| None::<Workspace>);
+    let mut files_open = use_signal(|| false);
+    let mut confirming = use_signal(|| false);
+    let mut pending = use_signal(|| false);
     let mut status = use_signal(String::new);
-    let mut dirty = use_signal(|| false);
-    let mut deleting = use_signal(|| None::<String>);
-    // Редактор файлов имеет собственную защиту; формы не открываем поверх его правок.
-    use_effect(move || {
-        if *editing.read() {
-            let mut state = state;
-            state.write().unsaved = *dirty.read();
-        }
-    });
+
     use_drop(move || {
-        let mut state = state;
         if let Ok(mut value) = state.try_write() {
             value.unsaved = false;
         }
     });
-    let _load = use_resource(move || {
-        let _revision = *revision.read();
-        async move {
-            let result = async {
-                let store = state::store(state)?;
-                data.set(
-                    services::runtime::blocking(
-                        move || {
-                            workspaces::list_workspaces(
-                                &store,
-                            )
-                        },
-                    )
-                    .await?,
-                );
-                Ok(())
-            }
-            .await;
-            state::report(state, result);
+    let mut load = use_resource(move || async move {
+        let result = async {
+            let store =
+                state.peek().store.clone().ok_or_else(
+                    || {
+                        anyhow::anyhow!(
+                            "Хранилище ещё не открыто"
+                        )
+                    },
+                )?;
+            data.set(Some(
+                services::runtime::blocking(move || {
+                    workspaces::list_workspaces(&store)
+                })
+                .await?,
+            ));
+            Ok(())
         }
+        .await;
+        state::report(state, result);
     });
-    let item = current.read().clone();
-    let needle = query.read().to_lowercase();
-    let items: Vec<_> = data
+
+    let app = state.read();
+    let active = app.active;
+    let locked = app.unsaved || *pending.read();
+    let chat_locked = locked
+        || app.busy
+        || app.changing_chat
+        || app.live_active
+        || app.uploading
+        || !app.message_queue.is_empty();
+    let workspaces = data.read();
+    let project = selected
         .read()
-        .items
-        .iter()
-        .filter(|w| w.name.to_lowercase().contains(&needle))
-        .cloned()
-        .collect();
-    let active = state.read().active;
-    let assigned = active.and_then(|id| {
-        data.read().chats.get(&id.to_string()).cloned()
+        .as_ref()
+        .and_then(|id| {
+            workspaces
+                .as_ref()?
+                .items
+                .iter()
+                .find(|item| &item.id == id)
+        })
+        .cloned();
+    let assigned = workspaces
+        .as_ref()
+        .and_then(|data| {
+            data.chats.get(&active?.to_string())
+        })
+        .cloned();
+    let chats = app.chats.iter().filter_map(|chat| {
+        let id = workspaces
+            .as_ref()?
+            .chats
+            .get(&chat.id.to_string())?;
+        Some((chat, id))
     });
+    let mut counts = HashMap::new();
+    let mut project_chats = Vec::new();
+    for (chat, id) in chats {
+        *counts.entry(id.as_str()).or_insert(0) += 1;
+        if project
+            .as_ref()
+            .is_some_and(|item| &item.id == id)
+        {
+            project_chats.push(chat.clone());
+        }
+    }
+    let total_chats = app.chats.len();
+    let needle = query.read().trim().to_lowercase();
+    let items = workspaces
+        .as_ref()
+        .map(|data| {
+            data.items
+                .iter()
+                .filter(|item| {
+                    item.name
+                        .to_lowercase()
+                        .contains(&needle)
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+
     rsx! {
+        style { {STYLES} }
         div {
-            class: "page",
-            div {
-                class: "page-content",
-                div {
-                    class: "row row-between",
-                    h1 {
-                        "Проекты"
+            class: "workspaces-ui",
+            "aria-busy": *pending.read(),
+            p { class: "workspaces-status", role: "status", "{status}" }
+            if let Some(item) = draft.read().clone() {
+                section {
+                    class: "workspaces-form workspaces-panel",
+                    h2 {
+                        if item.id.is_empty() { "Новое пространство" } else { "Настройки проекта" }
                     }
-                    button {
-                        class: "button",
-                        disabled: state.read().unsaved,
-                        onclick: move |_| {
-                            current.set(Workspace::default());
-                            editing.set(true);
-                        },
-                        icons::build_icon {
-                            name: "add",
+                    label {
+                        class: "field",
+                        "Название"
+                        input {
+                            disabled: *pending.read(),
+                            value: "{item.name}",
+                            onmounted: move |event| async move { let _ = event.data().set_focus(true).await; },
+                            oninput: move |event| {
+                                if let Some(item) = draft.write().as_mut() {
+                                    item.name = event.value();
+                                    state.write().unsaved = true;
+                                }
+                            },
                         }
-                        "Новое пространство"
                     }
-                }
-                label {
-                    class: "outlined-search",
-                    icons::build_icon {
-                        name: "search",
+                    label {
+                        class: "field",
+                        "Инструкции для модели"
+                        textarea {
+                            disabled: *pending.read(),
+                            value: "{item.instructions}",
+                            oninput: move |event| {
+                                if let Some(item) = draft.write().as_mut() {
+                                    item.instructions = event.value();
+                                    state.write().unsaved = true;
+                                }
+                            },
+                        }
                     }
-                    input {
-                        value: "{query}",
-                        placeholder: "Поиск пространств",
-                        oninput: move |e| query.set(e.value()),
+                    label {
+                        class: "field",
+                        "Путь к папке на этом устройстве"
+                        input {
+                            disabled: *pending.read(),
+                            value: "{item.folder}",
+                            placeholder: "/home/user/project",
+                            oninput: move |event| {
+                                if let Some(item) = draft.write().as_mut() {
+                                    item.folder = event.value();
+                                    state.write().unsaved = true;
+                                }
+                            },
+                        }
                     }
-                }
-                if *editing.read() {
-                    section {
-                        class: "section",
-                        label {
-                            class: "field",
-                            "Название"
-                            input {
-                                value: "{item.name}",
-                                oninput: move |e| {
-                                    current.write().name = e.value();
-                                    dirty.set(true);
-                                },
-                            }
-                        }
-                        label {
-                            class: "field",
-                            "Инструкции для модели"
-                            textarea {
-                                value: "{item.instructions}",
-                                oninput: move |e| {
-                                    current.write().instructions = e.value();
-                                    dirty.set(true);
-                                },
-                            }
-                        }
-                        label {
-                            class: "field",
-                            "Путь к папке на этом устройстве"
-                            input {
-                                value: "{item.folder}",
-                                placeholder: "/home/user/project",
-                                oninput: move |e| {
-                                    current.write().folder = e.value();
-                                    dirty.set(true);
-                                },
-                            }
-                        }
-                        p {
-                            class: "notice",
-                            "Папка необязательна. На Android доступны каталоги приложения; произвольный путь к общей памяти может быть недоступен."
-                        }
+                    p {
+                        class: "notice",
+                        "Папка необязательна. На Android доступны каталоги приложения; произвольный путь к общей памяти может быть недоступен."
+                    }
+                    div {
+                        class: "row",
                         button {
                             class: "button primary",
+                            disabled: *pending.read(),
                             onclick: move |_| {
+                                if *pending.peek() { return; }
+                                let Some(mut item) = draft.peek().clone() else { return; };
+                                if item.id.is_empty() {
+                                    item.id = uuid::Uuid::new_v4().to_string();
+                                }
+                                let id = item.id.clone();
+                                pending.set(true);
                                 spawn(async move {
                                     let result = async {
-                                        let store = state::store(state)?;
-                                        let item = current.read().clone();
-                                        services::runtime::blocking(move || workspaces::save_workspace(
-                                                &store,
-                                                item,
-                                            ))
-                                            .await?;
-                                        current.set(Workspace::default());
-                                        dirty.set(false);
-                                        let mut state = state;
+                                        data.set(Some(update_workspaces(state, move |store| workspaces::save_workspace(store, item)).await?));
+                                        selected.set(Some(id));
+                                        draft.set(None);
                                         state.write().unsaved = false;
-                                        editing.set(false);
-                                        revision += 1;
                                         status.set("Пространство сохранено".into());
-                                        state::refresh(state, active).await?;
-                                        Ok(())
-                                    }
-                                        .await;
+                                        state::refresh(state, active).await
+                                    }.await;
+                                    pending.set(false);
                                     state::report(state, result);
                                 });
                             },
@@ -176,106 +207,191 @@ pub fn build_workspaces_dialog() -> Element {
                         }
                         button {
                             class: "button",
+                            disabled: *pending.read(),
                             onclick: move |_| {
-                                dirty.set(false);
-                                let mut state = state;
+                                draft.set(None);
                                 state.write().unsaved = false;
-                                editing.set(false);
                             },
                             "Отмена"
                         }
-                        p {
-                            class: "notice",
-                            role: "status",
-                            "{status}"
-                        }
                     }
                 }
-                button {
-                    class: "catalog-row workspace-all",
-                    disabled: state.read().unsaved,
-                    onclick: move |_| state::navigate(state, crate::app::state::Screen::Chats),
-                    span {
-                        class: "workspace-icon",
-                        icons::build_icon {
-                            name: "folder_open",
-                        }
-                    }
-                    span {
-                        class: "catalog-copy",
-                        strong {
-                            "Все чаты"
-                        }
-                        small {
-                            "{state.read().chats.len()} чатов"
-                        }
-                    }
-                }
+            } else if let Some(workspace) = project {
                 div {
-                    class: "list",
-                    for workspace in items {
-                        section {
-                            class: "section",
-                            key: "{workspace.id}",
+                    class: "workspaces-detail",
+                    key: "{workspace.id}",
+                    button {
+                        class: "button workspaces-back",
+                        disabled: locked,
+                        onclick: move |_| {
+                            selected.set(None);
+                            files_open.set(false);
+                            confirming.set(false);
+                            status.set(String::new());
+                        },
+                        icons::build_icon { name: "arrow_back" }
+                        "К списку проектов"
+                    }
+                    header {
+                        class: "workspaces-hero",
+                        div { class: "workspaces-mark", icons::build_icon { name: "folder_open" } }
+                        div {
+                            class: "workspaces-heading",
+                            p { class: "workspaces-kicker", "Проект" }
                             h2 {
+                                tabindex: -1,
+                                onmounted: move |event| async move { let _ = event.data().set_focus(true).await; },
                                 "{workspace.name}"
                             }
-                            p {
-                                class: "notice",
-                                "{workspace.instructions}"
+                        }
+                        div {
+                            class: "row workspaces-actions",
+                            button {
+                                class: "button",
+                                disabled: locked || *confirming.read(),
+                                onclick: {
+                                    let workspace = workspace.clone();
+                                    move |_| {
+                                        status.set(String::new());
+                                        files_open.set(false);
+                                        draft.set(Some(workspace.clone()));
+                                    }
+                                },
+                                "Изменить"
                             }
-                            if !workspace.folder.is_empty() {
-                                p {
-                                    class: "notice",
-                                    "{workspace.folder}"
-                                }
+                            button {
+                                class: "button workspaces-delete danger",
+                                disabled: locked || *confirming.read(),
+                                onclick: move |_| {
+                                    status.set(String::new());
+                                    confirming.set(true);
+                                    files_open.set(false);
+                                },
+                                "Удалить пространство"
                             }
+                        }
+                    }
+                    if *confirming.read() {
+                        section {
+                            class: "workspaces-panel workspaces-confirm",
+                            role: "alert",
+                            p { "Удалить пространство? Чаты и файлы на устройстве сохранятся." }
                             div {
                                 class: "row",
                                 button {
                                     class: "button",
-                                    disabled: state.read().unsaved,
-                                    onclick: {
-                                        let workspace = workspace.clone();
-                                        move |_| {
-                                            current.set(workspace.clone());
-                                            editing.set(true);
-                                        }
-                                    },
-                                    "Изменить"
+                                    disabled: *pending.read(),
+                                    onclick: move |_| confirming.set(false),
+                                    "Отмена"
                                 }
                                 button {
                                     class: "button danger",
-                                    disabled: state.read().unsaved,
+                                    disabled: locked,
                                     onclick: {
                                         let id = workspace.id.clone();
-                                        move |_| deleting.set(Some(id.clone()))
+                                        move |_| {
+                                            if *pending.peek() || state.peek().unsaved { return; }
+                                            let id = id.clone();
+                                            pending.set(true);
+                                            spawn(async move {
+                                                let result = async {
+                                                    data.set(Some(update_workspaces(state, move |store| workspaces::delete_workspace(store, &id)).await?));
+                                                    selected.set(None);
+                                                    confirming.set(false);
+                                                    files_open.set(false);
+                                                    state::refresh(state, active).await?;
+                                                    status.set("Пространство удалено".into());
+                                                    Ok(())
+                                                }.await;
+                                                pending.set(false);
+                                                state::report(state, result);
+                                            });
+                                        }
                                     },
-                                    "Удалить пространство"
+                                    "Подтвердить удаление пространства"
+                                }
+                            }
+                        }
+                    } else if *files_open.read() {
+                        project_editor::build_project_editor {
+                            key: "{workspace.id}",
+                            workspace: workspace.clone(),
+                            on_close: move |_| files_open.set(false),
+                        }
+                    } else {
+                        div {
+                            class: "workspaces-overview",
+                            section {
+                                class: "workspaces-panel workspaces-chats",
+                                div {
+                                    class: "workspaces-panel-heading",
+                                    icons::build_icon { name: "chat_bubble_outline" }
+                                    h3 { "Чаты проекта" }
+                                    span { class: "workspaces-count", "{project_chats.len()}" }
+                                }
+                                button {
+                                    class: "button primary",
+                                    disabled: chat_locked,
+                                    onclick: {
+                                        let id = workspace.id.clone();
+                                        move |_| {
+                                            let id = id.clone();
+                                            spawn(async move {
+                                                state::report(state, state::new_project_chat(state, id).await);
+                                            });
+                                        }
+                                    },
+                                    icons::build_icon { name: "add_comment" }
+                                    "Новый чат в проекте"
+                                }
+                                if project_chats.is_empty() {
+                                    p { class: "workspaces-empty", "Начните новый чат или привяжите уже открытый." }
+                                } else {
+                                    ul {
+                                        class: "workspaces-chat-list",
+                                        for chat in project_chats {
+                                            li {
+                                                key: "{chat.id}",
+                                                button {
+                                                    class: "workspaces-link workspaces-chat",
+                                                    aria_current: if active == Some(chat.id) { "true" } else { "false" },
+                                                    disabled: chat_locked,
+                                                    onclick: move |_| {
+                                                        spawn(async move {
+                                                            state::report(state, state::switch_chat(state, chat.id).await);
+                                                        });
+                                                    },
+                                                    span {
+                                                        strong { "{chat.title}" }
+                                                        small {
+                                                            if active == Some(chat.id) { "Текущий чат · " }
+                                                            "Сообщений: {chat.count}"
+                                                        }
+                                                    }
+                                                    icons::build_icon { name: "chevron_right" }
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                                 button {
                                     class: "button",
+                                    disabled: locked || active.is_none(),
                                     onclick: {
-                                        let workspace = workspace.clone();
+                                        let id = workspace.id.clone();
                                         move |_| {
-                                            let id = workspace.id.clone();
+                                            if *pending.peek() || state.peek().unsaved { return; }
+                                            let Some(chat) = active else { return; };
+                                            let id = id.clone();
+                                            pending.set(true);
                                             spawn(async move {
                                                 let result = async {
-                                                    let store = state::store(state)?;
-                                                    let chat = active
-                                                        .ok_or_else(|| anyhow::anyhow!("Выберите чат"))?;
-                                                    services::runtime::blocking(move || workspaces::assign_chat(
-                                                            &store,
-                                                            chat,
-                                                            &id,
-                                                        ))
-                                                        .await?;
-                                                    revision += 1;
+                                                    data.set(Some(update_workspaces(state, move |store| workspaces::assign_chat(store, chat, &id)).await?));
                                                     state::refresh(state, active).await?;
                                                     status.set("Чат привязан к проекту".into());
                                                     Ok(())
-                                                }
-                                                    .await;
+                                                }.await;
+                                                pending.set(false);
                                                 state::report(state, result);
                                             });
                                         }
@@ -286,69 +402,156 @@ pub fn build_workspaces_dialog() -> Element {
                                         "Привязать текущий чат"
                                     }
                                 }
-                                if !workspace.folder.is_empty() {
-                                    button {
-                                        class: "button",
-                                        disabled: state.read().unsaved || *editing.read(),
-                                        onclick: {
-                                            let workspace = workspace.clone();
-                                            move |_| editor.set(Some(workspace.clone()))
-                                        },
-                                        "Открыть файлы"
+                            }
+                            aside {
+                                class: "workspaces-panel workspaces-context",
+                                "aria-label": "Контекст проекта",
+                                h3 { "Контекст проекта" }
+                                div {
+                                    class: "workspaces-context-item",
+                                    div {
+                                        class: "workspaces-panel-heading",
+                                        icons::build_icon { name: "description" }
+                                        h4 { "Инструкции для модели" }
+                                    }
+                                    if workspace.instructions.trim().is_empty() {
+                                        p { "Инструкции не заданы. Их можно добавить в настройках проекта." }
+                                    } else {
+                                        p { class: "workspaces-instructions", "{workspace.instructions}" }
+                                    }
+                                }
+                                div {
+                                    class: "workspaces-context-item",
+                                    div {
+                                        class: "workspaces-panel-heading",
+                                        icons::build_icon { name: "folder_open" }
+                                        h4 { "Файлы проекта" }
+                                    }
+                                    if workspace.folder.is_empty() {
+                                        p { "Локальная папка не подключена." }
+                                    } else {
+                                        p { code { "{workspace.folder}" } }
+                                        button {
+                                            class: "button",
+                                            disabled: locked,
+                                            onclick: move |_| files_open.set(true),
+                                            "Открыть файлы"
+                                        }
                                     }
                                 }
                             }
                         }
                     }
                 }
-                if let Some(id) = deleting.read().clone() {
-                    section {
-                        class: "section",
-                        role: "alert",
-                        p {
-                            "Удалить пространство? Чаты и файлы на устройстве сохранятся."
+            } else {
+                header {
+                    class: "workspaces-catalog-heading",
+                    div {
+                        h2 {
+                            tabindex: -1,
+                            onmounted: move |event| async move { let _ = event.data().set_focus(true).await; },
+                            "Проекты"
                         }
-                        div {
-                            class: "row",
-                            button {
-                                class: "button",
-                                onclick: move |_| deleting.set(None),
-                                "Отмена"
-                            }
-                            button {
-                                class: "button danger",
-                                onclick: move |_| {
-                                    let id = id.clone();
-                                    spawn(async move {
-                                        let result = async {
-                                            let store = state::store(state)?;
-                                            services::runtime::blocking(move || workspaces::delete_workspace(
-                                                    &store,
-                                                    &id,
-                                                ))
-                                                .await?;
-                                            deleting.set(None);
-                                            editor.set(None);
-                                            revision += 1;
-                                            state::refresh(state, active).await?;
-                                            Ok(())
-                                        }
-                                            .await;
-                                        state::report(state, result);
-                                    });
-                                },
-                                "Подтвердить удаление пространства"
-                            }
-                        }
+                        p { "Чаты, инструкции и локальные файлы в одном месте." }
+                    }
+                    button {
+                        class: "button primary",
+                        disabled: locked || workspaces.is_none(),
+                        onclick: move |_| {
+                            status.set(String::new());
+                            draft.set(Some(Workspace::default()));
+                        },
+                        icons::build_icon { name: "add" }
+                        "Новое пространство"
                     }
                 }
-                if let Some(workspace) = editor.read().clone() {
-                    project_editor::build_project_editor {
-                        key: "{workspace.id}",
-                        workspace,
+                button {
+                    class: "workspaces-link workspaces-all-chats workspace-all",
+                    disabled: locked,
+                    onclick: move |_| state::navigate(state, Screen::Chats),
+                    span { class: "workspaces-mark", icons::build_icon { name: "forum_outlined" } }
+                    span {
+                        class: "workspaces-link-copy",
+                        strong { "Все чаты" }
+                        small { "Чатов: {total_chats}" }
+                    }
+                    icons::build_icon { name: "chevron_right" }
+                }
+                label {
+                    class: "outlined-search",
+                    icons::build_icon { name: "search" }
+                    input {
+                        value: "{query}",
+                        placeholder: "Поиск пространств",
+                        "aria-label": "Поиск пространств",
+                        oninput: move |event| query.set(event.value()),
+                    }
+                }
+                if workspaces.is_none() {
+                    if load.finished() {
+                        div {
+                            class: "workspaces-empty",
+                            p { "Не удалось загрузить проекты." }
+                            button { class: "button", onclick: move |_| load.restart(), "Повторить" }
+                        }
+                    } else {
+                        p { class: "workspaces-empty", "Загрузка проектов…" }
+                    }
+                } else if items.is_empty() {
+                    p {
+                        class: "workspaces-empty",
+                        if needle.is_empty() {
+                            "Проектов пока нет. Создайте пространство, чтобы объединить чаты и контекст."
+                        } else {
+                            "По этому запросу ничего не найдено."
+                        }
+                    }
+                } else {
+                    ul {
+                        class: "workspaces-grid",
+                        for workspace in items {
+                            li {
+                                key: "{workspace.id}",
+                                button {
+                                    class: "workspaces-link workspaces-card",
+                                    disabled: locked,
+                                    onclick: {
+                                        let id = workspace.id.clone();
+                                        move |_| {
+                                            selected.set(Some(id.clone()));
+                                            status.set(String::new());
+                                        }
+                                    },
+                                    span { class: "workspaces-mark", icons::build_icon { name: "folder_open" } }
+                                    span {
+                                        class: "workspaces-link-copy",
+                                        strong { "{workspace.name}" }
+                                        small { "Чатов: {counts.get(workspace.id.as_str()).copied().unwrap_or_default()}" }
+                                        if assigned.as_deref() == Some(workspace.id.as_str()) {
+                                            small { class: "workspaces-current", "Текущий чат здесь" }
+                                        }
+                                    }
+                                    icons::build_icon { name: "chevron_right" }
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
     }
+}
+
+async fn update_workspaces(
+    state: Signal<AppState>,
+    update: impl FnOnce(&Store) -> anyhow::Result<()>
+    + Send
+    + 'static,
+) -> anyhow::Result<Workspaces> {
+    let store = state::store(state)?;
+    services::runtime::blocking(move || {
+        update(&store)?;
+        workspaces::list_workspaces(&store)
+    })
+    .await
 }

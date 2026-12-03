@@ -11,7 +11,7 @@ module.exports=async({evaluate,wait,click,input,check,until,screenshot})=>{
  }
  await click('Режим агента');await click('Чат без инструментов');
  await click('Размышление');await click('Выключить размышление');
- await evaluate("setTimeout(()=>document.querySelector('#reasoning-menu').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true})),0);return true;");await wait(100);
+ await until("return !document.querySelector('#reasoning-menu') && document.querySelector('#reasoning-trigger').textContent.includes('Выкл');",'Размышление не выключилось');
  await input('#chat-prompt','Исходный запрос для уточнения');await click('Отправить сообщение');
  await until("return document.querySelector('button[title=\"Остановить ответ\"]')&&document.querySelector('.message.assistant').innerText.includes('Потоковый ответ');",'Нет потокового ответа');
  await input('#chat-prompt','Уточнение пользователя');await click('Отправить сообщение');

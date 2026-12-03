@@ -1,4 +1,12 @@
 /* Общая тема окна, меню, диалогов и строки ввода. */
+:root {
+    --motion-press: 90ms;
+    --motion-quick: 150ms;
+    --motion-surface: 190ms;
+    --motion-drawer: 220ms;
+    --motion-out: cubic-bezier(.22, .61, .36, 1);
+}
+
 * {
     box-sizing: border-box;
 }
@@ -486,15 +494,30 @@ button {
     white-space: nowrap;
 }
 
-.desktop-header-actions {
+.chat-header-actions {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 4px;
+}
+
+.chat-tools-toggle {
+    width: auto;
+    gap: 5px;
+    padding-inline: 10px;
+}
+
+.chat-tools-label {
+    color: var(--text);
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.chat-header-action[aria-expanded=true] {
+    background: var(--selection);
 }
 
 .mobile-header-menu,
-.mobile-header-actions,
-.mobile-popup-item {
+.popup-item.mobile-popup-item {
     display: none;
 }
 
@@ -868,12 +891,13 @@ blockquote {
     z-index: 20;
     pointer-events: none;
     visibility: hidden;
-    transition: visibility 220ms;
+    transition: visibility 0s var(--motion-drawer);
 }
 
 .drawer-layer.open {
     pointer-events: auto;
     visibility: visible;
+    transition-delay: 0s;
 }
 
 .drawer-scrim {
@@ -882,7 +906,7 @@ blockquote {
     border: 0;
     background: #0004;
     opacity: 0;
-    transition: opacity 220ms;
+    transition: opacity var(--motion-drawer) var(--motion-out);
 }
 
 .drawer-layer.open .drawer-scrim {
@@ -904,7 +928,7 @@ blockquote {
     background: var(--drawer);
     box-shadow: 0 8px 24px #0003;
     transform: translateX(-105%);
-    transition: transform 220ms cubic-bezier(.22, .61, .36, 1);
+    transition: transform var(--motion-drawer) var(--motion-out);
     overflow: hidden;
 }
 
@@ -1093,6 +1117,36 @@ blockquote {
     color: var(--accent);
 }
 
+#chat-tools-menu .popup-item {
+    min-height: 44px;
+}
+
+.chat-menu-group + .chat-menu-group {
+    margin-top: 4px;
+    padding-top: 4px;
+    border-top: 1px solid var(--line);
+}
+
+.chat-menu-heading {
+    display: block;
+    padding: 5px 12px 2px;
+    color: var(--muted);
+    font-size: 11px;
+}
+
+.popup-item.chat-menu-delete {
+    color: var(--danger-ink);
+    background: var(--danger-from);
+}
+
+.popup-item.chat-menu-delete:not(:disabled):hover {
+    background: var(--danger-to);
+}
+
+.chat-menu-delete .material-icons {
+    color: inherit;
+}
+
 .message-search {
     display: flex;
     align-items: center;
@@ -1111,8 +1165,17 @@ blockquote {
     display: flex;
     align-items: center;
     justify-content: center;
-    background: #0008;
     padding: 20px 32px;
+}
+
+.modal-backdrop::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background: #0008;
+    animation: fade-in var(--motion-surface) var(--motion-out);
 }
 
 .dialog {
@@ -1680,13 +1743,18 @@ blockquote {
         gap: 6px;
     }
 
-    .desktop-header-actions {
-        display: none;
+    .mobile-header-menu {
+        display: block;
     }
 
-    .mobile-header-menu,
-    .mobile-header-actions {
-        display: block;
+    .chat-header-action {
+        width: 44px;
+        height: 44px;
+        padding: 0;
+    }
+
+    .chat-tools-label {
+        display: none;
     }
 
     .header-title strong {
@@ -1833,7 +1901,7 @@ blockquote {
         top: 54px;
     }
 
-    .mobile-popup-item {
+    .popup-item.mobile-popup-item {
         display: flex;
     }
 
@@ -2035,9 +2103,13 @@ blockquote {
 
 @media (max-width: 599px) {
 
-    .app[data-platform=android] .mobile-header-menu .brand-button,
-    .app[data-platform=android] .mobile-header-actions .brand-button {
+    .app[data-platform=android] .mobile-header-menu .brand-button {
         --button-size: 48px !important;
+    }
+
+    .app[data-platform=android] .chat-header-action {
+        width: 48px;
+        height: 48px;
     }
 }
 
@@ -2488,48 +2560,48 @@ select.preference-select,
     }
 }
 
-/* Только opacity/transform: без анимации размеров, размытия и постоянного will-change. */
+/* Появление не меняет размеры элементов и не запускает пересчёт раскладки на каждом кадре. */
 @keyframes surface-enter {
     from {
         opacity: 0;
-        transform: translateY(6px)
+        transform: translateY(var(--motion-offset, 6px));
     }
+}
 
-    to {
-        opacity: 1;
-        transform: translateY(0)
-    }
+@keyframes fade-in {
+    from { opacity: 0; }
 }
 
 .dialog,
-.floating-menu,
+.confirmation {
+    animation: surface-enter var(--motion-surface) var(--motion-out);
+}
+
+.floating-menu[data-positioned] {
+    --motion-offset: 4px;
+    visibility: visible;
+    animation: surface-enter var(--motion-quick) var(--motion-out);
+}
+
 .agent-action,
-.activity-item {
-    animation: surface-enter 140ms ease-out;
+.activity-item,
+.composer .reply-draft,
+.composer .attachment {
+    animation: surface-enter var(--motion-quick) var(--motion-out);
 }
 
-.button,
-.plain-icon,
-.brand-button,
-.settings-navigation-row {
-    transition: background-color 120ms ease-out, opacity 120ms ease-out;
+/* Оповещение вне дока уже использует transform для центрирования. */
+.snackbar:not(.activity-item) {
+    animation: fade-in var(--motion-quick) var(--motion-out);
 }
 
-@media(prefers-reduced-motion:reduce) {
+:is(.button, .plain-icon, .brand-button, .settings-navigation-row, .popup-item):not(:disabled) {
+    transition: background-color 120ms ease-out, opacity var(--motion-quick) var(--motion-out);
+}
 
-    .dialog,
-    .floating-menu,
-    .agent-action,
-    .activity-item {
-        animation: none
-    }
-
-    .button,
-    .plain-icon,
-    .brand-button,
-    .settings-navigation-row {
-        transition: none
-    }
+:is(.button, .plain-icon, .brand-button, .settings-navigation-row, .popup-item):not(:disabled):active {
+    opacity: .78;
+    transition-duration: var(--motion-press);
 }
 
 /* Общая полоса состояния занимает место над вводом и остаётся доступной поверх диалогов. */

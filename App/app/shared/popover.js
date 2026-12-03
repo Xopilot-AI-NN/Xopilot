@@ -1,11 +1,6 @@
 await new Promise(resolve => requestAnimationFrame(resolve));
 const menu = document.getElementById(menuId);
-const findAnchor = () => {
-    let anchor = document.getElementById(anchorId);
-    // При изменении ширины заголовок переключает кнопки без перемонтирования меню.
-    if (anchorId === 'chat-tools-desktop' && !anchor?.getClientRects().length) anchor = document.getElementById('chat-tools-mobile');
-    return anchor;
-};
+const findAnchor = () => document.getElementById(anchorId);
 if (menu && findAnchor()) {
     window.__xopilotPopovers ??= {};
     window.__xopilotPopovers[menuId]?.abort();
@@ -24,18 +19,26 @@ if (menu && findAnchor()) {
         const size = menu.getBoundingClientRect();
         menu.style.left = Math.max(left+margin, Math.min(rect.left,left+width-size.width-margin))+'px';
         menu.style.top = (upward?Math.max(top+margin,rect.top-size.height-margin):Math.max(top+margin,rect.bottom+margin))+'px';
-        menu.style.visibility = 'visible';
     };
     position();
+    menu.dataset.positioned = '';
     addEventListener('resize',position,{signal:controller.signal});
     addEventListener('scroll',position,{capture:true,signal:controller.signal});
     window.visualViewport?.addEventListener('resize',position,{signal:controller.signal});
-    menu.querySelector('button:not(:disabled)')?.focus({preventScroll:true});
-    menu.addEventListener('keydown',event=>{
-        const controls=[...menu.querySelectorAll('button:not(:disabled)')];
-        let index=controls.indexOf(document.activeElement);
-        if(event.key==='ArrowDown'||event.key==='ArrowUp'){
-            event.preventDefault();index=(index+(event.key==='ArrowDown'?1:-1)+controls.length)%controls.length;controls[index]?.focus();
-        }
-    },{signal:controller.signal});
+    const availableControls = () => [...menu.querySelectorAll('button:not(:disabled)')]
+        .filter(button => button.getClientRects().length);
+    availableControls()[0]?.focus({preventScroll:true});
+    menu.addEventListener('keydown', event => {
+        if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+        event.preventDefault();
+        const controls = availableControls();
+        if (!controls.length) return;
+        const current = controls.indexOf(document.activeElement);
+        let next;
+        if (event.key === 'Home') next = 0;
+        else if (event.key === 'End') next = controls.length - 1;
+        else if (event.key === 'ArrowDown') next = (current + 1) % controls.length;
+        else next = (current <= 0 ? controls.length : current) - 1;
+        controls[next].focus();
+    }, {signal: controller.signal});
 }

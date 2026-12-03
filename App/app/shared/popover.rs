@@ -47,7 +47,7 @@ pub fn build_popover(
                     let anchor = serde_json::to_string(&focus_anchor).unwrap();
                     document::eval(
                         &format!(
-                            "let anchor=document.getElementById({anchor});if(!anchor?.getClientRects().length)anchor=document.getElementById('chat-tools-mobile');(anchor?.matches('button')?anchor:anchor?.querySelector('button'))?.focus({{preventScroll:true}});",
+                            "const anchor=document.getElementById({anchor});(anchor?.matches('button')?anchor:anchor?.querySelector('button'))?.focus({{preventScroll:true}});",
                         ),
                     );
                     onclose.call(());

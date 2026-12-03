@@ -4,4 +4,5 @@ pub mod account;
 pub mod main;
 pub mod models;
 pub mod personalizations;
+mod storage_privacy;
 pub mod updates;

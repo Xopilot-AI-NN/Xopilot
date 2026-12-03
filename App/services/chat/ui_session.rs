@@ -7,6 +7,9 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
+pub const STORAGE_SETTINGS_SECTION: usize = 6;
+pub const PRIVACY_SETTINGS_SECTION: usize = 7;
+
 #[derive(
     Clone,
     Copy,
@@ -52,9 +55,10 @@ pub fn load(store: &Store) -> Result<Session> {
         let mut value: Session =
             read_json(db, "ui_session_v1")
                 .unwrap_or_default();
-        value.settings_section = value
-            .settings_section
-            .filter(|section| *section < 6);
+        value.settings_section =
+            value.settings_section.filter(|section| {
+                *section <= PRIVACY_SETTINGS_SECTION
+            });
         value.history.truncate(16);
         value.scrolls.retain(|key, value| {
             key.len() < 100 && value.is_finite()

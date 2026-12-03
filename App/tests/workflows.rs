@@ -127,6 +127,31 @@ fn deleting_a_workspace_keeps_its_chats() {
     );
 }
 
+#[test]
+fn chat_creation_rolls_back_if_configuration_fails() {
+    let store = store();
+    let result: anyhow::Result<i64> = store.with(|db| {
+        db.create_chat_with(
+            "Проектный чат",
+            |id| {
+                drafts::write_draft(
+                    db,
+                    id,
+                    &Draft::default(),
+                )?;
+                anyhow::bail!("Проект не найден");
+            },
+        )
+    });
+    assert!(result.is_err());
+    assert!(
+        store
+            .with(chat_store::list_chat_items)
+            .unwrap()
+            .is_empty()
+    );
+}
+
 /// Проверяет сохранение шаблонов и документов через SQLCipher.
 #[test]
 fn templates_and_canvas_survive_the_real_store() {

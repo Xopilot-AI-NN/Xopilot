@@ -1,13 +1,23 @@
 // Описание: Новые сценарии агента, автоматического профиля и настоящей локальной Gemma.
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
-module.exports=async function({root,evaluate,wait,click,input,close,check,until,resize,requests,modelDirectory,screenshot}){
+async function checkChatMenu({evaluate,wait,click,check,resize}) {
     resize(1000);await wait(350);
     if(await evaluate("return !!document.querySelector('button[title=\"Закрыть поиск\"]');"))await click('Закрыть поиск');
-    await click('Поиск, закладки и экспорт');resize(390);await wait(350);
-    await check('Открытое меню следует за мобильной кнопкой после изменения ширины',"const menu=document.querySelector('#chat-tools-menu').getBoundingClientRect(),anchor=document.querySelector('#chat-tools-mobile').getBoundingClientRect();return menu.left>=0&&menu.right<=innerWidth&&menu.top>=anchor.bottom;");
-    await evaluate("setTimeout(()=>document.querySelector('#chat-tools-menu').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true})),0);return true;");await wait(200);
-    await check('Escape закрывает выпадающее меню',"return !document.querySelector('#chat-tools-menu');");
+    await click('Действия чата');
+    await check('Фокус меню пропускает скрытую кнопку нового чата', "return document.activeElement?.lastChild?.textContent.trim()==='Закладки';");
+    resize(390);await wait(350);
+    await check('Открытое меню следует за кнопкой действий при изменении ширины', "const menu=document.querySelector('#chat-tools-menu').getBoundingClientRect(),anchor=document.querySelector('#chat-tools-toggle').getBoundingClientRect();return menu.left>=0&&menu.right<=innerWidth&&menu.top>=anchor.bottom;");
+    if (await evaluate("return innerWidth<600;")) {
+        await evaluate("document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Home',bubbles:true}));return true;");
+        await check('На узком экране новый чат доступен и с клавиатуры', "return document.activeElement?.lastChild?.textContent.trim()==='Новый чат' && document.activeElement.getBoundingClientRect().height>=44;");
+    }
+    await evaluate("setTimeout(()=>document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true})),0);return true;");await wait(200);
+    await check('Escape закрывает меню и возвращает фокус кнопке действий', "return !document.querySelector('#chat-tools-menu') && document.activeElement?.id==='chat-tools-toggle';");
     resize(1000);await wait(350);
+}
+
+module.exports=async function({root,evaluate,wait,click,input,close,check,until,resize,requests,modelDirectory,screenshot}){
+    await checkChatMenu({evaluate,wait,click,check,resize});
     const project=path.join(root,'agent-project');fs.mkdirSync(project);fs.writeFileSync(path.join(project,'example.txt'),'До действий агента');
     await click('Рабочие пространства');await click('Новое пространство');
     await input('.dialog input:not([placeholder])','Проект агента');await input('.dialog input[placeholder="/home/user/project"]',project);await click('Сохранить проект');await click('Привязать текущий чат');await close();
@@ -53,6 +63,8 @@ module.exports=async function({root,evaluate,wait,click,input,close,check,until,
     }
 };
 
+
+module.exports.chatMenu = checkChatMenu;
 
 async function checkProfile({evaluate,wait,click,input,close,check,until,resize,requests,screenshot}) {
     const accountRequests=requests.length;

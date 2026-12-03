@@ -24,9 +24,10 @@ module.exports = async function offline({
   await check("Глубина размышления изменена", "return document.querySelector('#reasoning-trigger').textContent.includes('Высокий');");
   await click("Режим агента");await click("Чат без инструментов");
   await click("Размышление");await click("Выключить размышление");
-  // Закрываю список повторным нажатием, не затрагивая режим отправки сообщения.
-  await evaluate("setTimeout(()=>document.querySelector('#reasoning-menu').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true})),0);return true;");
-  await until("return !document.querySelector('#reasoning-menu');", "Список размышления не закрылся");
+  await until("return !document.querySelector('#reasoning-menu') && document.querySelector('#reasoning-trigger').textContent.includes('Выкл');", "Размышление не выключилось");
+  await click("Размышление");
+  await check("Вместо отдельного включения доступны уровни и выбор «Выключить»", "const menu=document.querySelector('#reasoning-menu');return !menu.innerText.includes('Включить размышление') && menu.querySelector('button').getAttribute('aria-pressed')==='true';");
+  await click("Выключить размышление");
   await input("#chat-prompt", "Черновик общего UI-теста");
   await click("Открыть меню");
   await click("Настройки");
@@ -103,6 +104,7 @@ module.exports = async function offline({
   await input(".dialog textarea", "Текст, сохранённый общим UI-тестом");
   await click("Сохранить");
   for (const format of ["docx", "xlsx"]) {
+    await click("Действия Canvas");
     await click("Экспорт " + format);
     await until(
       `return document.querySelector('.dialog [role=status]')?.innerText.includes('.${format}');`,

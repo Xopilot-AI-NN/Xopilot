@@ -51,6 +51,38 @@ fn session_and_draft_survive_reopening_database() {
     );
 }
 
+#[test]
+fn storage_and_privacy_restore_as_separate_settings_sections()
+ {
+    let store = Store::new(
+        advanced_xopilot::db::Database::open(
+            ":memory:",
+            &"f".repeat(64),
+        )
+        .unwrap(),
+    );
+    for section in [
+        ui_session::STORAGE_SETTINGS_SECTION,
+        ui_session::PRIVACY_SETTINGS_SECTION,
+    ] {
+        let session = Session {
+            screen: Screen::Settings,
+            settings_section: Some(section),
+            ..Session::default()
+        };
+        ui_session::save(
+            &store,
+            &session,
+            None,
+            &Draft::default(),
+        )
+        .unwrap();
+        assert!(
+            ui_session::load(&store).unwrap() == session
+        );
+    }
+}
+
 /// Повреждённая или устаревшая UI-запись не блокирует открытие защищённой истории.
 #[test]
 fn obsolete_ui_session_is_bounded_and_optional() {

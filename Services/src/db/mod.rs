@@ -276,6 +276,26 @@ impl Database {
         Ok(self.conn.last_insert_rowid())
     }
 
+    /// Создаёт чат и сохраняет связанные настройки в одной транзакции.
+    pub fn create_chat_with<E>(
+        &self,
+        title: &str,
+        configure: impl FnOnce(
+            i64,
+        )
+            -> std::result::Result<(), E>,
+    ) -> std::result::Result<i64, E>
+    where
+        E: From<rusqlite::Error>,
+    {
+        let transaction =
+            self.conn.unchecked_transaction()?;
+        let id = self.create_chat(title)?;
+        configure(id)?;
+        transaction.commit()?;
+        Ok(id)
+    }
+
     /// Полная версия: с цитатой/ответом и списком вложений (имя, путь).
     #[allow(clippy::too_many_arguments)] // Сохраняем контракт нативного хранилища.
     pub fn add_message_full(

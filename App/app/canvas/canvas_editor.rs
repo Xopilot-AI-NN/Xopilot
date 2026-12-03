@@ -1,9 +1,13 @@
-// Файл: App/app/canvas/canvas_editor.rs
-// Описание: Текст, код, рисунки и изолированный HTML-предпросмотр.
+// Описание: Рабочая область Canvas с локальным сохранением и предпросмотром.
 use super::drawing::build_drawing;
-use crate::app::shared::icons;
 use crate::{
-    app::state::{self, AppState},
+    app::{
+        shared::{
+            icons, popover::build_popover,
+            select::build_select,
+        },
+        state::{self, AppState},
+    },
     services::{
         self,
         canvases::{self, Document},
@@ -11,15 +15,98 @@ use crate::{
 };
 use dioxus::prelude::*;
 
-/// Редактирует документы Canvas с защитой несохранённых и внешних изменений.
+// Таблица хранится как TSV в текстовом Canvas, совместимом с прежними версиями.
+const TABLE_VIEW: &str = "canvas_table_view";
+const KINDS: [(&str, &str, &str); 5] = [
+    ("text", "Текст / Markdown", "Текст Markdown"),
+    ("table", "Таблица", "Таблица · TSV"),
+    ("code", "Код", "Исходный код"),
+    ("web", "HTML-сайт", "Исходный HTML"),
+    ("drawing", "Рисунок", "Холст"),
+];
+
+fn canvas_kind(document: &Document) -> &str {
+    if document.kind == "text"
+        && document
+            .extra
+            .get(TABLE_VIEW)
+            .and_then(|value| value.as_bool())
+            == Some(true)
+    {
+        "table"
+    } else {
+        &document.kind
+    }
+}
+
+fn set_canvas_kind(document: &mut Document, kind: String) {
+    if kind == "table" {
+        document.kind = "text".into();
+        document
+            .extra
+            .insert(TABLE_VIEW.into(), true.into());
+    } else {
+        document.kind = kind;
+        document.extra.remove(TABLE_VIEW);
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum View {
+    Edit,
+    Split,
+    Preview,
+}
+
+impl View {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Edit => "edit",
+            Self::Split => "split",
+            Self::Preview => "preview",
+        }
+    }
+}
+
+fn new_document(state: Signal<AppState>) -> Document {
+    Document {
+        kind: "text".into(),
+        chat_id: state.peek().active,
+        ..Default::default()
+    }
+}
+
+fn insert_markup(
+    prefix: &'static str,
+    suffix: &'static str,
+) {
+    let prefix = serde_json::to_string(prefix).unwrap();
+    let suffix = serde_json::to_string(suffix).unwrap();
+    // Используем нативную вставку для истории Undo и запасной путь для старых WebView.
+    document::eval(&format!(
+        r#"
+        const field = document.getElementById('canvas-content');
+        if (!field || field.closest('[hidden], [inert]')) return;
+        const start = field.selectionStart, end = field.selectionEnd;
+        const prefix = {prefix}, suffix = {suffix};
+        const text = prefix + field.value.slice(start, end) + suffix;
+        field.focus({{preventScroll: true}});
+        field.setSelectionRange(start, end);
+        if (!document.execCommand('insertText', false, text)) {{
+            field.setRangeText(text, start, end, 'end');
+            field.dispatchEvent(new Event('input', {{bubbles: true}}));
+        }}
+        field.setSelectionRange(start + prefix.length, end + prefix.length);
+    "#
+    ));
+}
+
+/// Редактирует документы Canvas с защитой несохранённых изменений.
 #[component]
 pub fn build_canvas_dialog() -> Element {
     let mut state = use_context::<Signal<AppState>>();
     let mut docs = use_signal(Vec::<Document>::new);
-    let mut current = use_signal(|| Document {
-        kind: "text".into(),
-        ..Default::default()
-    });
+    let mut current = use_signal(|| new_document(state));
     let mut revision = use_signal(|| 0u64);
     let mut status = use_signal(String::new);
     let mut dirty = use_signal(|| false);
@@ -27,6 +114,8 @@ pub fn build_canvas_dialog() -> Element {
     let mut deleting = use_signal(|| false);
     let mut editor_session = use_signal(|| 0u64);
     let mut saving = use_signal(|| false);
+    let mut actions = use_signal(|| false);
+    let mut view = use_signal(|| View::Edit);
     use_effect(move || {
         state.write().unsaved = *dirty.read()
     });
@@ -50,88 +139,202 @@ pub fn build_canvas_dialog() -> Element {
             state::report(state, result);
         }
     });
+    let mut open_document = move |next: Document| {
+        current.set(next);
+        editor_session += 1;
+        view.set(View::Edit);
+        dirty.set(false);
+        status.set(String::new());
+        deleting.set(false);
+    };
+    let mut choose_document = move |next| {
+        deleting.set(false);
+        if *dirty.peek() {
+            pending.set(Some(next));
+        } else {
+            open_document(next);
+        }
+    };
+    let mut mark_dirty = move || {
+        dirty.set(true);
+        status.set(String::new());
+    };
     let document = current.read().clone();
+    let kind = canvas_kind(&document);
+    let drawing = kind == "drawing";
+    let can_preview =
+        matches!(kind, "text" | "table" | "web");
+    let can_delete = !document.id.is_empty();
+    let active_view = if can_preview {
+        *view.read()
+    } else {
+        View::Edit
+    };
     let session = *editor_session.read();
+    let source_label = KINDS
+        .iter()
+        .find(|(id, _, _)| *id == kind)
+        .map_or("Текст", |(_, _, label)| *label);
+    let placeholder = match kind {
+        "table" => {
+            "Вставьте данные из таблицы или начните с первой ячейки…"
+        }
+        "web" => "Введите HTML…",
+        "code" => "Введите код…",
+        _ => "Начните писать…",
+    };
+    let state_label = if *saving.read() {
+        "Подождите…"
+    } else if *dirty.read() {
+        "Есть несохранённые изменения"
+    } else if can_delete {
+        "Сохранено на устройстве"
+    } else {
+        "Новый документ"
+    };
     rsx! {
+        style { {include_str!("workbench.css")} }
         div {
-            class: "page",
-            div {
-                class: "page-content",
-                inert: if *saving.read() { Some("") } else { None },
-                div {
-                    class: "canvas-document-row",
-                    label {
-                        class: "field",
-                        "Документ"
-                        crate::app::shared::select::build_select {
-                            id: "canvas-document",
-                            label: "Документ",
-                            value: document.id.clone(),
-                            options: std::iter::once((String::new(), "Новый документ".to_owned()))
-                                .chain(docs.read().iter().map(|doc| (doc.id.clone(), doc.title.clone())))
-                                .collect::<Vec<_>>(),
-                            onchange: move |id: String| {
-                                let selected = if id.is_empty() {
-                                    Some(Document {
-                                        kind: "text".into(),
-                                        chat_id: state.read().active,
-                                        ..Default::default()
-                                    })
-                                } else {
-                                    docs.read().iter().find(|doc| doc.id == id).cloned()
-                                };
-                                if let Some(selected) = selected {
-                                    if *dirty.read() {
-                                        pending.set(Some(selected));
-                                    } else {
-                                        current.set(selected);
-                                        editor_session += 1;
-                                        status.set(String::new());
-                                        deleting.set(false);
-                                    }
-                                }
+            class: "canvas-workbench",
+            inert: if *saving.read() { Some("") } else { None },
+            header { class: "canvas-header",
+                div { class: "canvas-library",
+                    icons::build_icon { name: "folder_open" }
+                    build_select {
+                        id: "canvas-document",
+                        label: "Документ",
+                        value: document.id.clone(),
+                        options: std::iter::once((String::new(), "Новый документ".to_owned()))
+                            .chain(docs.read().iter().map(|doc| (doc.id.clone(), doc.title.clone())))
+                            .collect::<Vec<_>>(),
+                        onchange: move |id: String| {
+                            if !id.is_empty() && id == current.peek().id { return; }
+                            let selected = if id.is_empty() {
+                                Some(new_document(state))
+                            } else {
+                                docs.peek().iter().find(|doc| doc.id == id).cloned()
+                            };
+                            if let Some(selected) = selected { choose_document(selected); }
+                        },
+                    }
+                    button {
+                        class: "canvas-tool canvas-new",
+                        title: "Новый Canvas",
+                        "aria-label": "Новый Canvas",
+                        onclick: move |_| choose_document(new_document(state)),
+                        icons::build_icon { name: "add" }
+                        span { "Новый" }
+                    }
+                }
+                div { class: "canvas-titlebar",
+                    label { class: "canvas-title-field",
+                        span { "Название" }
+                        input {
+                            id: "canvas-title",
+                            placeholder: "Без названия",
+                            value: "{document.title}",
+                            oninput: move |e| {
+                                current.write().title = e.value();
+                                mark_dirty();
                             },
                         }
                     }
-                    button {
-                        class: "plain-icon",
-                        title: "Новый Canvas",
-                        onclick: move |_| {
-                            let new = Document {
-                                kind: "text".into(),
-                                chat_id: state.read().active,
-                                ..Default::default()
-                            };
-                            if *dirty.read() {
-                                pending.set(Some(new));
-                            } else {
-                                current.set(new);
-                                editor_session += 1;
-                                status.set(String::new());
-                                deleting.set(false);
+                    div { class: "canvas-actions",
+                        if !drawing || can_delete {
+                            button {
+                                id: "canvas-actions-trigger",
+                                class: "canvas-tool",
+                                "aria-label": "Действия Canvas",
+                                title: "Действия Canvas",
+                                "aria-haspopup": "menu",
+                                "aria-expanded": *actions.read(),
+                                "aria-controls": "canvas-actions-menu",
+                                onclick: move |_| { actions.toggle(); },
+                                icons::build_icon { name: "more_horiz" }
                             }
-                        },
-                        icons::build_icon {
-                            name: "add",
+                            if *actions.read() {
+                                build_popover {
+                                    id: "canvas-actions-menu",
+                                    anchor: "canvas-actions-trigger",
+                                    onclose: move |_| actions.set(false),
+                                    if !drawing {
+                                        for format in ["docx", "xlsx"] {
+                                            button {
+                                                class: "popup-item",
+                                                role: "menuitem",
+                                                onclick: move |_| {
+                                                    actions.set(false);
+                                                    document::eval("document.getElementById('canvas-actions-trigger')?.focus({preventScroll:true});");
+                                                    let document = current.peek().clone();
+                                                    spawn(async move {
+                                                        let result = services::runtime::blocking(move || {
+                                                            services::office::save(&document.title, &document.content, format)
+                                                        }).await;
+                                                        match result {
+                                                            Ok(path) if *editor_session.peek() == session => {
+                                                                status.set(format!("Документ сохранён: {}", path.display()));
+                                                            }
+                                                            Ok(_) => {},
+                                                            Err(error) => state::report(state, Err(error)),
+                                                        }
+                                                    });
+                                                },
+                                                icons::build_icon { name: "download" }
+                                                "Экспорт {format}"
+                                            }
+                                        }
+                                    }
+                                    if can_delete {
+                                        button {
+                                            class: "popup-item canvas-delete-action",
+                                            role: "menuitem",
+                                            onclick: move |_| {
+                                                actions.set(false);
+                                                pending.set(None);
+                                                deleting.set(true);
+                                            },
+                                            icons::build_icon { name: "delete_outline" }
+                                            "Удалить Canvas"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        button {
+                            class: "button primary canvas-save",
+                            onclick: move |_| {
+                                if *saving.peek() { return; }
+                                saving.set(true);
+                                spawn(async move {
+                                    let result = async {
+                                        let store = state::store(state)?;
+                                        let value = current.peek().clone();
+                                        let saved = services::runtime::blocking(move || canvases::save_document(&store, value)).await?;
+                                        current.set(saved);
+                                        dirty.set(false);
+                                        pending.set(None);
+                                        revision += 1;
+                                        status.set("Canvas сохранён".into());
+                                        Ok(())
+                                    }.await;
+                                    saving.set(false);
+                                    state::report(state, result);
+                                });
+                            },
+                            "Сохранить"
                         }
                     }
                 }
-                if pending.read().is_some() {
-                    div {
-                        class: "section row",
-                        role: "alert",
-                        "Есть несохранённые изменения. Переключить документ?"
+            }
+            if pending.read().is_some() {
+                div { class: "canvas-guard", role: "alert",
+                    p { "Есть несохранённые изменения. Переключить документ?" }
+                    div { class: "canvas-guard-actions",
                         button {
                             class: "button danger",
                             onclick: move |_| {
                                 let next = pending.write().take();
-                                if let Some(next) = next {
-                                    current.set(next);
-                                    editor_session += 1;
-                                    dirty.set(false);
-                                    status.set(String::new());
-                                    deleting.set(false);
-                                }
+                                if let Some(next) = next { open_document(next); }
                             },
                             "Отбросить изменения"
                         }
@@ -142,199 +345,250 @@ pub fn build_canvas_dialog() -> Element {
                         }
                     }
                 }
-                section {
-                    class: "section",
-                    label {
-                        class: "field",
-                        "Название"
-                        input {
-                            value: "{document.title}",
-                            oninput: move |e| {
-                                current.write().title = e.value();
-                                dirty.set(true);
-                            },
-                        }
-                    }
-                    label {
-                        class: "field",
-                        "Вид"
-                        crate::app::shared::select::build_select {
-                            id: "canvas-kind",
-                            label: "Вид Canvas",
-                            value: document.kind.clone(),
-                            options: vec![
-                                ("text".into(), "Текст / Markdown".into()),
-                                ("code".into(), "Код".into()),
-                                ("web".into(), "HTML-сайт".into()),
-                                ("drawing".into(), "Рисунок".into()),
-                            ],
-                            onchange: move |kind: String| {
-                                if current.peek().kind == kind { return; }
-                                current.write().kind = kind;
-                                editor_session += 1;
-                                dirty.set(true);
-                            },
-                        }
-                    }
-                    if document.kind == "drawing" {
-                        build_drawing {
-                            key: "{session}",
-                            strokes: document.extra.get("strokes").cloned(),
-                            size: document.extra.get("drawing_size").cloned(),
-                            status,
-                            onchange: move |(strokes, size)| {
-                                if *editor_session.peek() != session { return; }
-                                let mut value = current.write();
-                                value.extra.insert("strokes".into(), strokes);
-                                value.extra.insert("drawing_size".into(), size);
-                                dirty.set(true);
-                            }
-                        }
-                    } else {
-                        textarea {
-                            class: "editor",
-                            "aria-label": "Содержимое Canvas",
-                            value: "{document.content}",
-                            oninput: move |e| {
-                                current.write().content = e.value();
-                                dirty.set(true);
-                            },
-                        }
-                    }
-                    div {
-                        class: "row",
+            }
+            if *deleting.read() {
+                div { class: "canvas-guard", role: "alert",
+                    p { "Удалить этот Canvas вместе с несохранёнными изменениями?" }
+                    div { class: "canvas-guard-actions",
+                        button { class: "button", onclick: move |_| deleting.set(false), "Отмена" }
                         button {
-                            class: "button primary",
+                            class: "button danger",
                             onclick: move |_| {
                                 if *saving.peek() { return; }
                                 saving.set(true);
                                 spawn(async move {
                                     let result = async {
                                         let store = state::store(state)?;
-                                        let value = current.read().clone();
-                                        let saved = services::runtime::blocking(move || canvases::save_document(
-                                                &store,
-                                                value,
-                                            ))
-                                            .await?;
-                                        current.set(saved);
-                                        dirty.set(false);
+                                        let id = current.peek().id.clone();
+                                        services::runtime::blocking(move || canvases::delete_document(&store, &id)).await?;
+                                        pending.set(None);
+                                        open_document(new_document(state));
                                         revision += 1;
-                                        status.set("Canvas сохранён".into());
+                                        status.set("Canvas удалён".into());
                                         Ok(())
-                                    }
-                                        .await;
+                                    }.await;
                                     saving.set(false);
                                     state::report(state, result);
                                 });
                             },
-                            "Сохранить"
+                            "Подтвердить удаление Canvas"
                         }
-                        if *dirty.read() {
-                            span {
-                                class: "notice",
-                                "Есть несохранённые изменения"
-                            }
-                        }
-                        for format in ["docx", "xlsx"] {
-                            if document.kind != "drawing" {
-                                button {
-                                    class: "button",
-                                    onclick: move |_| {
-                                        let document = current.read().clone();
-                                        spawn(async move {
-                                            let result = services::runtime::blocking(move || {
-                                                services::office::save(&document.title, &document.content, format)
-                                            }).await;
-                                            match result {
-                                                Ok(path) => status.set(format!("Документ сохранён: {}", path.display())),
-                                                Err(error) => state::report(state, Err(error)),
-                                            }
-                                        });
-                                    },
-                                    "Экспорт {format}"
-                                }
-                            }
-                        }
-                        if !document.id.is_empty() {
-                            button {
-                                class: "button danger",
-                                onclick: move |_| deleting.set(true),
-                                "Удалить Canvas"
-                            }
-                        }
-                    }
-                    if *deleting.read() {
-                        div {
-                            class: "section",
-                            role: "alert",
-                            p {
-                                "Удалить этот Canvas вместе с несохранёнными изменениями?"
-                            }
-                            div {
-                                class: "row",
-                                button {
-                                    class: "button",
-                                    onclick: move |_| deleting.set(false),
-                                    "Отмена"
-                                }
-                                button {
-                                    class: "button danger",
-                                    onclick: move |_| {
-                                        spawn(async move {
-                                            let result = async {
-                                                let store = state::store(state)?;
-                                                let id = current.peek().id.clone();
-                                                services::runtime::blocking(move || canvases::delete_document(
-                                                        &store,
-                                                        &id,
-                                                    ))
-                                                    .await?;
-                                                current
-                                                    .set(Document {
-                                                        kind: "text".into(),
-                                                        chat_id: state.peek().active,
-                                                        ..Default::default()
-                                                    });
-                                                dirty.set(false);
-                                                deleting.set(false);
-                                                revision += 1;
-                                                status.set("Canvas удалён".into());
-                                                Ok(())
-                                            }
-                                                .await;
-                                            state::report(state, result);
-                                        });
-                                    },
-                                    "Подтвердить удаление Canvas"
-                                }
-                            }
-                        }
-                    }
-                    p {
-                        class: "notice",
-                        role: "status",
-                        "{status}"
                     }
                 }
-                if document.kind == "web" {
-                    iframe {
-                        class: "preview",
-                        title: "Предпросмотр Canvas",
-                        "sandbox": "",
-                        referrerpolicy: "no-referrer",
-                        srcdoc: format!(
-                            "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:;\">{}",
-                            document.content,
-                        ),
+            }
+            div { class: "canvas-artifact",
+                div { class: "canvas-toolbar",
+                    div { class: "canvas-format",
+                        span { "Вид" }
+                        build_select {
+                            id: "canvas-kind",
+                            label: "Вид Canvas",
+                            value: kind.to_owned(),
+                            options: KINDS.iter().map(|(id, name, _)| ((*id).into(), (*name).into())).collect::<Vec<_>>(),
+                            onchange: move |kind: String| {
+                                if canvas_kind(&current.peek()) == kind { return; }
+                                set_canvas_kind(&mut current.write(), kind);
+                                editor_session += 1;
+                                view.set(View::Edit);
+                                mark_dirty();
+                            },
+                        }
                     }
-                } else if document.kind == "text" {
-                    section {
-                        class: "section markdown",
-                        dangerous_inner_html: crate::app::chat::messages::message::markdown_html(&document.content),
+                    if can_preview {
+                        div { class: "canvas-views", role: "group", "aria-label": "Режим просмотра Canvas",
+                            for (choice, label) in [(View::Edit, "Редактор"), (View::Split, "Рядом"), (View::Preview, "Предпросмотр")] {
+                                button {
+                                    class: "canvas-view",
+                                    "aria-pressed": active_view == choice,
+                                    onclick: move |_| view.set(choice),
+                                    "{label}"
+                                }
+                            }
+                        }
+                    }
+                }
+                if drawing {
+                    build_drawing {
+                        key: "{session}",
+                        strokes: document.extra.get("strokes").cloned(),
+                        size: document.extra.get("drawing_size").cloned(),
+                        status,
+                        onchange: move |(strokes, size)| {
+                            if *editor_session.peek() != session { return; }
+                            let mut value = current.write();
+                            value.extra.insert("strokes".into(), strokes);
+                            value.extra.insert("drawing_size".into(), size);
+                            mark_dirty();
+                        },
+                    }
+                } else {
+                    div { class: "canvas-panes", "data-view": active_view.name(),
+                        section { class: "canvas-pane canvas-source", "aria-label": "Редактор Canvas",
+                            hidden: active_view == View::Preview,
+                            div { class: "canvas-pane-heading",
+                                span { "{source_label}" }
+                                if kind == "text" {
+                                    div {
+                                        class: "canvas-markup-tools",
+                                        role: "group",
+                                        "aria-label": "Форматирование текста",
+                                        for (icon, label, prefix, suffix) in [
+                                            ("format_bold", "Жирный текст", "**", "**"),
+                                            ("format_italic", "Курсив", "*", "*"),
+                                            ("code", "Моноширинный текст", "`", "`"),
+                                        ] {
+                                            button {
+                                                class: "canvas-tool canvas-markup-tool",
+                                                title: label,
+                                                "aria-label": label,
+                                                onclick: move |_| insert_markup(prefix, suffix),
+                                                icons::build_icon { name: icon }
+                                            }
+                                        }
+                                    }
+                                } else if kind == "table" {
+                                    button {
+                                        class: "canvas-tool canvas-tab",
+                                        onclick: move |_| insert_markup("\t", ""),
+                                        "Вставить табуляцию"
+                                    }
+                                }
+                            }
+                            textarea {
+                                key: "{session}",
+                                id: "canvas-content",
+                                class: "canvas-content",
+                                "aria-label": "Содержимое Canvas",
+                                "aria-describedby": if kind == "table" { Some("canvas-table-hint") } else { None },
+                                spellcheck: kind == "text",
+                                placeholder,
+                                value: "{document.content}",
+                                oninput: move |e| {
+                                    current.write().content = e.value();
+                                    mark_dirty();
+                                },
+                            }
+                            if kind == "table" {
+                                p { id: "canvas-table-hint", class: "canvas-pane-hint",
+                                    "Табуляция разделяет ячейки, новая строка — строки таблицы."
+                                }
+                            }
+                        }
+                        if active_view != View::Edit {
+                            section { class: "canvas-pane canvas-preview", "aria-label": "Предпросмотр",
+                                div { class: "canvas-pane-heading", "Предпросмотр" }
+                                if document.content.trim().is_empty() {
+                                    div { class: "canvas-empty",
+                                        icons::build_icon { name: "description" }
+                                        p { "Здесь появится предпросмотр, когда вы добавите содержимое." }
+                                    }
+                                } else if kind == "web" {
+                                    iframe {
+                                        class: "canvas-html-preview",
+                                        title: "Предпросмотр Canvas",
+                                        "sandbox": "",
+                                        referrerpolicy: "no-referrer",
+                                        srcdoc: format!(
+                                            "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:;\">{}",
+                                            document.content,
+                                        ),
+                                    }
+                                } else if kind == "table" {
+                                    CanvasTable { content: document.content.clone() }
+                                } else {
+                                    div {
+                                        class: "canvas-markdown markdown",
+                                        dangerous_inner_html: crate::app::chat::messages::message::markdown_html(&document.content),
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            footer { class: "canvas-footer",
+                span { class: "canvas-save-state", "data-dirty": dirty(), "{state_label}" }
+                span { class: "canvas-feedback", role: "status", "{status}" }
+            }
+        }
+    }
+}
+
+#[component]
+fn CanvasTable(content: String) -> Element {
+    const ROW_LIMIT: usize = 100;
+    const COLUMN_LIMIT: usize = 32;
+    let mut lines = content.lines();
+    let mut clipped = false;
+    let rows = lines
+        .by_ref()
+        .take(ROW_LIMIT)
+        .map(|line| {
+            let mut cells = line.split('\t');
+            let row: Vec<_> =
+                cells.by_ref().take(COLUMN_LIMIT).collect();
+            clipped |= cells.next().is_some();
+            row
+        })
+        .collect::<Vec<_>>();
+    clipped |= lines.next().is_some();
+    let width =
+        rows.iter().map(Vec::len).max().unwrap_or_default();
+    rsx! {
+        div { class: "canvas-table-scroll", tabindex: 0, role: "region", "aria-label": "Ячейки таблицы",
+            table { class: "canvas-table", "aria-label": "Предпросмотр таблицы",
+                thead { tr {
+                    th { "aria-label": "Номер строки", "#" }
+                    for col in 1..=width { th { scope: "col", "{col}" } }
+                } }
+                tbody {
+                    for (index, row) in rows.iter().enumerate() {
+                        tr {
+                            th { scope: "row", "{index + 1}" }
+                            for col in 0..width { td { {row.get(col).copied().unwrap_or_default()} } }
+                        }
                     }
                 }
             }
         }
+        if clipped {
+            p { class: "canvas-pane-hint", "Показаны первые {ROW_LIMIT} строк и {COLUMN_LIMIT} столбца. Экспорт не ограничен предпросмотром." }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn table_view_round_trips_as_text_without_mutating_content_or_other_metadata()
+     {
+        let database =
+            advanced_xopilot::db::Database::open(
+                ":memory:",
+                &"a".repeat(64),
+            )
+            .unwrap();
+        let store = services::db::Store::new(database);
+        let mut doc = Document {
+            title: "Таблица".into(),
+            kind: "text".into(),
+            content: "А\tБ\n1\t2".into(),
+            ..Default::default()
+        };
+        doc.extra.insert("other".into(), 42.into());
+        set_canvas_kind(&mut doc, "table".into());
+        canvases::save_document(&store, doc).unwrap();
+        let mut saved = canvases::list_documents(&store)
+            .unwrap()
+            .remove(0);
+        assert_eq!(saved.kind, "text");
+        assert_eq!(canvas_kind(&saved), "table");
+        set_canvas_kind(&mut saved, "web".into());
+        assert_eq!(canvas_kind(&saved), "web");
+        assert!(!saved.extra.contains_key(TABLE_VIEW));
+        assert_eq!(saved.extra["other"], 42);
+        assert_eq!(saved.content, "А\tБ\n1\t2");
     }
 }

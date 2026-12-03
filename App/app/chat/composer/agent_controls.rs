@@ -66,14 +66,12 @@ fn toggle_automatic(state: Signal<AppState>) {
     selected.automatic = !selected.automatic;
     apply(state, selected);
 }
-/// Краткий план можно отдельно включать для обычного чата.
-fn toggle_reasoning(
-    state: Signal<AppState>,
-    enabled: bool,
-) {
+fn disable_reasoning(state: Signal<AppState>) {
     let mut selected = state.read().agent.clone();
-    selected.reasoning = !enabled;
-    apply(state, selected);
+    if selected.reasoning {
+        selected.reasoning = false;
+        apply(state, selected);
+    }
 }
 /// Изменение уровня применяется к следующей задаче.
 fn select_depth(
@@ -183,8 +181,12 @@ fn build_reasoning_controls() -> Element {
                 button {
                     class:"popup-item",
                     disabled:forced,
-                    onclick: move |_| toggle_reasoning(state,enabled),
-                    if enabled {"Выключить размышление"} else {"Включить размышление"}
+                    "aria-pressed": !enabled,
+                    onclick: move |_| {
+                        open.set(false);
+                        disable_reasoning(state);
+                    },
+                    "Выключить размышление"
                 }
                 for depth in [Depth::Light,Depth::Medium,Depth::High,Depth::Maximum] {
                     button {
@@ -194,7 +196,7 @@ fn build_reasoning_controls() -> Element {
                         {depth.label()}
                     }
                 }
-                p {class:"notice popover-description", "Глубина задаёт 1–4 дополнительных прохода модели: краткий план и проверку. Они видны в чате и увеличивают время ответа. Точный режим и координатор включают их обязательно."}
+                p {class:"notice popover-description", "Выберите глубину, чтобы включить размышление. Дополнительные проходы увеличивают время ответа. Точный режим и координатор используют их обязательно."}
             }
         }
     }

@@ -127,21 +127,28 @@ pub fn assign_chat(
     workspace_id: &str,
 ) -> Result<()> {
     store.with(|db| {
-        let mut state: Workspaces = read_json(db, KEY)?;
-        ensure!(
-            workspace_id == "all"
-                || state
-                    .items
-                    .iter()
-                    .any(|w| w.id == workspace_id),
-            "Пространство удалено"
-        );
-        state.chats.insert(
-            chat_id.to_string(),
-            workspace_id.into(),
-        );
-        write_json(db, KEY, &state)
+        assign_chat_in(db, chat_id, workspace_id)
     })
+}
+
+pub(crate) fn assign_chat_in(
+    db: &advanced_xopilot::db::Database,
+    chat_id: i64,
+    workspace_id: &str,
+) -> Result<()> {
+    let mut state: Workspaces = read_json(db, KEY)?;
+    ensure!(
+        workspace_id == "all"
+            || state
+                .items
+                .iter()
+                .any(|w| w.id == workspace_id),
+        "Пространство удалено"
+    );
+    state
+        .chats
+        .insert(chat_id.to_string(), workspace_id.into());
+    write_json(db, KEY, &state)
 }
 
 /// Возвращает инструкции и папку проекта выбранного разговора.

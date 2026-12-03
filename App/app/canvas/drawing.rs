@@ -72,7 +72,7 @@ pub(super) fn build_drawing(
                 });
             },
             div {
-                class: "row drawing-tools",
+                class: "drawing-tools",
                 label {
                     "Цвет кисти"
                     input { "data-ink": "", r#type: "color", value: "#123b43" }
@@ -81,9 +81,17 @@ pub(super) fn build_drawing(
                     "Толщина"
                     input { "data-width": "", r#type: "range", min: "1", max: "15", value: "3" }
                 }
-                button { class: "button", "data-undo": "", disabled: true, "Отменить штрих" }
-                button { class: "button", "data-redo": "", disabled: true, "Вернуть штрих" }
-                button { class: "button", "data-export": "", disabled: true, "Экспорт PNG" }
+                div { class: "canvas-drawing-history", role: "group", "aria-label": "История штрихов",
+                    button { class: "canvas-tool", "data-undo": "", disabled: true,
+                        title: "Отменить штрих", "aria-label": "Отменить штрих",
+                        span { "aria-hidden": "true", "↶" }
+                    }
+                    button { class: "canvas-tool", "data-redo": "", disabled: true,
+                        title: "Вернуть штрих", "aria-label": "Вернуть штрих",
+                        span { "aria-hidden": "true", "↷" }
+                    }
+                }
+                button { class: "canvas-tool canvas-png", "data-export": "", disabled: true, "Экспорт PNG" }
             }
             canvas { class: "drawing-surface", "aria-label": "Холст для рисования" }
         }

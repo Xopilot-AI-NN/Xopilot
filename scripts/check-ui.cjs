@@ -85,7 +85,18 @@ async function check(name, script) {
 const close = () => click('Закрыть окно');
 // Снимки снимаются только с окна запущенного стенда.
 const screenshot = name => {if(windowId)execFileSync('niri',['msg','action','screenshot-window','--id',String(windowId),'--path',path.join(root,name+'.png')]);};
-const menu = () => click(windowId && width < 600 ? 'Действия чата' : 'Поиск, закладки и экспорт');
+const menu = () => click('Действия чата');
+async function checkChatControls() {
+    await click('Поиск в чате');
+    await check('Поиск доступен напрямую и сразу получает фокус', "return document.activeElement?.id==='chat-search-input';");
+    await evaluate("setTimeout(()=>document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true})),0);return true;");
+    await until("return document.activeElement?.id==='chat-search-toggle';", 'Escape не вернул фокус кнопке поиска');
+    await check('В шапке только поиск и действия, удаление открывается из меню', "return document.querySelectorAll('.chat-header-actions button').length===2 && !document.querySelector('.chat-menu-delete');");
+    await menu(); await click('Удалить чат');
+    await check('Удаление чата требует отдельного подтверждения', "return document.querySelector('[role=alertdialog]')?.getAttribute('aria-label')==='Удалить чат?';");
+    await click('Отмена');
+    await check('После отмены удаления фокус возвращается к действиям чата', "return document.activeElement?.id==='chat-tools-toggle' && !!document.querySelector('.message');");
+}
 let width = 1000;
 function resize(next) {
     width = next;
@@ -158,11 +169,69 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
 (async () => {
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     await start();
+    if (process.env.XOPILOT_SETTINGS_SEARCH_ONLY) {
+        const attachments = path.join(root, 'data', 'materials');
+        fs.mkdirSync(attachments, {recursive: true});
+        fs.writeFileSync(path.join(attachments, 'storage-fixture.bin'), Buffer.alloc(2048));
+        await click('Настройки');
+        await input('#settings-search-input', 'диск');
+        await check('Поиск по слову «диск» находит только хранилище', "const titles=document.querySelectorAll('.settings-overview button strong');return titles.length===1 && titles[0].textContent==='Хранилище';");
+        await click('Хранилище');
+        await until("return !!document.querySelector('.storage-total');", 'Размер хранилища не появился');
+        await check('Хранилище открывается отдельно и показывает измеренные категории', "return document.querySelector('#dialog-title').textContent==='Хранилище' && !document.querySelector('.storage-privacy-notes') && document.querySelector('.storage-breakdown-list [data-category=materials] dd')?.textContent==='2,0 КиБ';");
+        fs.writeFileSync(path.join(attachments, 'storage-fixture.bin'), Buffer.alloc(4096));
+        await click('Обновить подсчёт');
+        await until("return document.querySelector('.storage-breakdown-list [data-category=materials] dd')?.textContent==='4,0 КиБ';", 'Обновление не пересчитало размер вложений');
+        await click('Назад к настройкам');
+        await input('#settings-search-input', 'приватность');
+        await check('Поиск по слову «приватность» находит только конфиденциальность', "const titles=document.querySelectorAll('.settings-overview button strong');return titles.length===1 && titles[0].textContent==='Конфиденциальность';");
+        await click('Конфиденциальность');
+        await check('Конфиденциальность открывается отдельно и описывает передачу данных', "return document.querySelector('#dialog-title').textContent==='Конфиденциальность' && !document.querySelector('.storage-breakdown-list') && document.querySelector('.privacy-mode[data-mode=unset]') && document.querySelector('.storage-privacy-notes').innerText.includes('провайдеру');");
+        await click('Настроить API'); await click('Назад к настройкам');
+        await check('Из API можно вернуться в Конфиденциальность', "return document.querySelector('#dialog-title').textContent==='Конфиденциальность';");
+        await click('Назад к настройкам');
+        await input('#settings-search-input', 'неттакогораздела');
+        await check('Поиск объясняет пустой результат', "return !!document.querySelector('.settings-search-empty') && !document.querySelector('.settings-overview button');");
+        await click('Очистить поиск настроек');
+        await check('Очистка поиска восстанавливает список настроек', "return document.querySelectorAll('.settings-overview button').length===10 && !document.querySelector('#settings-search-input').value;");
+        await check('Короткие группы не растягивают кнопки до высоты соседней группы', `
+            const [, , data, app] = [...document.querySelectorAll('.settings-overview-card')];
+            const rows = [...app.querySelectorAll('button')];
+            return rows.length === 2 && app.offsetHeight < data.offsetHeight
+                && rows.every(row => row.offsetHeight >= 64 && row.offsetHeight <= 76);
+        `);
+        if (windowId) {
+            resize(390); await wait(350);
+            await check('На узком экране группы настроек идут одной колонкой и не выходят за края', `
+                const cards = [...document.querySelectorAll('.settings-overview-card')].map(card => card.getBoundingClientRect());
+                return cards.length === 4 && cards.every(card => Math.abs(card.left - cards[0].left) < 1 && card.right <= innerWidth);
+            `);
+        }
+        console.log(`${results.length} проверок поиска и хранилища пройдено. Артефакты: ${root}`);
+        return;
+    }
+    if (process.env.XOPILOT_OFFLINE_TEST_ONLY) {
+        await require('./ui/offline.cjs')(require('./ui/client.cjs')(evaluate,results));
+        console.log(`${results.length} офлайн-проверок пройдено. Артефакты: ${root}`);
+        return;
+    }
     if (process.env.XOPILOT_PROFILE_TEST_ONLY) {
         await click('Настройки'); await click('Персонализация');
         await click('Тема оформления'); await click('Лес'); await close();
         await require('./check-ui-features.cjs').profile({evaluate,wait,click,input,close,check,until,resize,requests,screenshot});
         console.log(`${results.length} проверок профиля пройдено. Артефакты: ${root}`);
+        return;
+    }
+    if (process.env.XOPILOT_CHAT_CONTROLS_ONLY) {
+        await click('Выбор модели'); await click('Подключить API');
+        await input('.dialog input[placeholder="https://example.com/v1"]', `http://127.0.0.1:${server.address().port}/v1`);
+        await input('.dialog input[placeholder="Идентификатор из каталога провайдера"]', 'interface-test');
+        await click('Сохранить модель'); await close(); await close();
+        await input('#chat-prompt', 'Проверка действий чата'); await click('Отправить сообщение');
+        await until("return !!document.querySelector('.message.assistant') && !document.querySelector('button[title=\"Остановить ответ\"]');", 'Чат не получил ответ');
+        await checkChatControls();
+        await require('./check-ui-features.cjs').chatMenu({evaluate,wait,click,check,resize});
+        console.log(`${results.length} проверок действий чата пройдено. Артефакты: ${root}`);
         return;
     }
     if (process.env.XOPILOT_CHAT_TEST_ONLY) {
@@ -179,6 +248,16 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
     await check('Выдвижное меню принимает клики и получает фокус', "return !document.querySelector('.drawer-layer').inert && document.activeElement.classList.contains('drawer');");
     await check('Затемнение меню сохраняет доступное имя без всплывающей подсказки', "const scrim=document.querySelector('.drawer-scrim');return scrim.getAttribute('aria-label')==='Закрыть меню'&&!scrim.hasAttribute('title');");
     await click('Настройки');
+    await check('Диалог и затемнение учитывают системную настройку движения', `
+        const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+        const dialog = getComputedStyle(document.querySelector('.dialog'));
+        const scrim = getComputedStyle(document.querySelector('.modal-backdrop'), '::before');
+        return dialog.animationName === (reduced ? 'none' : 'surface-enter')
+            && scrim.animationName === (reduced ? 'none' : 'fade-in') && scrim.pointerEvents === 'none';
+    `);
+    await click('Подключить API');
+    await check('Подключение API доступно с главной страницы настроек', "return document.querySelector('#dialog-title').textContent==='Подключение API';");
+    await click('Назад к настройкам');
     for (const section of ['Профиль и аккаунт', 'Персонализация', 'Модели', 'История', 'Обновления', 'О приложении']) {
         await click(section);
         await check('Все окна настроек сохраняют общий размер: '+section, "const r=document.querySelector('.dialog').getBoundingClientRect();window.__settingsSize??={width:r.width,height:r.height};return Math.abs(r.width-window.__settingsSize.width)<1&&Math.abs(r.height-window.__settingsSize.height)<1;");
@@ -231,6 +310,12 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
     await close(); await click('Остаться'); await click('Сохранить проект');
     await click('Привязать текущий чат');
     await check('Привязка проекта обновляет заголовок чата', "return document.querySelector('.header-title').innerText.includes('Проект UI-проверки');");
+    await click('Новый чат в проекте');
+    await check('Новый чат сразу получает контекст проекта и чистый черновик', "return !document.querySelector('.dialog') && document.querySelector('.header-title').innerText.includes('Проект UI-проверки') && document.querySelector('#chat-prompt').value==='';");
+    await click('Рабочие пространства'); await click('Проект UI-проверки');
+    await evaluate("setTimeout(()=>document.querySelector('.workspaces-chat[aria-current=false]').click(),0);return true;");
+    await until("return document.querySelector('#chat-prompt').value==='Черновик первого чата';", 'Старый черновик проекта не восстановлен');
+    await click('Рабочие пространства'); await click('Проект UI-проверки');
     await click('Открыть файлы'); await click('Список файлов');
     await check('Список показывает файлы выбранного проекта', "return document.querySelector('.dialog pre').innerText.includes('example.txt');");
     await input('.dialog input[placeholder="src/main.rs"]', 'example.txt'); await click('Открыть файл');
@@ -248,8 +333,14 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
     await check('Удаление пространства сохраняет чат и снимает привязку', "return document.querySelector('.header-title').innerText.includes('Все чаты') && !document.querySelector('.dialog').innerText.includes('Удалить пространство');");
     assert(fs.existsSync(path.join(project, 'example.txt')));
     await close();
-    await click('Canvas');
+    await menu(); await click('Canvas');
     await input('.dialog input', 'Canvas UI-проверки');
+    await input('.dialog textarea', '# Сохранённый Canvas');
+    await click('Рядом');
+    await check('Canvas показывает редактор и предпросмотр одновременно', "return document.querySelector('#canvas-content').getClientRects().length && document.querySelector('.canvas-preview h1')?.textContent==='Сохранённый Canvas';");
+    await evaluate("document.querySelector('#canvas-content').setSelectionRange(2, 13);return true;");
+    await click('Жирный текст');
+    await until("return document.querySelector('.canvas-preview strong')?.textContent==='Сохранённый';", 'Форматирование не появилось в Canvas');
     await input('.dialog textarea', '# Сохранённый Canvas');
     await click('Сохранить');
     await click('Документ'); await click('Новый документ');
@@ -258,12 +349,20 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
     await check('Сохранённый Canvas открывается по выбору из списка', "return document.querySelector('.dialog textarea').value === '# Сохранённый Canvas';");
     await input('.dialog textarea', 'Несохранённая правка'); await close();
     await click('Остаться'); await click('Сохранить');
-    await click('Удалить Canvas'); await click('Подтвердить удаление Canvas');
+    await click('Действия Canvas'); await click('Удалить Canvas'); await click('Подтвердить удаление Canvas');
     await click('Документ');
     await check('Canvas удаляется только после подтверждения', "return document.querySelectorAll('[role=listbox] [role=option]').length === 1 && document.querySelector('.dialog textarea').value === '';");
     await click('Новый документ');
     await close();
-    await menu(); await click('Шаблоны запросов'); await click('Создать');
+    await menu();
+    await check('Меню появляется после позиционирования', `
+        const menu = document.querySelector('.floating-menu[data-positioned]');
+        if (!menu) return false;
+        const style = getComputedStyle(menu);
+        const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+        return style.visibility === 'visible' && style.animationName === (reduced ? 'none' : 'surface-enter');
+    `);
+    await click('Шаблоны запросов'); await click('Создать');
     await input('.dialog .section input', 'Шаблон UI-проверки'); await input('.dialog textarea', 'Первый текст шаблона');
     await click('Добавить шаблон'); await click('Изменить шаблон'); await input('.dialog textarea', 'Исправленный шаблон'); await click('Сохранить шаблон');
     await check('Шаблон редактируется без создания дубликата', "return document.querySelectorAll('.dialog .list .section').length === 1 && document.querySelector('.dialog .list').innerText.includes('Исправленный шаблон');");
@@ -299,6 +398,7 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
     await input('input[aria-label="Поиск по сообщениям"]', 'ничегонесовпадает');
     await check('Поиск без совпадений объясняет пустую ленту', "return document.querySelector('.search-empty')?.innerText.includes('Ничего не найдено');");
     await click('Закрыть поиск');
+    await checkChatControls();
     await menu();
     const notificationStarted = Date.now();
     await click('Экспортировать чат');
@@ -337,7 +437,7 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
         await until("return document.querySelector('.profile-name span:first-child')?.textContent==='Имя на узком экране';", 'Ник не сохранился в узком окне');
         await close();
         resize(1000); await wait(350);
-        await click('Поиск, закладки и экспорт'); await click('Закладки');
+        await menu(); await click('Закладки');
         execFileSync('niri', ['msg', 'action', 'screenshot-window', '--id', String(windowId), '--path', path.join(root, 'desktop-empty-bookmarks.png')]);
     }
     await require('./check-ui-features.cjs')({root,evaluate,wait,click,input,close,check,until,resize,requests,modelDirectory,screenshot});

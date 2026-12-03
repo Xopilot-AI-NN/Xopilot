@@ -13,6 +13,7 @@ use std::path::PathBuf;
 #[component]
 pub fn build_project_editor(
     workspace: Workspace,
+    on_close: EventHandler<()>,
 ) -> Element {
     let mut state = use_context::<Signal<AppState>>();
     let mut path = use_signal(String::new);
@@ -23,16 +24,27 @@ pub fn build_project_editor(
     let mut output = use_signal(String::new);
     let mut dirty = use_signal(|| false);
     let mut closing = use_signal(|| false);
-    use_effect(move || {
-        state.write().unsaved = *dirty.read()
-    });
-    use_drop(move || state.write().unsaved = false);
+    let mut set_dirty = move |value| {
+        dirty.set(value);
+        state.write().unsaved = value;
+    };
     let root = PathBuf::from(&workspace.folder);
     rsx! {
         section {
-            class: "section",
-            h2 {
-                "Файлы · {workspace.name}"
+            class: "section workspaces-panel workspaces-editor",
+            div {
+                class: "workspaces-editor-heading",
+                h3 {
+                    tabindex: -1,
+                    onmounted: move |event| async move { let _ = event.data().set_focus(true).await; },
+                    "Файлы · {workspace.name}"
+                }
+                button {
+                    class: "button",
+                    disabled: *dirty.read(),
+                    onclick: move |_| on_close.call(()),
+                    "К обзору проекта"
+                }
             }
             div {
                 class: "row",
@@ -180,7 +192,7 @@ pub fn build_project_editor(
                                 original.set(project_tools::fingerprint(&text));
                                 content.set(text);
                                 opened_path.set(opened);
-                                dirty.set(false);
+                                set_dirty(false);
                                 Ok(())
                             }
                                 .await;
@@ -201,7 +213,7 @@ pub fn build_project_editor(
                     value: "{content}",
                     oninput: move |e| {
                         content.set(e.value());
-                        dirty.set(true);
+                        set_dirty(true);
                     },
                 }
                 div {
@@ -226,7 +238,7 @@ pub fn build_project_editor(
                                             ))
                                             .await?;
                                         original.set(fingerprint);
-                                        dirty.set(false);
+                                        set_dirty(false);
                                         Ok(())
                                     }
                                         .await;
@@ -267,7 +279,7 @@ pub fn build_project_editor(
                                 content.set(String::new());
                                 opened_path.set(String::new());
                                 original.set(String::new());
-                                dirty.set(false);
+                                set_dirty(false);
                                 closing.set(false);
                             },
                             "Отбросить"

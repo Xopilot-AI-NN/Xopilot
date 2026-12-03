@@ -99,10 +99,14 @@ pub fn build_overlay() -> Element {
             }
         }
         Screen::Api => {
+            let from_settings =
+                state.read().dialog_history.last()
+                    == Some(&Screen::Settings);
             rsx! {
                 dialog::build_dialog {
                     title: "Подключение API",
                     narrow: true,
+                    back: from_settings.then(|| EventHandler::new(move |_| state::dismiss(state))),
                     api_settings::build_api_settings {
                     }
                 }

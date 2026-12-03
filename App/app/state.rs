@@ -456,7 +456,21 @@ pub async fn switch_chat(
 
 /// Создаёт пустой чат, предварительно сохранив предыдущий черновик.
 pub async fn new_chat(
+    state: Signal<AppState>,
+) -> Result<()> {
+    create_chat(state, None).await
+}
+
+pub async fn new_project_chat(
+    state: Signal<AppState>,
+    workspace: String,
+) -> Result<()> {
+    create_chat(state, Some(workspace)).await
+}
+
+async fn create_chat(
     mut state: Signal<AppState>,
+    workspace: Option<String>,
 ) -> Result<()> {
     anyhow::ensure!(
         !state.read().live_active,
@@ -477,9 +491,13 @@ pub async fn new_chat(
             "Остановите текущий ответ перед созданием чата"
         );
     }
-    let draft = Draft {
-        reply_to: None,
-        ..state.read().draft.clone()
+    let draft = if workspace.is_some() {
+        Draft::default()
+    } else {
+        Draft {
+            reply_to: None,
+            ..state.read().draft.clone()
+        }
     };
     let _change = ChatChange::begin(state)?;
     persist_draft(state).await?;
@@ -491,11 +509,13 @@ pub async fn new_chat(
     let id = services::runtime::background(async move {
         store
             .run(move |db| {
-                let id = db.create_chat("Новый чат")?;
-                services::drafts::write_draft(
-                    db, id, &draft,
-                )?;
-                Ok(id)
+                db.create_chat_with("Новый чат", |id| {
+                    services::drafts::write_draft(db, id, &draft)?;
+                    if let Some(workspace) = workspace {
+                        services::workspaces::assign_chat_in(db, id, &workspace)?;
+                    }
+                    Ok(())
+                })
             })
             .await
     })

@@ -8,6 +8,16 @@ use crate::app::{
 };
 use dioxus::prelude::*;
 
+fn focus_chat_control(id: &'static str) {
+    document::eval(&format!(
+        "requestAnimationFrame(() => {{
+            const control = document.getElementById('{id}');
+            const target = control?.matches(':disabled') ? document.getElementById('chat-tools-toggle') : control;
+            target?.focus({{preventScroll: true}});
+        }});"
+    ));
+}
+
 /// Собирает заголовок, сообщения, карточки действий и строку ввода.
 #[component]
 pub fn build_chat() -> Element {
@@ -92,78 +102,52 @@ pub fn build_chat() -> Element {
                 }
             }
             div {
-                class: "desktop-header-actions",
-                brand::build_brand_button {
-                    icon: "add_comment_outlined",
-                    label: "Новый чат",
-                    size: 36,
-                    role: "create",
-                    disabled: busy,
+                class: "chat-header-actions",
+                button {
+                    id: "chat-search-toggle",
+                    class: "plain-icon chat-header-action",
+                    title: "Поиск в чате",
+                    "aria-label": "Поиск в чате",
+                    "aria-expanded": *searching.read(),
+                    "aria-controls": searching.read().then_some("chat-message-search"),
+                    disabled: messages.is_empty() && !*searching.read(),
                     onclick: move |_| {
-                        spawn(async move {
-                            let result = state::new_chat(state).await;
-                            state::report(state, result);
-                        });
+                        let was_open = *searching.peek();
+                        let open = !was_open || *bookmarks_only.peek();
+                        query.set(String::new());
+                        bookmarks_only.set(false);
+                        searching.set(open);
+                        if open && was_open {
+                            focus_chat_control("chat-search-input");
+                        }
                     },
-                }
-                brand::build_brand_button {
-                    icon: "forum_outlined",
-                    label: "Все чаты",
-                    size: 36,
-                    onclick: move |_| state::navigate(state, Screen::Chats),
+                    icons::build_icon { name: "search" }
                 }
                 button {
-                    id: "chat-tools-desktop",
-                    class: "plain-icon",
-                    title: "Поиск, закладки и экспорт",
-                    "aria-label": "Поиск, закладки и экспорт",
+                    id: "chat-tools-toggle",
+                    class: "plain-icon chat-header-action chat-tools-toggle",
+                    title: "Действия чата",
+                    "aria-label": "Действия чата",
+                    "aria-haspopup": "menu",
                     "aria-expanded": *popup.read(),
+                    "aria-controls": popup.read().then_some("chat-tools-menu"),
                     onclick: move |_| {
-                        let open = *popup.read();
+                        let open = *popup.peek();
                         popup.set(!open);
                     },
-                    icons::build_icon {
-                        name: "search",
-                    }
-                }
-                brand::build_brand_button {
-                    icon: "draw_outlined",
-                    label: "Canvas",
-                    size: 36,
-                    role: "ai",
-                    onclick: move |_| state::navigate(state, Screen::Canvas),
-                }
-                brand::build_brand_button {
-                    icon: "delete_outline",
-                    label: "Удалить чат",
-                    size: 36,
-                    role: "danger",
-                    disabled: busy,
-                    onclick: move |_| deleting.set(true),
-                }
-            }
-            div {
-                class: "mobile-header-actions",
-                div {
-                    id: "chat-tools-mobile",
-                    brand::build_brand_button {
-                        icon: "more_horiz",
-                        label: "Действия чата",
-                        size: 44,
-                        onclick: move |_| {
-                            let open = *popup.read();
-                            popup.set(!open);
-                        },
-                    }
+                    icons::build_icon { name: "more_horiz" }
+                    span { class: "chat-tools-label", "Действия" }
                 }
             }
             if *popup.read() {
                 crate::app::shared::popover::build_popover {
                     id: "chat-tools-menu",
-                    anchor: "chat-tools-desktop",
+                    anchor: "chat-tools-toggle",
                     onclose: move |_| popup.set(false),
                     button {
                         class: "popup-item mobile-popup-item",
+                        role: "menuitem",
+                        disabled: busy,
                         onclick: move |_| {
                             popup.set(false);
                             spawn(async move {
@@ -171,117 +155,139 @@ pub fn build_chat() -> Element {
                                 state::report(state, result);
                             });
                         },
-                        icons::build_icon {
-                            name: "add_comment",
-                        }
+                        icons::build_icon { name: "add_comment" }
                         "Новый чат"
                     }
-                    for (icon, label, screen) in [
-                        ("forum", "Все чаты", Screen::Chats),
-                        ("draw", "Canvas", Screen::Canvas),
-                        ("library_books", "Материалы", Screen::Materials),
-                    ]
-                    {
+                    div {
+                        class: "chat-menu-group",
+                        role: "group",
+                        "aria-label": "В этом чате",
+                        span { class: "chat-menu-heading", "aria-hidden": "true", "В этом чате" }
                         button {
-                            class: "popup-item mobile-popup-item",
+                            class: "popup-item",
+                            role: "menuitem",
                             onclick: move |_| {
                                 popup.set(false);
-                                state::navigate(state, screen);
+                                bookmarks_only.set(true);
+                                query.set(String::new());
+                                let was_open = *searching.peek();
+                                searching.set(true);
+                                if was_open {
+                                    focus_chat_control("chat-search-input");
+                                }
                             },
-                            icons::build_icon {
-                                name: icon,
+                            icons::build_icon { name: "bookmark_border" }
+                            "Закладки"
+                        }
+                        if !filtered.is_empty() {
+                            button {
+                                class: "popup-item",
+                                role: "menuitem",
+                                onclick: move |_| {
+                                    popup.set(false);
+                                    focus_chat_control("chat-tools-toggle");
+                                    document::eval("const list=document.getElementById('chat-messages');if(list)list.scrollTop=0;");
+                                },
+                                icons::build_icon { name: "arrow_downward" }
+                                "К последним сообщениям"
                             }
-                            "{label}"
+                        }
+                        if active.is_some() {
+                            button {
+                                class: "popup-item",
+                                role: "menuitem",
+                                onclick: move |_| {
+                                    popup.set(false);
+                                    focus_chat_control("chat-tools-toggle");
+                                    spawn(async move {
+                                        let result = state::export_chat(state).await;
+                                        state::report(state, result);
+                                    });
+                                },
+                                icons::build_icon { name: "download" }
+                                "Экспортировать чат"
+                            }
                         }
                     }
-                    button {
-                        class: "popup-item",
-                        onclick: move |_| {
-                            popup.set(false);
-                            bookmarks_only.set(false);
-                            searching.set(true);
-                        },
-                        icons::build_icon {
-                            name: "search",
+                    div {
+                        class: "chat-menu-group",
+                        role: "group",
+                        "aria-label": "Инструменты",
+                        span { class: "chat-menu-heading", "aria-hidden": "true", "Инструменты" }
+                        for (icon, label, screen) in [
+                            ("draw", "Canvas", Screen::Canvas),
+                            ("text_snippet", "Шаблоны запросов", Screen::Templates),
+                        ] {
+                            button {
+                                class: "popup-item",
+                                role: "menuitem",
+                                onclick: move |_| {
+                                    popup.set(false);
+                                    state::navigate(state, screen);
+                                },
+                                icons::build_icon { name: icon }
+                                "{label}"
+                            }
                         }
-                        "Поиск в чате"
                     }
-                    button {
-                        class: "popup-item",
-                        onclick: move |_| {
-                            popup.set(false);
-                            state::navigate(state, Screen::Templates);
-                        },
-                        icons::build_icon {
-                            name: "text_snippet",
+                    if active.is_some() {
+                        div {
+                            class: "chat-menu-group",
+                            role: "presentation",
+                            button {
+                                class: "popup-item chat-menu-delete",
+                                role: "menuitem",
+                                disabled: busy,
+                                onclick: move |_| {
+                                    popup.set(false);
+                                    deleting.set(true);
+                                },
+                                icons::build_icon { name: "delete_outline" }
+                                "Удалить чат"
+                            }
                         }
-                        "Шаблоны запросов"
-                    }
-                    button {
-                        class: "popup-item",
-                        onclick: move |_| {
-                            popup.set(false);
-                            bookmarks_only.set(true);
-                            query.set(String::new());
-                            searching.set(true);
-                        },
-                        icons::build_icon {
-                            name: "bookmark_border",
-                        }
-                        "Закладки"
-                    }
-                    button {
-                        class: "popup-item",
-                        onclick: move |_| {
-                            popup.set(false);
-                            document::eval(
-                                "const list=document.getElementById('chat-messages');if(list)list.scrollTop=0;",
-                            );
-                        },
-                        icons::build_icon {
-                            name: "arrow_downward",
-                        }
-                        "К последним сообщениям"
-                    }
-                    button {
-                        class: "popup-item",
-                        onclick: move |_| {
-                            popup.set(false);
-                            spawn(async move {
-                                let result = state::export_chat(state).await;
-                                state::report(state, result);
-                            });
-                        },
-                        icons::build_icon {
-                            name: "download",
-                        }
-                        "Экспортировать чат"
                     }
                 }
             }
         }
         if *searching.read() {
             div {
+                id: "chat-message-search",
                 class: "message-search",
+                onkeydown: move |event| {
+                    if event.key() == Key::Escape {
+                        event.stop_propagation();
+                        query.set(String::new());
+                        searching.set(false);
+                        bookmarks_only.set(false);
+                        focus_chat_control("chat-search-toggle");
+                    }
+                },
                 label {
                     class: "outlined-search",
                     icons::build_icon {
                         name: "search",
                     }
                     input {
+                        id: "chat-search-input",
                         "aria-label": "Поиск по сообщениям",
                         placeholder: if *bookmarks_only.read() { "Поиск в закладках" } else { "Поиск в чате" },
                         value: "{query}",
+                        onmounted: move |event| async move {
+                            let _ = event.data().set_focus(true).await;
+                        },
                         oninput: move |e| query.set(e.value()),
                     }
                 }
                 button {
                     class: "plain-icon",
                     title: "Закрыть поиск",
+                    "aria-label": "Закрыть поиск",
                     onclick: move |_| {
                         query.set(String::new());
                         searching.set(false);
                         bookmarks_only.set(false);
+                        focus_chat_control("chat-search-toggle");
                     },
                     icons::build_icon {
                         name: "close",
@@ -364,6 +370,17 @@ pub fn build_chat() -> Element {
                     role: "alertdialog",
                     "aria-label": "Удалить чат?",
                     "aria-modal": "true",
+                    tabindex: -1,
+                    onmounted: move |_| {
+                        document::eval(include_str!("../shared/dialog_focus.js"));
+                    },
+                    onkeydown: move |event| {
+                        if event.key() == Key::Escape {
+                            event.stop_propagation();
+                            deleting.set(false);
+                            focus_chat_control("chat-tools-toggle");
+                        }
+                    },
                     h2 {
                         "Удалить чат?"
                     }
@@ -374,7 +391,10 @@ pub fn build_chat() -> Element {
                         class: "row dialog-actions",
                         button {
                             class: "button",
-                            onclick: move |_| deleting.set(false),
+                            onclick: move |_| {
+                                deleting.set(false);
+                                focus_chat_control("chat-tools-toggle");
+                            },
                             "Отмена"
                         }
                         button {
