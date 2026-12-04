@@ -10,6 +10,7 @@ use std::{
     io::Read,
     path::{Path, PathBuf},
     sync::{Mutex, OnceLock},
+    time::SystemTime,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -69,8 +70,14 @@ pub fn model(id: &str) -> Result<Model> {
 }
 /// Находит установленный файл, включая совместимый прежний каталог.
 pub fn installed_path(spec: Model) -> Result<PathBuf> {
-    let path =
-        super::paths::models_dir()?.join(spec.filename);
+    installed_path_in(&super::paths::models_dir()?, spec)
+}
+
+fn installed_path_in(
+    root: &Path,
+    spec: Model,
+) -> Result<PathBuf> {
+    let path = root.join(spec.filename);
     if path.is_file() {
         return Ok(path);
     }
@@ -82,6 +89,68 @@ pub fn installed_path(spec: Model) -> Result<PathBuf> {
     }
     anyhow::bail!("Сначала скачайте {}", spec.name)
 }
+
+// Метка описывает конкретный установленный файл, а не целевую версию загрузки.
+#[derive(Deserialize, Serialize, PartialEq)]
+struct ImportStamp {
+    size: u64,
+    modified: SystemTime,
+}
+
+impl ImportStamp {
+    fn new(metadata: std::fs::Metadata) -> Result<Self> {
+        Ok(Self {
+            size: metadata.len(),
+            modified: metadata.modified()?,
+        })
+    }
+}
+
+fn import_stamp_path(path: &Path) -> PathBuf {
+    path.with_extension("litertlm.import.json")
+}
+
+fn imported_file(path: &Path) -> Result<bool> {
+    let metadata = path.metadata()?;
+    if !metadata.is_file() {
+        return Ok(false);
+    }
+    let stamp: ImportStamp = serde_json::from_reader(
+        std::fs::File::open(import_stamp_path(path))?
+            .take(512),
+    )?;
+    Ok(stamp == ImportStamp::new(metadata)?)
+}
+
+/// Отличает проверенный пользовательский импорт от загрузки и старых установок.
+pub fn is_imported(spec: Model) -> bool {
+    super::paths::models_dir()
+        .and_then(|root| {
+            imported_file(&root.join(spec.filename))
+        })
+        .unwrap_or(false)
+}
+
+fn clear_import_stamp(path: &Path) {
+    if let Err(error) =
+        std::fs::remove_file(import_stamp_path(path))
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        tracing::warn!(
+            "Не удалось удалить метку импорта: {error}"
+        );
+    }
+}
+
+fn publish_download(
+    staged: &Path,
+    destination: &Path,
+) -> Result<()> {
+    std::fs::rename(staged, destination)?;
+    clear_import_stamp(destination);
+    Ok(())
+}
+
 /// Вычисляет SHA-256 потоком, проверяя отмену между блоками.
 pub fn digest_file(
     path: &Path,
@@ -147,7 +216,13 @@ pub fn progress(id: &str) -> Progress {
     if let Some(progress) =
         super::android_downloads::progress(id)
     {
-        return progress;
+        if progress.phase != "installed"
+            || model(id).is_ok_and(|spec| {
+                installed_path(spec).is_ok()
+            })
+        {
+            return progress;
+        }
     }
     if let Ok(jobs) = jobs().lock()
         && let Some(job) = jobs.get(id)
@@ -405,7 +480,7 @@ async fn download_to(
         );
     }
     ensure!(!token.is_cancelled(), "Пауза");
-    std::fs::rename(&part, root.join(spec.filename))?;
+    publish_download(&part, &root.join(spec.filename))?;
     notify(
         spec.id,
         "installed",
@@ -415,7 +490,7 @@ async fn download_to(
     );
     Ok(())
 }
-/// Копирует оригинальный файл и проверяет его до атомарной установки.
+/// Проверяет и публикует файл системной загрузки Android, а не пользовательский импорт.
 pub fn import(spec: Model, source: &Path) -> Result<()> {
     let root = super::paths::models_dir()?;
     let _lease = lock(&root, spec)?;
@@ -436,9 +511,9 @@ pub fn import(spec: Model, source: &Path) -> Result<()> {
             )? == super::model_updates::source(spec)?.1,
             "SHA-256 модели не совпадает"
         );
-        std::fs::rename(
+        publish_download(
             &temporary,
-            root.join(spec.filename),
+            &root.join(spec.filename),
         )?;
         Ok(())
     })();
@@ -457,24 +532,51 @@ pub fn import(spec: Model, source: &Path) -> Result<()> {
     }
     result
 }
-/// Принимает уже проверенный поток импорта, не создавая вторую гигабайтную копию.
+/// Принимает проверенный импорт; возвращает false, если модель уже установлена.
 pub(crate) fn install_staged(
     spec: Model,
     file: tempfile::NamedTempFile,
-) -> Result<()> {
-    let root = super::paths::models_dir()?;
-    let _lease = lock(&root, spec)?;
-    file.persist(root.join(spec.filename))
+) -> Result<bool> {
+    install_staged_in(
+        &super::paths::models_dir()?,
+        spec,
+        file,
+    )
+}
+
+fn install_staged_in(
+    root: &Path,
+    spec: Model,
+    file: tempfile::NamedTempFile,
+) -> Result<bool> {
+    let _lease = lock(root, spec)?;
+    if installed_path_in(root, spec).is_ok() {
+        return Ok(false);
+    }
+    let destination = root.join(spec.filename);
+    let stamp =
+        ImportStamp::new(file.as_file().metadata()?)?;
+    let mut metadata =
+        tempfile::NamedTempFile::new_in(root)?;
+    serde_json::to_writer(&mut metadata, &stamp)?;
+    metadata.as_file().sync_all()?;
+    // До публикации весов метка не видна как установленная модель.
+    metadata
+        .persist(import_stamp_path(&destination))
         .map_err(|e| e.error)?;
-    let size = root.join(spec.filename).metadata()?.len();
+    if let Err(error) = file.persist_noclobber(&destination)
+    {
+        clear_import_stamp(&destination);
+        return Err(error.error.into());
+    }
     notify(
         spec.id,
         "installed",
-        size,
-        Some(size),
+        stamp.size,
+        Some(stamp.size),
         String::new(),
     );
-    Ok(())
+    Ok(true)
 }
 /// Сохраняет явный выбор установленной локальной модели.
 pub fn select(store: &Store, id: &str) -> Result<String> {
@@ -497,14 +599,7 @@ pub fn remove(id: &str) -> Result<()> {
     super::litert::unload()?;
     let root = super::paths::models_dir()?;
     let _lease = lock(&root, spec)?;
-    for path in [
-        root.join(spec.filename),
-        root.join(format!("{}.part", spec.filename)),
-    ] {
-        if path.is_file() {
-            std::fs::remove_file(path)?;
-        }
-    }
+    remove_model_files(&root, spec)?;
     jobs()
         .lock()
         .map_err(|_| anyhow::anyhow!("Ошибка загрузчика"))?
@@ -512,10 +607,106 @@ pub fn remove(id: &str) -> Result<()> {
     Ok(())
 }
 
+fn remove_model_files(
+    root: &Path,
+    spec: Model,
+) -> Result<()> {
+    let destination = root.join(spec.filename);
+    if destination.is_file() {
+        std::fs::remove_file(&destination)?;
+    }
+    clear_import_stamp(&destination);
+    let part = root.join(format!("{}.part", spec.filename));
+    if part.is_file() {
+        std::fs::remove_file(part)?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Write;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[test]
+    fn import_provenance_preserves_existing_weights() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let spec = Model {
+            id: "test-import",
+            filename: "test-import.litertlm",
+            ..MODELS[0]
+        };
+        let path = root.join(spec.filename);
+        let staged = || {
+            let mut file =
+                tempfile::NamedTempFile::new_in(root)
+                    .unwrap();
+            file.write_all(b"verified import").unwrap();
+            file
+        };
+
+        std::fs::write(&path, b"verified download")
+            .unwrap();
+        assert!(
+            !install_staged_in(root, spec, staged())
+                .unwrap()
+        );
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            b"verified download"
+        );
+        assert!(!import_stamp_path(&path).exists());
+
+        remove_model_files(root, spec).unwrap();
+        assert!(installed_path_in(root, spec).is_err());
+        assert!(
+            install_staged_in(root, spec, staged())
+                .unwrap()
+        );
+        assert_eq!(
+            installed_path_in(root, spec).unwrap(),
+            path
+        );
+        assert!(imported_file(&path).unwrap());
+        assert!(
+            !install_staged_in(root, spec, staged())
+                .unwrap()
+        );
+        assert!(imported_file(&path).unwrap());
+        // Веса, метка и файл блокировки; временной копии нет.
+        assert_eq!(
+            std::fs::read_dir(root).unwrap().count(),
+            3
+        );
+
+        assert!(
+            publish_download(
+                &root.join("missing.part"),
+                &path
+            )
+            .is_err()
+        );
+        assert!(imported_file(&path).unwrap());
+        let download = staged();
+        publish_download(download.path(), &path).unwrap();
+        assert!(!import_stamp_path(&path).exists());
+        assert_eq!(
+            installed_path_in(root, spec).unwrap(),
+            path
+        );
+
+        remove_model_files(root, spec).unwrap();
+        assert!(
+            install_staged_in(root, spec, staged())
+                .unwrap()
+        );
+        remove_model_files(root, spec).unwrap();
+        assert!(installed_path_in(root, spec).is_err());
+        assert!(!import_stamp_path(&path).exists());
+    }
+
     /// Проверяет Range-продолжение и SHA-256 до публикации файла.
     #[tokio::test]
     async fn resume_checks_range_and_hash_before_publishing()

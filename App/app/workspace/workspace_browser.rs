@@ -26,7 +26,6 @@ pub fn build_workspaces_dialog() -> Element {
     let mut query = use_signal(String::new);
     let mut files_open = use_signal(|| false);
     let mut confirming = use_signal(|| false);
-    let mut pending = use_signal(|| false);
     let mut status = use_signal(String::new);
 
     use_drop(move || {
@@ -58,10 +57,10 @@ pub fn build_workspaces_dialog() -> Element {
 
     let app = state.read();
     let active = app.active;
-    let locked = app.unsaved || *pending.read();
+    let operation_locked = app.workspace_locked();
+    let locked = app.unsaved || operation_locked;
     let chat_locked = locked
         || app.busy
-        || app.changing_chat
         || app.live_active
         || app.uploading
         || !app.message_queue.is_empty();
@@ -121,7 +120,7 @@ pub fn build_workspaces_dialog() -> Element {
         style { {STYLES} }
         div {
             class: "workspaces-ui",
-            "aria-busy": *pending.read(),
+            "aria-busy": operation_locked,
             p { class: "workspaces-status", role: "status", "{status}" }
             if let Some(item) = draft.read().clone() {
                 section {
@@ -133,10 +132,11 @@ pub fn build_workspaces_dialog() -> Element {
                         class: "field",
                         "Название"
                         input {
-                            disabled: *pending.read(),
+                            disabled: operation_locked,
                             value: "{item.name}",
                             onmounted: move |event| async move { let _ = event.data().set_focus(true).await; },
                             oninput: move |event| {
+                                if state.peek().workspace_locked() { return; }
                                 if let Some(item) = draft.write().as_mut() {
                                     item.name = event.value();
                                     state.write().unsaved = true;
@@ -148,9 +148,10 @@ pub fn build_workspaces_dialog() -> Element {
                         class: "field",
                         "Инструкции для модели"
                         textarea {
-                            disabled: *pending.read(),
+                            disabled: operation_locked,
                             value: "{item.instructions}",
                             oninput: move |event| {
+                                if state.peek().workspace_locked() { return; }
                                 if let Some(item) = draft.write().as_mut() {
                                     item.instructions = event.value();
                                     state.write().unsaved = true;
@@ -162,10 +163,11 @@ pub fn build_workspaces_dialog() -> Element {
                         class: "field",
                         "Путь к папке на этом устройстве"
                         input {
-                            disabled: *pending.read(),
+                            disabled: operation_locked,
                             value: "{item.folder}",
                             placeholder: "/home/user/project",
                             oninput: move |event| {
+                                if state.peek().workspace_locked() { return; }
                                 if let Some(item) = draft.write().as_mut() {
                                     item.folder = event.value();
                                     state.write().unsaved = true;
@@ -181,25 +183,25 @@ pub fn build_workspaces_dialog() -> Element {
                         class: "row",
                         button {
                             class: "button primary",
-                            disabled: *pending.read(),
+                            disabled: operation_locked,
                             onclick: move |_| {
-                                if *pending.peek() { return; }
                                 let Some(mut item) = draft.peek().clone() else { return; };
+                                let Some(write) = state::WorkspaceWrite::begin(state) else { return; };
                                 if item.id.is_empty() {
                                     item.id = uuid::Uuid::new_v4().to_string();
                                 }
                                 let id = item.id.clone();
-                                pending.set(true);
                                 spawn(async move {
+                                    let _write = write;
                                     let result = async {
-                                        data.set(Some(update_workspaces(state, move |store| workspaces::save_workspace(store, item)).await?));
+                                        let saved = update_workspaces(state, move |store| workspaces::save_workspace(store, item)).await?;
+                                        publish_workspaces(state, data, saved);
                                         selected.set(Some(id));
                                         draft.set(None);
                                         state.write().unsaved = false;
                                         status.set("Пространство сохранено".into());
-                                        state::refresh(state, active).await
+                                        Ok(())
                                     }.await;
-                                    pending.set(false);
                                     state::report(state, result);
                                 });
                             },
@@ -207,8 +209,9 @@ pub fn build_workspaces_dialog() -> Element {
                         }
                         button {
                             class: "button",
-                            disabled: *pending.read(),
+                            disabled: operation_locked,
                             onclick: move |_| {
+                                if state.peek().workspace_locked() { return; }
                                 draft.set(None);
                                 state.write().unsaved = false;
                             },
@@ -224,6 +227,7 @@ pub fn build_workspaces_dialog() -> Element {
                         class: "button workspaces-back",
                         disabled: locked,
                         onclick: move |_| {
+                            if workspace_locked(state) { return; }
                             selected.set(None);
                             files_open.set(false);
                             confirming.set(false);
@@ -252,6 +256,7 @@ pub fn build_workspaces_dialog() -> Element {
                                 onclick: {
                                     let workspace = workspace.clone();
                                     move |_| {
+                                        if workspace_locked(state) || *confirming.peek() { return; }
                                         status.set(String::new());
                                         files_open.set(false);
                                         draft.set(Some(workspace.clone()));
@@ -263,6 +268,7 @@ pub fn build_workspaces_dialog() -> Element {
                                 class: "button workspaces-delete danger",
                                 disabled: locked || *confirming.read(),
                                 onclick: move |_| {
+                                    if workspace_locked(state) || *confirming.peek() { return; }
                                     status.set(String::new());
                                     confirming.set(true);
                                     files_open.set(false);
@@ -280,8 +286,12 @@ pub fn build_workspaces_dialog() -> Element {
                                 class: "row",
                                 button {
                                     class: "button",
-                                    disabled: *pending.read(),
-                                    onclick: move |_| confirming.set(false),
+                                    disabled: operation_locked,
+                                    onclick: move |_| {
+                                        if !state.peek().workspace_locked() {
+                                            confirming.set(false);
+                                        }
+                                    },
                                     "Отмена"
                                 }
                                 button {
@@ -290,20 +300,20 @@ pub fn build_workspaces_dialog() -> Element {
                                     onclick: {
                                         let id = workspace.id.clone();
                                         move |_| {
-                                            if *pending.peek() || state.peek().unsaved { return; }
+                                            if state.peek().unsaved || !*confirming.peek() { return; }
+                                            let Some(write) = state::WorkspaceWrite::begin(state) else { return; };
                                             let id = id.clone();
-                                            pending.set(true);
                                             spawn(async move {
+                                                let _write = write;
                                                 let result = async {
-                                                    data.set(Some(update_workspaces(state, move |store| workspaces::delete_workspace(store, &id)).await?));
+                                                    let saved = update_workspaces(state, move |store| workspaces::delete_workspace(store, &id)).await?;
+                                                    publish_workspaces(state, data, saved);
                                                     selected.set(None);
                                                     confirming.set(false);
                                                     files_open.set(false);
-                                                    state::refresh(state, active).await?;
                                                     status.set("Пространство удалено".into());
                                                     Ok(())
                                                 }.await;
-                                                pending.set(false);
                                                 state::report(state, result);
                                             });
                                         }
@@ -380,18 +390,18 @@ pub fn build_workspaces_dialog() -> Element {
                                     onclick: {
                                         let id = workspace.id.clone();
                                         move |_| {
-                                            if *pending.peek() || state.peek().unsaved { return; }
                                             let Some(chat) = active else { return; };
+                                            if workspace_locked(state) || state.peek().active != Some(chat) { return; }
+                                            let Some(write) = state::WorkspaceWrite::begin(state) else { return; };
                                             let id = id.clone();
-                                            pending.set(true);
                                             spawn(async move {
+                                                let _write = write;
                                                 let result = async {
-                                                    data.set(Some(update_workspaces(state, move |store| workspaces::assign_chat(store, chat, &id)).await?));
-                                                    state::refresh(state, active).await?;
+                                                    let saved = update_workspaces(state, move |store| workspaces::assign_chat(store, chat, &id)).await?;
+                                                    publish_workspaces(state, data, saved);
                                                     status.set("Чат привязан к проекту".into());
                                                     Ok(())
                                                 }.await;
-                                                pending.set(false);
                                                 state::report(state, result);
                                             });
                                         }
@@ -434,7 +444,11 @@ pub fn build_workspaces_dialog() -> Element {
                                         button {
                                             class: "button",
                                             disabled: locked,
-                                            onclick: move |_| files_open.set(true),
+                                            onclick: move |_| {
+                                                if !workspace_locked(state) && !*confirming.peek() {
+                                                    files_open.set(true);
+                                                }
+                                            },
                                             "Открыть файлы"
                                         }
                                     }
@@ -458,6 +472,7 @@ pub fn build_workspaces_dialog() -> Element {
                         class: "button primary",
                         disabled: locked || workspaces.is_none(),
                         onclick: move |_| {
+                            if workspace_locked(state) || data.peek().is_none() { return; }
                             status.set(String::new());
                             draft.set(Some(Workspace::default()));
                         },
@@ -518,6 +533,7 @@ pub fn build_workspaces_dialog() -> Element {
                                     onclick: {
                                         let id = workspace.id.clone();
                                         move |_| {
+                                            if workspace_locked(state) { return; }
                                             selected.set(Some(id.clone()));
                                             status.set(String::new());
                                         }
@@ -542,16 +558,39 @@ pub fn build_workspaces_dialog() -> Element {
     }
 }
 
+fn workspace_locked(state: Signal<AppState>) -> bool {
+    let value = state.peek();
+    value.unsaved || value.workspace_locked()
+}
+
+fn publish_workspaces(
+    mut state: Signal<AppState>,
+    mut data: Signal<Option<Workspaces>>,
+    saved: Workspaces,
+) {
+    // Обновление проекта меняет подпись чата, но не его историю или черновик.
+    let mut value = state.write();
+    value.workspace_name = value
+        .active
+        .and_then(|chat| saved.chats.get(&chat.to_string()))
+        .and_then(|id| {
+            saved.items.iter().find(|item| &item.id == id)
+        })
+        .map_or_else(
+            || "Все чаты".into(),
+            |item| item.name.clone(),
+        );
+    drop(value);
+    data.set(Some(saved));
+}
+
 async fn update_workspaces(
     state: Signal<AppState>,
-    update: impl FnOnce(&Store) -> anyhow::Result<()>
+    update: impl FnOnce(&Store) -> anyhow::Result<Workspaces>
     + Send
     + 'static,
 ) -> anyhow::Result<Workspaces> {
     let store = state::store(state)?;
-    services::runtime::blocking(move || {
-        update(&store)?;
-        workspaces::list_workspaces(&store)
-    })
-    .await
+    services::runtime::blocking(move || update(&store))
+        .await
 }

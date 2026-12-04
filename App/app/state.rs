@@ -26,6 +26,7 @@ pub struct AppState {
     pub history_revision: u64,
     pub reply_jump: Option<i64>,
     pub changing_chat: bool,
+    pub writing_workspace: bool,
     pub screen: Screen,
     pub sidebar: bool,
     pub theme: String,
@@ -62,6 +63,10 @@ pub struct AppState {
 }
 
 impl AppState {
+    pub(crate) fn workspace_locked(&self) -> bool {
+        self.changing_chat || self.writing_workspace
+    }
+
     /// Записываю сообщение сразу. В очереди остаётся только ID для будущей генерации.
     pub fn enqueue_message(
         &mut self,
@@ -165,6 +170,12 @@ pub fn navigate(
             Some("Дождитесь чтения вложений".into());
         return;
     }
+    if value.screen == Screen::Workspaces
+        && value.workspace_locked()
+        && value.screen != screen
+    {
+        return;
+    }
     if value.unsaved && value.screen != screen {
         value.pending_screen = Some(screen);
     } else {
@@ -189,6 +200,11 @@ pub fn navigate(
 /// Возвращается к предыдущему окну, не теряя изменённую форму.
 pub fn dismiss(mut state: Signal<AppState>) {
     let mut value = state.write();
+    if value.screen == Screen::Workspaces
+        && value.workspace_locked()
+    {
+        return;
+    }
     let target = value
         .dialog_history
         .last()
@@ -207,6 +223,11 @@ pub fn dismiss(mut state: Signal<AppState>) {
 /// Подтверждает отложенный переход и снимает признак несохранённых изменений.
 pub fn discard_pending(mut state: Signal<AppState>) {
     let mut value = state.write();
+    if value.screen == Screen::Workspaces
+        && value.workspace_locked()
+    {
+        return;
+    }
     if let Some(section) = value.pending_section.take() {
         value.unsaved = false;
         value.settings_section = section;
@@ -389,6 +410,31 @@ pub async fn persist_draft(
     Ok(())
 }
 
+// Удерживает редактор на экране до завершения записи в фоне.
+pub(crate) struct WorkspaceWrite(Signal<AppState>);
+
+impl WorkspaceWrite {
+    pub(crate) fn begin(
+        mut state: Signal<AppState>,
+    ) -> Option<Self> {
+        let mut value = state.write();
+        if value.workspace_locked() {
+            return None;
+        }
+        value.writing_workspace = true;
+        drop(value);
+        Some(Self(state))
+    }
+}
+
+impl Drop for WorkspaceWrite {
+    fn drop(&mut self) {
+        if let Ok(mut value) = self.0.try_write() {
+            value.writing_workspace = false;
+        }
+    }
+}
+
 pub(crate) struct ChatChange(Signal<AppState>);
 
 impl ChatChange {
@@ -403,6 +449,10 @@ impl ChatChange {
             !state.read().changing_chat,
             "Подождите, пока откроется чат"
         );
+        anyhow::ensure!(
+            !state.read().writing_workspace,
+            "Дождитесь завершения операции в проекте"
+        );
         state.write().changing_chat = true;
         Ok(Self(state))
     }
@@ -416,9 +466,56 @@ impl Drop for ChatChange {
     }
 }
 
+#[cfg(test)]
+mod workspace_tests {
+    use super::*;
+
+    #[test]
+    fn workspace_writes_and_chat_changes_exclude_each_other()
+     {
+        VirtualDom::new(|| rsx! {}).in_scope(
+            ScopeId::ROOT,
+            || {
+                let state = Signal::new(AppState {
+                    screen: Screen::Workspaces,
+                    ..AppState::default()
+                });
+
+                let change =
+                    ChatChange::begin(state).unwrap();
+                assert!(
+                    WorkspaceWrite::begin(state).is_none()
+                );
+                dismiss(state);
+                assert_eq!(
+                    state.peek().screen,
+                    Screen::Workspaces
+                );
+                drop(change);
+
+                let write =
+                    WorkspaceWrite::begin(state).unwrap();
+                assert!(ChatChange::begin(state).is_err());
+                navigate(state, Screen::Chats);
+                assert_eq!(
+                    state.peek().screen,
+                    Screen::Workspaces
+                );
+                drop(write);
+
+                navigate(state, Screen::Chats);
+                assert_eq!(
+                    state.peek().screen,
+                    Screen::Chats
+                );
+            },
+        );
+    }
+}
+
 /// Переключает чат после проверки занятости и сбрасывает контекст модели.
 pub async fn switch_chat(
-    mut state: Signal<AppState>,
+    state: Signal<AppState>,
     id: i64,
 ) -> Result<()> {
     anyhow::ensure!(
@@ -446,12 +543,7 @@ pub async fn switch_chat(
         services::litert::reset_context,
     )
     .await?;
-    refresh(state, Some(id)).await?;
-    let mut value = state.write();
-    value.screen = Screen::Chat;
-    value.dialog_history.clear();
-    value.sidebar = false;
-    Ok(())
+    open_changed_chat(state, id).await
 }
 
 /// Создаёт пустой чат, предварительно сохранив предыдущий черновик.
@@ -469,7 +561,7 @@ pub async fn new_project_chat(
 }
 
 async fn create_chat(
-    mut state: Signal<AppState>,
+    state: Signal<AppState>,
     workspace: Option<String>,
 ) -> Result<()> {
     anyhow::ensure!(
@@ -505,6 +597,7 @@ async fn create_chat(
         services::litert::reset_context,
     )
     .await?;
+    ensure_chat_editor_clean(&state.peek())?;
     let store = store(state)?;
     let id = services::runtime::background(async move {
         store
@@ -520,10 +613,30 @@ async fn create_chat(
             .await
     })
     .await?;
+    open_changed_chat(state, id).await
+}
+
+fn ensure_chat_editor_clean(
+    value: &AppState,
+) -> Result<()> {
+    anyhow::ensure!(
+        !value.unsaved,
+        "Сохраните или закройте редактор перед сменой чата"
+    );
+    Ok(())
+}
+
+async fn open_changed_chat(
+    mut state: Signal<AppState>,
+    id: i64,
+) -> Result<()> {
+    ensure_chat_editor_clean(&state.peek())?;
     refresh(state, Some(id)).await?;
-    state.write().screen = Screen::Chat;
-    state.write().dialog_history.clear();
-    state.write().sidebar = false;
+    let mut value = state.write();
+    ensure_chat_editor_clean(&value)?;
+    value.screen = Screen::Chat;
+    value.dialog_history.clear();
+    value.sidebar = false;
     Ok(())
 }
 
@@ -674,7 +787,7 @@ async fn send_one(
         let worker_store = store.clone();
         let worker_workspace = workspace.clone();
         let messages = services::runtime::blocking(move || {
-            let instructions = format!("{}\n{}", services::profile::instructions(&worker_store)?, worker_workspace.instructions);
+            let instructions = format!("{}\n{}", services::profile::instructions_for_workspace(&worker_store, &worker_workspace.id)?, worker_workspace.instructions);
             Ok(services::api_chat::build_messages(&history, &instructions))
         }).await?;
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();

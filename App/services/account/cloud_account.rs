@@ -39,7 +39,14 @@ pub fn normalize_endpoint(value: &str) -> Result<String> {
 }
 /// Читает сохранённую серверную сессию из SQLCipher.
 pub fn state(store: &Store) -> Result<Option<Value>> {
-    let value: Value = store.read(KEY)?;
+    let value = store.with(|db| {
+        let raw = db.get_setting(KEY)?.unwrap_or_default();
+        if raw.trim().is_empty() {
+            return Ok(Value::Null);
+        }
+        serde_json::from_str(&raw)
+            .context("Повреждена запись сессии аккаунта")
+    })?;
     Ok(value["access_token"]
         .as_str()
         .filter(|s| !s.is_empty())
@@ -49,7 +56,8 @@ pub fn state(store: &Store) -> Result<Option<Value>> {
 pub fn subscription_text(account: Option<&Value>) -> &str {
     match account {
         None => "Войдите в аккаунт",
-        Some(account) => subscription_name(account).unwrap_or("Неизвестно"),
+        Some(account) => subscription_name(account)
+            .unwrap_or("Неизвестно"),
     }
 }
 
@@ -432,15 +440,26 @@ mod subscription_tests {
     use super::{json, subscription_text};
 
     #[test]
-    fn subscription_requires_account_and_uses_reported_name() {
-        assert_eq!(subscription_text(None), "Войдите в аккаунт");
-        assert_eq!(subscription_text(Some(&json!({}))), "Неизвестно");
+    fn subscription_requires_account_and_uses_reported_name()
+     {
         assert_eq!(
-            subscription_text(Some(&json!({"subscription": ""}))),
+            subscription_text(None),
+            "Войдите в аккаунт"
+        );
+        assert_eq!(
+            subscription_text(Some(&json!({}))),
             "Неизвестно"
         );
         assert_eq!(
-            subscription_text(Some(&json!({"subscription": " Zephyr Plus "}))),
+            subscription_text(Some(
+                &json!({"subscription": ""})
+            )),
+            "Неизвестно"
+        );
+        assert_eq!(
+            subscription_text(Some(
+                &json!({"subscription": " Zephyr Plus "})
+            )),
             "Zephyr Plus"
         );
     }

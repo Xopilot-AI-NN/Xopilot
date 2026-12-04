@@ -1,9 +1,10 @@
 // Файл: App/services/chat/api_chat.rs
 // Описание: Потоковый совместимый API; поддерживает также локальный llama-server/Ollama.
 use super::{
-    attachments::build_attachment_message_parts, db::Store,
+    attachments::build_attachment_message_parts,
+    db::{Store, read_json},
 };
-use advanced_xopilot::db::StoredMessage;
+use advanced_xopilot::db::{Database, StoredMessage};
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine, prelude::BASE64_STANDARD};
 use futures_util::StreamExt;
@@ -13,6 +14,124 @@ use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
 pub const KEY: &str = "api_config_v1";
+const SAVED_MODELS_KEY: &str = "api_saved_models_v1";
+const PROVIDER_KEY: &str = "chat_provider";
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SavedApiModel {
+    pub id: String,
+    pub url: String,
+    pub model: String,
+    pub selected: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+struct ApiPreset {
+    id: String,
+    config: ApiConfig,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct ApiPresets {
+    current: Option<String>,
+    models: Vec<ApiPreset>,
+}
+
+impl ApiPresets {
+    fn save(&mut self, config: ApiConfig) {
+        if let Some(preset) =
+            self.models.iter_mut().find(|preset| {
+                preset.config.url == config.url
+                    && preset.config.model == config.model
+            })
+        {
+            preset.config = config;
+            self.current = Some(preset.id.clone());
+        } else {
+            let id = uuid::Uuid::new_v4().to_string();
+            self.current = Some(id.clone());
+            self.models.push(ApiPreset { id, config });
+        }
+    }
+
+    fn is_current(&self, id: &str) -> bool {
+        self.current.as_deref() == Some(id)
+    }
+}
+
+struct PresetSettings {
+    presets: ApiPresets,
+    stored: Option<String>,
+    legacy: Option<String>,
+    provider: Option<String>,
+}
+
+impl PresetSettings {
+    fn load(db: &Database) -> Result<Self> {
+        let stored = db.get_setting(SAVED_MODELS_KEY)?;
+        let legacy = db.get_setting(KEY)?;
+        let presets = match &stored {
+            Some(raw) => decode_presets(raw)?,
+            None => {
+                let mut presets = ApiPresets::default();
+                if let Some(raw) = &legacy {
+                    let config: ApiConfig = serde_json::from_str(raw)
+                        .with_context(|| format!("Повреждена настройка {KEY}"))?;
+                    if let Ok(config) = config.validate() {
+                        presets.save(config);
+                    }
+                }
+                presets
+            }
+        };
+        Ok(Self {
+            presets,
+            stored,
+            legacy,
+            provider: db.get_setting(PROVIDER_KEY)?,
+        })
+    }
+
+    fn persist(
+        self,
+        db: &Database,
+        select_api: bool,
+    ) -> Result<()> {
+        let mut updates = vec![(
+            SAVED_MODELS_KEY.into(),
+            serde_json::to_string(&self.presets)?,
+        )];
+        if self
+            .legacy
+            .as_deref()
+            .is_some_and(|raw| raw != "{}")
+        {
+            updates.push((KEY.into(), "{}".into()));
+        }
+        if select_api {
+            updates
+                .push((PROVIDER_KEY.into(), "api".into()));
+        }
+        ensure!(
+            db.apply_sync_settings(
+                &[
+                    (SAVED_MODELS_KEY.into(), self.stored),
+                    (KEY.into(), self.legacy),
+                    (PROVIDER_KEY.into(), self.provider),
+                ],
+                &updates,
+            )?,
+            "Настройки API изменились. Повторите операцию"
+        );
+        Ok(())
+    }
+}
+
+fn decode_presets(raw: &str) -> Result<ApiPresets> {
+    serde_json::from_str(raw).with_context(|| {
+        format!("Повреждена настройка {SAVED_MODELS_KEY}")
+    })
+}
 
 #[derive(
     Clone, Debug, Default, PartialEq, Serialize, Deserialize,
@@ -55,11 +174,7 @@ impl ApiConfig {
             "Введите адрес и идентификатор модели"
         );
         Ok(Self {
-            url: self
-                .url
-                .trim()
-                .trim_end_matches('/')
-                .into(),
+            url: url.as_str().trim_end_matches('/').into(),
             model: self.model.trim().into(),
             key: self.key.trim().into(),
         })
@@ -68,13 +183,27 @@ impl ApiConfig {
 
 /// Читает выбранные параметры API из защищённой базы.
 pub fn configuration(store: &Store) -> Result<ApiConfig> {
-    store.read(KEY)
+    store.with(configuration_in)
+}
+
+fn configuration_in(db: &Database) -> Result<ApiConfig> {
+    let Some(raw) = db.get_setting(SAVED_MODELS_KEY)?
+    else {
+        return read_json(db, KEY);
+    };
+    let presets = decode_presets(&raw)?;
+    Ok(presets
+        .models
+        .iter()
+        .find(|preset| presets.is_current(&preset.id))
+        .map(|preset| preset.config.clone())
+        .unwrap_or_default())
 }
 
 /// Проверяет явный выбор API, не переключая локальный чат по наличию ключа.
 pub fn is_api_selected(store: &Store) -> Result<bool> {
     store.with(|db| {
-        Ok(db.get_setting("chat_provider")?.as_deref()
+        Ok(db.get_setting(PROVIDER_KEY)?.as_deref()
             == Some("api"))
     })
 }
@@ -83,11 +212,13 @@ pub fn is_api_selected(store: &Store) -> Result<bool> {
 pub fn selected_configuration(
     store: &Store,
 ) -> Result<ApiConfig> {
-    ensure!(
-        is_api_selected(store)?,
-        "API не выбран. Выберите локальную модель или сохраните подключение API"
-    );
-    configuration(store)?.validate()
+    store.with(|db| {
+        ensure!(
+            db.get_setting(PROVIDER_KEY)?.as_deref() == Some("api"),
+            "API не выбран. Выберите локальную модель или сохраните подключение API"
+        );
+        configuration_in(db)?.validate()
+    })
 }
 
 /// Проверяет адрес и сохраняет провайдера, модель и ключ API.
@@ -95,10 +226,83 @@ pub fn save_configuration(
     store: &Store,
     config: &ApiConfig,
 ) -> Result<()> {
-    store.write(KEY, &config.validate()?)?;
+    let config = config.validate()?;
     store.with(|db| {
-        db.set_setting("chat_provider", "api")?;
-        Ok(())
+        let mut settings = PresetSettings::load(db)?;
+        settings.presets.save(config);
+        settings.persist(db, true)
+    })
+}
+
+pub fn saved_models(
+    store: &Store,
+) -> Result<Vec<SavedApiModel>> {
+    store.with(|db| {
+        let settings = PresetSettings::load(db)?;
+        let api_selected =
+            settings.provider.as_deref() == Some("api");
+        let models = settings
+            .presets
+            .models
+            .iter()
+            .map(|preset| SavedApiModel {
+                id: preset.id.clone(),
+                url: preset.config.url.clone(),
+                model: preset.config.model.clone(),
+                selected: api_selected
+                    && settings
+                        .presets
+                        .is_current(&preset.id),
+            })
+            .collect::<Vec<_>>();
+        // Наличие реестра завершает миграцию даже после удаления последней модели.
+        if settings.stored.is_none() && !models.is_empty() {
+            settings.persist(db, false)?;
+        }
+        Ok(models)
+    })
+}
+
+pub fn select_saved_model(
+    store: &Store,
+    id: &str,
+) -> Result<String> {
+    store.with(|db| {
+        let mut settings = PresetSettings::load(db)?;
+        let preset = settings
+            .presets
+            .models
+            .iter()
+            .find(|preset| preset.id == id)
+            .context("Сохранённая модель API не найдена")?;
+        let model = preset.config.validate()?.model;
+        settings.presets.current = Some(preset.id.clone());
+        settings.persist(db, true)?;
+        Ok(model)
+    })
+}
+
+pub fn remove_saved_model(
+    store: &Store,
+    id: &str,
+) -> Result<()> {
+    store.with(|db| {
+        let mut settings = PresetSettings::load(db)?;
+        let index = settings
+            .presets
+            .models
+            .iter()
+            .position(|preset| preset.id == id)
+            .context("Сохранённая модель API не найдена")?;
+        if settings.presets.is_current(id) {
+            ensure!(
+                settings.provider.as_deref() != Some("api"),
+                "Сначала выберите другую модель"
+            );
+            settings.presets.current = None;
+        }
+        settings.presets.models.remove(index);
+        settings.persist(db, false)
     })
 }
 
@@ -417,6 +621,239 @@ pub async fn generate_reply(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn test_store() -> Store {
+        Store::new(
+            Database::open(":memory:", &"a".repeat(64))
+                .unwrap(),
+        )
+    }
+
+    fn config(
+        url: &str,
+        model: &str,
+        key: &str,
+    ) -> ApiConfig {
+        ApiConfig {
+            url: url.into(),
+            model: model.into(),
+            key: key.into(),
+        }
+    }
+
+    #[test]
+    fn same_model_on_two_providers_has_independent_presets()
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("presets.db");
+        let db_key = "a".repeat(64);
+        let store = Store::new(
+            Database::open(&path, &db_key).unwrap(),
+        );
+        let first = config(
+            " HTTPS://ONE.EXAMPLE:443/v1/// ",
+            " shared ",
+            " first-secret ",
+        );
+        let second = config(
+            "https://two.example/v1",
+            "shared",
+            "second-secret",
+        );
+        save_configuration(&store, &first).unwrap();
+        let first_id =
+            saved_models(&store).unwrap()[0].id.clone();
+        save_configuration(&store, &second).unwrap();
+        drop(store);
+
+        let store = Store::new(
+            Database::open(&path, &db_key).unwrap(),
+        );
+        let models = saved_models(&store).unwrap();
+        assert_eq!(models.len(), 2);
+        assert_eq!(
+            models[0],
+            SavedApiModel {
+                id: first_id.clone(),
+                url: "https://one.example/v1".into(),
+                model: "shared".into(),
+                selected: false,
+            }
+        );
+        assert_ne!(models[1].id, first_id);
+        assert!(models[1].selected);
+        assert_eq!(
+            selected_configuration(&store).unwrap(),
+            second
+        );
+        assert_eq!(
+            select_saved_model(&store, &first_id).unwrap(),
+            "shared"
+        );
+        assert_eq!(
+            selected_configuration(&store).unwrap().key,
+            "first-secret"
+        );
+
+        save_configuration(
+            &store,
+            &config("https://one.example/v1", "shared", ""),
+        )
+        .unwrap();
+        let updated = saved_models(&store).unwrap();
+        assert_eq!(updated.len(), 2);
+        assert_eq!(updated[0].id, first_id);
+        assert!(updated[0].selected);
+        assert!(
+            selected_configuration(&store)
+                .unwrap()
+                .key
+                .is_empty()
+        );
+        select_saved_model(&store, &models[1].id).unwrap();
+        assert_eq!(
+            selected_configuration(&store).unwrap(),
+            second
+        );
+    }
+
+    #[test]
+    fn legacy_migration_keeps_local_selection_until_explicit_api_selection()
+     {
+        let store = test_store();
+        let legacy = config(
+            "https://legacy.example/v1/",
+            " old ",
+            "legacy-secret",
+        );
+        store.write(KEY, &legacy).unwrap();
+        assert_eq!(configuration(&store).unwrap(), legacy);
+        store
+            .with(|db| {
+                db.set_setting(PROVIDER_KEY, "local")?;
+                db.set_setting("chat_model", "local.gguf")?;
+                Ok(())
+            })
+            .unwrap();
+
+        let migrated = saved_models(&store).unwrap();
+        assert_eq!(migrated.len(), 1);
+        assert_eq!(
+            migrated[0].url,
+            "https://legacy.example/v1"
+        );
+        assert_eq!(migrated[0].model, "old");
+        assert!(!migrated[0].selected);
+        assert_eq!(saved_models(&store).unwrap(), migrated);
+        assert_eq!(
+            store.read::<ApiConfig>(KEY).unwrap(),
+            ApiConfig::default()
+        );
+        assert!(!is_api_selected(&store).unwrap());
+        assert!(selected_configuration(&store).is_err());
+        assert_eq!(
+            select_saved_model(&store, &migrated[0].id)
+                .unwrap(),
+            "old"
+        );
+        assert_eq!(
+            selected_configuration(&store).unwrap(),
+            legacy.validate().unwrap()
+        );
+        assert_eq!(
+            store
+                .with(
+                    |db| Ok(db.get_setting("chat_model")?)
+                )
+                .unwrap()
+                .as_deref(),
+            Some("local.gguf")
+        );
+    }
+
+    #[test]
+    fn active_legacy_api_cannot_be_removed_until_switching()
+    {
+        let store = test_store();
+        let legacy = config(
+            "https://legacy.example",
+            "old",
+            "deleted-secret",
+        );
+        store.write(KEY, &legacy).unwrap();
+        store
+            .with(|db| {
+                db.set_setting(PROVIDER_KEY, "api")?;
+                Ok(())
+            })
+            .unwrap();
+        let models = saved_models(&store).unwrap();
+        assert!(models[0].selected);
+        assert!(
+            remove_saved_model(&store, &models[0].id)
+                .is_err()
+        );
+        assert_eq!(
+            selected_configuration(&store).unwrap(),
+            legacy
+        );
+
+        let replacement =
+            config("https://new.example", "new", "");
+        save_configuration(&store, &replacement).unwrap();
+        remove_saved_model(&store, &models[0].id).unwrap();
+        assert_eq!(saved_models(&store).unwrap().len(), 1);
+        assert!(
+            select_saved_model(&store, &models[0].id)
+                .is_err()
+        );
+        assert_eq!(
+            selected_configuration(&store).unwrap(),
+            replacement
+        );
+        assert_eq!(
+            store.read::<ApiConfig>(KEY).unwrap(),
+            ApiConfig::default()
+        );
+        assert!(
+            !store
+                .with(|db| Ok(db
+                    .get_setting(SAVED_MODELS_KEY)?
+                    .unwrap()))
+                .unwrap()
+                .contains("deleted-secret")
+        );
+    }
+
+    #[test]
+    fn removing_inactive_current_preset_does_not_restore_legacy()
+     {
+        let store = test_store();
+        store
+            .write(
+                KEY,
+                &config(
+                    "https://legacy.example",
+                    "old",
+                    "legacy-secret",
+                ),
+            )
+            .unwrap();
+        let models = saved_models(&store).unwrap();
+        assert!(!models[0].selected);
+        assert!(!is_api_selected(&store).unwrap());
+        remove_saved_model(&store, &models[0].id).unwrap();
+        assert!(saved_models(&store).unwrap().is_empty());
+        assert_eq!(
+            configuration(&store).unwrap(),
+            ApiConfig::default()
+        );
+        assert!(!is_api_selected(&store).unwrap());
+        assert_eq!(
+            store.read::<ApiConfig>(KEY).unwrap(),
+            ApiConfig::default()
+        );
+    }
     /// Проверяет ограничения адреса API и запрет credentials в URL.
     #[test]
     fn url_rejects_remote_http_credentials_and_query() {

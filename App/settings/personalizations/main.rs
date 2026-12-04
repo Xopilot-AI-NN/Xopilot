@@ -15,14 +15,22 @@ pub fn build_personalizations(
     #[props(default)] memory_only: bool,
 ) -> Element {
     let mut state = use_context::<Signal<AppState>>();
-    let mut name = use_signal(String::new);
     let mut memory = use_signal(String::new);
+    let mut saved_memory = use_signal(String::new);
+    let entry_dirty = use_signal(|| false);
+    let mut saving = use_signal(|| false);
     let mut language = use_signal(|| "ru".to_owned());
     let mut status = use_signal(String::new);
     let mut loaded = use_signal(|| false);
-    let mut dirty = use_signal(|| false);
     let mut backend = use_signal(|| "auto".to_string());
-    crate::app::shared::unsaved::use_unsaved(dirty);
+    crate::app::shared::unsaved::use_unsaved_when(
+        move || {
+            let instructions_dirty =
+                *memory.read() != *saved_memory.read();
+            let entry_changed = *entry_dirty.read();
+            instructions_dirty || entry_changed
+        },
+    );
     use_future(move || async move {
         let result = async {
             let store = state::store(state)?;
@@ -32,33 +40,23 @@ pub fn build_personalizations(
                     .unwrap_or_else(|| "auto".into()))
             })?;
             backend.set(selected_backend);
-            let (profile, personal, saved_language) =
+            let (personal, saved_language) =
                 services::runtime::blocking(move || {
-                    let profile = profile::read(&store)?;
-                    let (personal, language) =
-                        store.with(|db| {
-                            Ok((
-                                db.get_setting(
-                                    "personal_instructions",
-                                )?
-                                .unwrap_or_default(),
-                                db.get_setting(
-                                    "response_language",
-                                )?
-                                .unwrap_or_else(|| {
-                                    "ru".into()
-                                }),
-                            ))
-                        })?;
-                    Ok((profile, personal, language))
+                    store.with(|db| {
+                        Ok((
+                            db.get_setting(
+                                "personal_instructions",
+                            )?
+                            .unwrap_or_default(),
+                            db.get_setting(
+                                "response_language",
+                            )?
+                            .unwrap_or_else(|| "ru".into()),
+                        ))
+                    })
                 })
                 .await?;
-            name.set(
-                profile["name"]
-                    .as_str()
-                    .unwrap_or("Пользователь")
-                    .into(),
-            );
+            saved_memory.set(personal.clone());
             memory.set(personal);
             language.set(saved_language);
             loaded.set(true);
@@ -70,53 +68,58 @@ pub fn build_personalizations(
     let theme = state.read().theme.clone();
     rsx! {
         if memory_only {
-            if memory_only {
-                h2 {
-                    class: "section-title",
-                    "Личные инструкции"
-                }
-                p {
-                    class: "notice",
-                    "Сведения, которые ИИ использует в будущих разговорах"
-                }
-                label {
-                    class: "field",
-                    "Личные инструкции для модели"
+            style { {include_str!("memory.css")} }
+            div { class: "memory-page",
+                section { class: "memory-card", "aria-labelledby": "memory-instructions-title",
+                    header { class: "memory-card-header memory-instructions-heading",
+                        span { class: "memory-icon", icons::build_icon { name: "description" } }
+                        div {
+                            h2 { id: "memory-instructions-title", "Личные инструкции" }
+                            p { "Задайте правила и стиль ответов для будущих разговоров." }
+                        }
+                    }
                     textarea {
+                        class: "memory-instructions",
+                        "aria-label": "Личные инструкции для модели",
+                        placeholder: "Например: отвечай по-русски и начинай с краткого вывода.",
+                        disabled: !*loaded.read(),
                         value: "{memory}",
                         oninput: move |e| {
                             memory.set(e.value());
-                            dirty.set(true);
+                            status.set(String::new());
                         },
                     }
-                }
-            }
-            button {
-                class: "button primary",
-                disabled: !*loaded.read(),
-                onclick: move |_| {
-                    spawn(async move {
-                        let result = async {
-                            let store = state::store(state)?;
-                            let name = name.read().clone();
-                            let instructions = memory.read().clone();
-                            services::runtime::blocking(move || profile::update(
-                                    &store,
-                                    &name,
-                                    &instructions,
-                                ))
-                                .await?;
-                            dirty.set(false);
-                            status.set("Профиль сохранён".into());
-                            Ok(())
+                    footer { class: "memory-instructions-footer",
+                        p { class: "notice", role: "status", "{status}" }
+                        button {
+                            class: "button primary",
+                            disabled: !*loaded.read() || *saving.read() || *memory.read() == *saved_memory.read(),
+                            onclick: move |_| {
+                                if *saving.peek() { return; }
+                                let snapshot = memory.peek().clone();
+                                saving.set(true);
+                                spawn(async move {
+                                    let result = async {
+                                        let store = state::store(state)?;
+                                        let written = services::runtime::blocking(move || {
+                                            profile::save_personal_instructions(&store, &snapshot)?;
+                                            Ok(snapshot)
+                                        }).await?;
+                                        let unchanged = *memory.peek() == written;
+                                        saved_memory.set(written);
+                                        if unchanged { status.set("Инструкции сохранены".into()); }
+                                        Ok(())
+                                    }.await;
+                                    saving.set(false);
+                                    state::report(state, result);
+                                });
+                            },
+                            "Сохранить инструкции"
                         }
-                            .await;
-                        state::report(state, result);
-                    });
-                },
-                "Сохранить профиль"
+                    }
+                }
+                super::memory::build_memory { dirty: entry_dirty }
             }
-            super::memory::build_memory {}
         } else {
             h2 {
                 class: "section-title",
@@ -349,10 +352,8 @@ pub fn build_personalizations(
                 }
             }
         }
-        p {
-            class: "notice",
-            role: "status",
-            "{status}"
+        if !memory_only {
+            p { class: "notice", role: "status", "{status}" }
         }
     }
 }

@@ -24,6 +24,11 @@ pub fn build_project_editor(
     let mut output = use_signal(String::new);
     let mut dirty = use_signal(|| false);
     let mut closing = use_signal(|| false);
+    let mut opening = use_signal(|| false);
+    let app = state.read();
+    let changing_chat = app.changing_chat;
+    let locked = app.workspace_locked() || *opening.read();
+    drop(app);
     let mut set_dirty = move |value| {
         dirty.set(value);
         state.write().unsaved = value;
@@ -41,8 +46,12 @@ pub fn build_project_editor(
                 }
                 button {
                     class: "button",
-                    disabled: *dirty.read(),
-                    onclick: move |_| on_close.call(()),
+                    disabled: locked || *dirty.read(),
+                    onclick: move |_| {
+                        if !state.peek().workspace_locked() && !*opening.peek() && !*dirty.peek() {
+                            on_close.call(());
+                        }
+                    },
                     "К обзору проекта"
                 }
             }
@@ -170,25 +179,35 @@ pub fn build_project_editor(
                 input {
                     value: "{path}",
                     placeholder: "src/main.rs",
-                    oninput: move |e| path.set(e.value()),
+                    disabled: locked,
+                    oninput: move |e| {
+                        if !state.peek().workspace_locked() && !*opening.peek() {
+                            path.set(e.value());
+                        }
+                    },
                 }
             }
             button {
                 class: "button",
-                disabled: *dirty.read(),
+                disabled: locked || *dirty.read(),
                 onclick: {
                     let root = root.clone();
                     move |_| {
+                        if state.peek().workspace_locked() || *opening.peek() || *dirty.peek() { return; }
                         let root = root.clone();
+                        let relative = path.peek().clone();
+                        opening.set(true);
                         spawn(async move {
                             let result = async {
-                                let relative = path.read().clone();
                                 let opened = relative.clone();
                                 let text = services::runtime::blocking(move || project_inspection::read_text(
                                         &root,
                                         &relative,
                                     ))
                                     .await?;
+                                if state.peek().workspace_locked() || *dirty.peek() {
+                                    return Ok(());
+                                }
                                 original.set(project_tools::fingerprint(&text));
                                 content.set(text);
                                 opened_path.set(opened);
@@ -196,6 +215,7 @@ pub fn build_project_editor(
                                 Ok(())
                             }
                                 .await;
+                            opening.set(false);
                             state::report(state, result);
                         });
                     }
@@ -211,7 +231,9 @@ pub fn build_project_editor(
                     class: "editor",
                     "aria-label": "Редактор файла",
                     value: "{content}",
+                    disabled: changing_chat || *opening.read() || *closing.read(),
                     oninput: move |e| {
+                        if state.peek().changing_chat || *opening.peek() || *closing.peek() { return; }
                         content.set(e.value());
                         set_dirty(true);
                     },
@@ -220,25 +242,26 @@ pub fn build_project_editor(
                     class: "row",
                     button {
                         class: "button primary",
-                        disabled: !*dirty.read(),
+                        disabled: locked || !*dirty.read() || *closing.read(),
                         onclick: {
                             let root = root.clone();
                             move |_| {
+                                if *opening.peek() || !*dirty.peek() || *closing.peek() { return; }
+                                let Some(write) = state::WorkspaceWrite::begin(state) else { return; };
                                 let root = root.clone();
+                                let relative = opened_path.peek().clone();
+                                let text = content.peek().clone();
+                                let expected = original.peek().clone();
                                 spawn(async move {
+                                    let _write = write;
                                     let result = async {
-                                        let relative = opened_path.read().clone();
-                                        let text = content.read().clone();
-                                        let expected = original.read().clone();
-                                        let fingerprint = services::runtime::blocking(move || project_tools::save_existing(
-                                                &root,
-                                                &relative,
-                                                &text,
-                                                &expected,
-                                            ))
-                                            .await?;
+                                        let (fingerprint, saved) = services::runtime::blocking(move || {
+                                            let fingerprint = project_tools::save_existing(&root, &relative, &text, &expected)?;
+                                            Ok((fingerprint, text))
+                                        }).await?;
                                         original.set(fingerprint);
-                                        set_dirty(false);
+                                        let still_dirty = *content.peek() != saved;
+                                        set_dirty(still_dirty);
                                         Ok(())
                                     }
                                         .await;
@@ -256,8 +279,10 @@ pub fn build_project_editor(
                     }
                     button {
                         class: "button",
+                        disabled: locked,
                         onclick: move |_| {
-                            if *dirty.read() {
+                            if state.peek().workspace_locked() || *opening.peek() { return; }
+                            if *dirty.peek() {
                                 closing.set(true);
                             } else {
                                 opened_path.set(String::new());
@@ -275,7 +300,9 @@ pub fn build_project_editor(
                         }
                         button {
                             class: "button danger",
+                            disabled: locked,
                             onclick: move |_| {
+                                if state.peek().workspace_locked() || *opening.peek() || !*closing.peek() { return; }
                                 content.set(String::new());
                                 opened_path.set(String::new());
                                 original.set(String::new());

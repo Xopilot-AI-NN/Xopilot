@@ -302,6 +302,13 @@ pub fn capture(store: &Store, text: &str) -> Result<()> {
 
 /// Выключенная память не попадает в инструкции. Ограничиваем размер контекста.
 pub fn context(store: &Store) -> Result<String> {
+    context_for_workspace(store, "")
+}
+
+pub(crate) fn context_for_workspace(
+    store: &Store,
+    workspace_id: &str,
+) -> Result<String> {
     let memory = read(store)?;
     if memory["enabled"] == false {
         return Ok(String::new());
@@ -310,11 +317,48 @@ pub fn context(store: &Store) -> Result<String> {
         .as_array()
         .into_iter()
         .flatten()
-        .take(50)
+        .filter(|item| match &item["workspace_id"] {
+            Value::Null => true,
+            Value::String(id) => {
+                id.is_empty() || id == workspace_id
+            }
+            _ => false,
+        })
         .filter_map(|item| item["text"].as_str())
+        .take(50)
         .map(|text| format!("- {text}\n"))
         .collect::<String>()
         .chars()
         .take(6000)
         .collect())
+}
+
+#[cfg(test)]
+mod scope_tests {
+    use super::*;
+
+    #[test]
+    fn legacy_memory_only_enters_its_own_workspace() {
+        let store = Store::new(
+            advanced_xopilot::db::Database::open(
+                ":memory:",
+                &"a".repeat(64),
+            )
+            .unwrap(),
+        );
+        store.write("profile_v1", &json!({"name":"Пользователь", "memory":{"items":[
+            {"text":"Общая заметка"},
+            {"text":"Заметка А", "workspace_id":"a"},
+            {"text":"Заметка Б", "workspace_id":"b"},
+            {"text":"Неизвестный формат", "workspace_id":123}
+        ]}})).unwrap();
+        let global = context(&store).unwrap();
+        assert_eq!(global, "- Общая заметка\n");
+        let scoped =
+            context_for_workspace(&store, "b").unwrap();
+        assert_eq!(
+            scoped,
+            "- Общая заметка\n- Заметка Б\n"
+        );
+    }
 }

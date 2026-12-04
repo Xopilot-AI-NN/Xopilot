@@ -11,16 +11,29 @@ use crate::{
 };
 use dioxus::prelude::*;
 
+/// Обновляет снимки файлов после ручного импорта или удаления.
+pub static MODEL_FILES_CHANGED: GlobalSignal<u64> =
+    Signal::global(|| 0);
+
+pub(crate) fn refresh_model_files() {
+    let mut revision = MODEL_FILES_CHANGED.write();
+    *revision = revision.wrapping_add(1);
+}
+
 /// Показывает состояние модели и действия справа внутри карточки.
 #[component]
 pub fn build_model_row(
     id: String,
     progress: Progress,
+    #[props(default)] selection_locked: bool,
 ) -> Element {
     let mut state = use_context::<Signal<AppState>>();
     let spec = model_installer::model(&id).unwrap();
+    let _ = *MODEL_FILES_CHANGED.read();
     let installed =
         model_installer::installed_path(spec).is_ok();
+    let imported =
+        installed && model_installer::is_imported(spec);
     let running = ["downloading", "verifying", "waiting"]
         .contains(&progress.phase.as_str());
     let mut deleting = use_signal(|| false);
@@ -37,23 +50,25 @@ pub fn build_model_row(
             .await
         },
     ));
-    let selected = state.read().model_local
-        && state.read().model == spec.name;
+    let app = state.read();
+    let selected =
+        app.model_local && app.model == spec.name;
+    let locked = selection_locked
+        || app.busy
+        || app.live_active
+        || app.uploading;
+    drop(app);
     let status = match progress.phase.as_str() {
-        "downloading" => "Загрузка",
-        "verifying" => "Проверка SHA-256",
-        "paused" => "На паузе",
-        "waiting" => {
-            "Android ожидает сеть и продолжит автоматически"
-        }
-        "error" => "Ошибка",
-        _ => {
-            if installed {
-                "Установлена"
-            } else {
-                "Не установлена"
-            }
-        }
+        "downloading" => Some("Загрузка"),
+        "verifying" => Some("Проверка SHA-256"),
+        "paused" => Some("На паузе"),
+        "waiting" => Some(
+            "Android ожидает сеть и продолжит автоматически",
+        ),
+        "error" => Some("Ошибка"),
+        _ if imported => None,
+        _ if installed => Some("Установлена"),
+        _ => Some("Не установлена"),
     };
     rsx! {
         section {
@@ -132,9 +147,30 @@ pub fn build_model_row(
                     small {
                         "{spec.size} · LiteRT-LM"
                     }
-                    span {
-                        class: if installed { "model-state installed" } else { "model-state" },
-                        "{status}"
+                    if imported {
+                        span {
+                            class: "model-state installed imported",
+                            svg {
+                                class: "model-imported-icon",
+                                "aria-hidden": "true",
+                                view_box: "0 0 24 24",
+                                width: "14",
+                                height: "14",
+                                fill: "none",
+                                stroke: "currentColor",
+                                stroke_width: "2",
+                                stroke_linecap: "round",
+                                stroke_linejoin: "round",
+                                path { d: "M3 4h18v12H3z M12 16v4 M8 20h8" }
+                            }
+                            "Импортирована"
+                        }
+                    }
+                    if let Some(status) = status {
+                        span {
+                            class: if installed { "model-state installed" } else { "model-state" },
+                            "{status}"
+                        }
                     }
                 }
                 div {
@@ -159,8 +195,9 @@ pub fn build_model_row(
                     } else if installed {
                         button {
                             class: "button primary",
-                            disabled: state.read().busy || selected,
+                            disabled: locked || selected,
                             onclick: move |_| {
+                                if locked { return; }
                                 spawn(async move {
                                     let result = async {
                                         let store = state::store(state)?;
@@ -261,6 +298,7 @@ pub fn build_model_row(
                                         ))
                                         .await;
                                     if result.is_ok() {
+                                        refresh_model_files();
                                         deleting.set(false);
                                         if selected {
                                             state.write().model = String::new();

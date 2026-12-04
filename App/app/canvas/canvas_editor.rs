@@ -76,6 +76,29 @@ fn new_document(state: Signal<AppState>) -> Document {
     }
 }
 
+#[derive(Clone, Copy, Default)]
+struct SaveVersion {
+    document: u64,
+    edits: u64,
+}
+
+impl SaveVersion {
+    fn apply_saved(
+        self,
+        active: Self,
+        current: &mut Document,
+        saved: Document,
+    ) -> Option<bool> {
+        if self.document != active.document {
+            return None;
+        }
+        // A first save assigns an ID even if the draft has since changed.
+        current.id = saved.id;
+        current.updated_at = saved.updated_at;
+        Some(self.edits == active.edits)
+    }
+}
+
 fn insert_markup(
     prefix: &'static str,
     suffix: &'static str,
@@ -113,7 +136,9 @@ pub fn build_canvas_dialog() -> Element {
     let mut pending = use_signal(|| None::<Document>);
     let mut deleting = use_signal(|| false);
     let mut editor_session = use_signal(|| 0u64);
+    let mut save_version = use_signal(SaveVersion::default);
     let mut saving = use_signal(|| false);
+    let mut removing = use_signal(|| false);
     let mut actions = use_signal(|| false);
     let mut view = use_signal(|| View::Edit);
     use_effect(move || {
@@ -141,6 +166,7 @@ pub fn build_canvas_dialog() -> Element {
     });
     let mut open_document = move |next: Document| {
         current.set(next);
+        save_version.write().document += 1;
         editor_session += 1;
         view.set(View::Edit);
         dirty.set(false);
@@ -156,6 +182,7 @@ pub fn build_canvas_dialog() -> Element {
         }
     };
     let mut mark_dirty = move || {
+        save_version.write().edits += 1;
         dirty.set(true);
         status.set(String::new());
     };
@@ -183,7 +210,8 @@ pub fn build_canvas_dialog() -> Element {
         "code" => "Введите код…",
         _ => "Начните писать…",
     };
-    let state_label = if *saving.read() {
+    let busy = *saving.read() || *removing.read();
+    let state_label = if busy {
         "Подождите…"
     } else if *dirty.read() {
         "Есть несохранённые изменения"
@@ -196,7 +224,7 @@ pub fn build_canvas_dialog() -> Element {
         style { {include_str!("workbench.css")} }
         div {
             class: "canvas-workbench",
-            inert: if *saving.read() { Some("") } else { None },
+            inert: if *removing.read() { Some("") } else { None },
             header { class: "canvas-header",
                 div { class: "canvas-library",
                     icons::build_icon { name: "folder_open" }
@@ -302,19 +330,24 @@ pub fn build_canvas_dialog() -> Element {
                         }
                         button {
                             class: "button primary canvas-save",
+                            disabled: busy,
                             onclick: move |_| {
-                                if *saving.peek() { return; }
+                                if *saving.peek() || *removing.peek() { return; }
+                                let started = *save_version.peek();
+                                let value = current.peek().clone();
+                                let store = state::store(state);
                                 saving.set(true);
                                 spawn(async move {
                                     let result = async {
-                                        let store = state::store(state)?;
-                                        let value = current.peek().clone();
+                                        let store = store?;
                                         let saved = services::runtime::blocking(move || canvases::save_document(&store, value)).await?;
-                                        current.set(saved);
-                                        dirty.set(false);
-                                        pending.set(None);
+                                        let active = *save_version.peek();
+                                        if started.apply_saved(active, &mut current.write(), saved) == Some(true) {
+                                            dirty.set(false);
+                                            pending.set(None);
+                                            status.set("Canvas сохранён".into());
+                                        }
                                         revision += 1;
-                                        status.set("Canvas сохранён".into());
                                         Ok(())
                                     }.await;
                                     saving.set(false);
@@ -353,13 +386,14 @@ pub fn build_canvas_dialog() -> Element {
                         button { class: "button", onclick: move |_| deleting.set(false), "Отмена" }
                         button {
                             class: "button danger",
+                            disabled: busy,
                             onclick: move |_| {
-                                if *saving.peek() { return; }
-                                saving.set(true);
+                                if *saving.peek() || *removing.peek() { return; }
+                                let id = current.peek().id.clone();
+                                removing.set(true);
                                 spawn(async move {
                                     let result = async {
                                         let store = state::store(state)?;
-                                        let id = current.peek().id.clone();
                                         services::runtime::blocking(move || canvases::delete_document(&store, &id)).await?;
                                         pending.set(None);
                                         open_document(new_document(state));
@@ -367,7 +401,7 @@ pub fn build_canvas_dialog() -> Element {
                                         status.set("Canvas удалён".into());
                                         Ok(())
                                     }.await;
-                                    saving.set(false);
+                                    removing.set(false);
                                     state::report(state, result);
                                 });
                             },
@@ -477,7 +511,7 @@ pub fn build_canvas_dialog() -> Element {
                         if active_view != View::Edit {
                             section { class: "canvas-pane canvas-preview", "aria-label": "Предпросмотр",
                                 div { class: "canvas-pane-heading", "Предпросмотр" }
-                                if document.content.trim().is_empty() {
+                                if (kind == "table" && document.content.is_empty()) || (kind != "table" && document.content.trim().is_empty()) {
                                     div { class: "canvas-empty",
                                         icons::build_icon { name: "description" }
                                         p { "Здесь появится предпросмотр, когда вы добавите содержимое." }
@@ -518,20 +552,20 @@ pub fn build_canvas_dialog() -> Element {
 fn CanvasTable(content: String) -> Element {
     const ROW_LIMIT: usize = 100;
     const COLUMN_LIMIT: usize = 32;
-    let mut lines = content.lines();
+    let mut source = services::spreadsheets::tsv_rows(
+        &content,
+        COLUMN_LIMIT,
+    );
     let mut clipped = false;
-    let rows = lines
+    let rows = source
         .by_ref()
         .take(ROW_LIMIT)
-        .map(|line| {
-            let mut cells = line.split('\t');
-            let row: Vec<_> =
-                cells.by_ref().take(COLUMN_LIMIT).collect();
-            clipped |= cells.next().is_some();
-            row
+        .map(|(cells, extra_columns)| {
+            clipped |= extra_columns;
+            cells
         })
         .collect::<Vec<_>>();
-    clipped |= lines.next().is_some();
+    clipped |= source.next().is_some();
     let width =
         rows.iter().map(Vec::len).max().unwrap_or_default();
     rsx! {
@@ -545,7 +579,7 @@ fn CanvasTable(content: String) -> Element {
                     for (index, row) in rows.iter().enumerate() {
                         tr {
                             th { scope: "row", "{index + 1}" }
-                            for col in 0..width { td { {row.get(col).copied().unwrap_or_default()} } }
+                            for col in 0..width { td { {row.get(col).map(|cell| cell.as_ref()).unwrap_or_default()} } }
                         }
                     }
                 }
@@ -560,6 +594,94 @@ fn CanvasTable(content: String) -> Element {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn save_completion_keeps_newer_edits_and_assigns_first_save_id()
+     {
+        let started = SaveVersion::default();
+        let saved = Document {
+            id: "assigned".into(),
+            title: "Snapshot".into(),
+            kind: "text".into(),
+            content: "Old text".into(),
+            updated_at: 1.0,
+            ..Default::default()
+        };
+        let mut current = Document {
+            title: "New title".into(),
+            kind: "drawing".into(),
+            content: "New text".into(),
+            ..Default::default()
+        };
+        current.extra.insert(
+            "strokes".into(),
+            serde_json::json!([[1, 2]]),
+        );
+        let mut expected = current.clone();
+        expected.id = saved.id.clone();
+        expected.updated_at = saved.updated_at;
+        let active = SaveVersion {
+            edits: 1,
+            ..started
+        };
+        assert_eq!(
+            started.apply_saved(
+                active,
+                &mut current,
+                saved
+            ),
+            Some(false)
+        );
+        assert_eq!(current, expected);
+        assert_eq!(
+            active.apply_saved(
+                active,
+                &mut current,
+                expected.clone()
+            ),
+            Some(true)
+        );
+    }
+
+    #[test]
+    fn stale_save_completion_leaves_new_document_session_untouched()
+     {
+        let started = SaveVersion::default();
+        let active = SaveVersion {
+            document: 1,
+            ..started
+        };
+        let saved = Document {
+            id: "assigned".into(),
+            updated_at: 1.0,
+            ..Default::default()
+        };
+        let mut current = Document::default();
+        assert_eq!(
+            started.apply_saved(
+                active,
+                &mut current,
+                saved
+            ),
+            None
+        );
+        assert_eq!(current, Document::default());
+    }
+
+    #[test]
+    fn table_preview_renders_quoted_fields_and_empty_cells()
+    {
+        fn fixture() -> Element {
+            rsx! { CanvasTable { content: "\t\"a\tb\n\"\"c\"\"\"\t".to_owned() } }
+        }
+        let mut dom = VirtualDom::new(fixture);
+        dom.rebuild_in_place();
+        let html = dioxus_ssr::render(&dom);
+        assert_eq!(html.matches("<tr>").count(), 2);
+        assert_eq!(html.matches("<td>").count(), 3);
+        assert_eq!(html.matches("<td></td>").count(), 2);
+        assert!(html.contains("a\tb\n"));
+    }
 
     #[test]
     fn table_view_round_trips_as_text_without_mutating_content_or_other_metadata()

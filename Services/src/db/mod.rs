@@ -590,6 +590,9 @@ impl Database {
             "DELETE FROM chats WHERE id=?1",
             params![chat_id],
         )? > 0;
+        if deleted {
+            tx.execute("DELETE FROM settings WHERE key='draft:' || ?1", params![chat_id])?;
+        }
         tx.commit()?;
         Ok(deleted)
     }

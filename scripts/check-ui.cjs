@@ -169,6 +169,75 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
 (async () => {
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     await start();
+    if (process.env.XOPILOT_MODEL_CATALOG_ONLY) {
+        await click('Выбор модели');
+        const modelNames = "[...document.querySelectorAll('.model-library-list .catalog-copy strong')].map(node=>node.textContent)";
+        await input('#model-search', 'E2B');
+        await check('Поиск модели не учитывает регистр', `return ${modelNames}.join('')==='Gemma4-e2b';`);
+        await input('#model-search', '');
+        await click('Сортировка моделей'); await click('По размеру');
+        await check('Сортировка по размеру ставит меньшую модель первой', `return ${modelNames}[0]==='Gemma4-e2b';`);
+        await click('Сортировка моделей'); await click('По названию');
+        await check('Сортировка по названию меняет порядок моделей', `return ${modelNames}[0]==='Gemma 4 12B';`);
+        await click('Подключить API');
+        const saveApi = async (endpoint, name, key) => {
+            await input('.dialog input[placeholder="https://example.com/v1"]', endpoint);
+            await input('.dialog input[placeholder="Идентификатор из каталога провайдера"]', name);
+            await input('.dialog input[type=password]', key);
+            await click('Сохранить модель');
+            await until("return document.querySelector('.dialog [role=status]')?.textContent==='Настройки модели сохранены';", 'Подключение не сохранилось');
+        };
+        await saveApi('https://openrouter.ai/api/v1', 'Beta API', 'fixture-beta');
+        await click('Новое подключение');
+        await check('Новое подключение не переносит ключ из предыдущего', "return document.querySelector('.dialog input[type=password]').value==='';");
+        await saveApi('https://generativelanguage.googleapis.com/v1beta/openai', 'Alpha API', 'fixture-alpha');
+        await close(); await click('API');
+        await until("return document.querySelectorAll('.model-api-card').length===2;", 'Две API-модели не появились в каталоге');
+        await check('API-модели показывают облако и провайдера, но не ключ', "return !!document.querySelector('.model-api-card svg') && document.querySelector('.model-library-list').innerText.includes('Google AI Studio') && !document.querySelector('.model-library-list').innerText.includes('fixture-');");
+        await input('#model-search', 'openrouter');
+        await click('Выбрать');
+        await until("return document.querySelector('.model-api-card .button.primary')?.textContent==='Выбрана';", 'Сохранённая модель не выбрана');
+        await close(); await wait(600); await stop(); await start();
+        await click('Выбор модели'); await click('API');
+        await until("return document.querySelectorAll('.model-api-card').length===2;", 'Сохранённые модели не восстановились');
+        await check('После перезапуска сохраняется список и активный API', "return [...document.querySelectorAll('.model-api-card')].some(card=>card.innerText.includes('Beta API')&&card.querySelector('.button.primary').textContent==='Выбрана');");
+        if (windowId) {
+            resize(390); await wait(350);
+            await check('Каталог моделей помещается в узком окне', "return [...document.querySelectorAll('.model-library-toolbar,.model-card')].every(node=>node.scrollWidth<=node.clientWidth+1&&node.getBoundingClientRect().right<=innerWidth);");
+        }
+        console.log(`${results.length} проверок каталога пройдено. Артефакты: ${root}`);
+        return;
+    }
+    if (process.env.XOPILOT_MEMORY_UI_ONLY) {
+        await click('Настройки'); await click('Память обо мне');
+        await check('Раздел памяти разделён на три карточки', "return document.querySelectorAll('.memory-page .memory-card').length===3 && document.querySelectorAll('.memory-page [role=switch]').length===2;");
+        await input('.memory-instructions', 'Начинай с краткого вывода');
+        await click('Сохранить инструкции');
+        await until("return document.querySelector('.memory-instructions-footer [role=status]').textContent==='Инструкции сохранены';", 'Инструкции не сохранены');
+        await click('Использовать память');
+        await check('Память выключается и блокирует автозапоминание', "const [memory,auto]=document.querySelectorAll('.memory-page [role=switch]');return memory.getAttribute('aria-checked')==='false' && auto.disabled;");
+        await click('Использовать память');
+        await check('Автозапоминание снова доступно', "const [memory,auto]=document.querySelectorAll('.memory-page [role=switch]');return memory.getAttribute('aria-checked')==='true' && !auto.disabled;");
+        await click('Добавить запись'); await input('#memory-entry-text', 'Короткие ответы');
+        await close(); await click('Остаться');
+        await check('Закрытие не теряет черновик записи памяти', "return document.querySelector('#memory-entry-text')?.value==='Короткие ответы';");
+        await click('Сохранить запись');
+        await until("return document.querySelector('.memory-item-copy p')?.textContent==='Короткие ответы';", 'Запись не появилась');
+        await click('Изменить запись'); await input('#memory-entry-text', 'Подробные ответы');
+        await check('Действия списка не подменяют изменённую запись', "return [...document.querySelectorAll('.memory-item button')].every(button=>button.disabled);");
+        await click('Сохранить запись');
+        await until("return document.querySelector('.memory-item-copy p')?.textContent==='Подробные ответы';", 'Правка не сохранилась');
+        await click('Удалить запись');
+        await until("return !!document.querySelector('.memory-empty') && !document.querySelector('.memory-entry-form');", 'Пустое состояние не вернулось');
+        if (windowId) {
+            resize(390); await wait(350);
+            await check('Карточки памяти помещаются в узком окне', "return [...document.querySelectorAll('.memory-card')].every(card=>card.scrollWidth<=card.clientWidth+1&&card.getBoundingClientRect().right<=innerWidth);");
+        }
+        await close(); await click('Память обо мне');
+        await until("return document.querySelector('.memory-instructions')?.value==='Начинай с краткого вывода';", 'Сохранённые инструкции не загрузились');
+        console.log('Проверки страницы памяти пройдены. Артефакты: ' + root);
+        return;
+    }
     if (process.env.XOPILOT_SETTINGS_SEARCH_ONLY) {
         const attachments = path.join(root, 'data', 'materials');
         fs.mkdirSync(attachments, {recursive: true});
@@ -282,7 +351,7 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
             await click('Тема оформления'); await click('Аква · светлая');
             await click('Память обо мне');
             await input('.dialog textarea', 'Инструкции UI-проверки');
-            await click('Сохранить профиль'); await close();
+            await click('Сохранить инструкции'); await close();
             await check('Память возвращает в персонализацию', "return document.querySelector('#dialog-title').textContent === 'Персонализация';");
         }
         if(windowId)execFileSync('niri',['msg','action','screenshot-window','--id',String(windowId),'--path',path.join(root,'desktop-section-'+['Профиль и аккаунт','Персонализация','Модели','История','Обновления','О приложении'].indexOf(section)+'.png')]);

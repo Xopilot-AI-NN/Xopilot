@@ -1,0 +1,36 @@
+.model-library { gap: 10px; }
+.model-library-toolbar { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: stretch; }
+.model-library-search { min-height: 42px; margin: 0; }
+.model-library-search:focus-within { border-color: var(--accent); }
+.model-library-toolbar #model-sort { width: auto; min-height: 42px; padding: 6px 10px; gap: 7px; }
+.model-library-filters,
+.model-library-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.model-library-filters .model-filter { min-height: 36px; border-radius: 999px; padding: 5px 12px; }
+.model-library-filters .model-filter[aria-pressed=true] { background: var(--selection); border-color: var(--accent); color: var(--text); }
+.model-library-actions { padding: 2px 0 7px; border-bottom: 1px solid var(--line); }
+.model-library-actions .button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; width: auto; min-height: 40px; padding: 5px 9px; border: 1px solid var(--line); border-radius: 12px; }
+.model-library-actions .model-import-trigger:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+.model-library-list { display: grid; gap: 7px; }
+.model-library .model-card { padding: 9px 10px; border-radius: 14px; min-width: 0; }
+.model-library .model-card-main { gap: 8px; }
+.model-library .model-icon { width: 34px; height: 34px; border-radius: 11px; }
+.model-library .model-card .catalog-copy { overflow-wrap: anywhere; }
+.model-library .catalog-copy strong { font-size: 13px; }
+.model-library .catalog-copy small { line-height: 1.35; }
+.model-library .model-state { margin-top: 2px; }
+.model-library .model-card-actions .button { min-height: 34px; padding: 5px 9px; font-size: 12px; }
+.model-library .model-remove-api { height: 34px; width: 34px; }
+.model-library-empty { margin: 0; padding: 16px 10px; border: 1px dashed var(--line); border-radius: 14px; color: var(--muted); text-align: center; }
+.model-library-empty p { margin: 0 0 8px; }
+.model-library-confirm { border-top: 1px solid var(--line); margin-top: 8px; padding: 8px 0 0; }
+.model-library-confirm p { margin: 0 0 8px; }
+.model-library .model-catalog-footer { flex-wrap: wrap; gap: 4px 10px; }
+.model-library .model-catalog-footer p { margin: 0; }
+@media (max-width: 380px) {
+    .model-library-toolbar { grid-template-columns: 1fr; }
+    .model-library-actions .button { flex: 1 1 auto; }
+}
+@media (pointer: coarse) {
+    .model-library :is(.model-filter, .model-card-actions .button, .model-remove-api, .model-library-actions .button) { min-height: 44px; }
+    .model-library .model-remove-api { min-width: 44px; }
+}

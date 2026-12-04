@@ -53,6 +53,62 @@ fn chat_and_draft_keep_their_identity_after_reloading() {
     assert_eq!(restored.draft, draft);
 }
 
+#[test]
+fn legacy_attachments_do_not_block_chat_and_deleting_chat_clears_draft()
+ {
+    let store = store();
+    let chat = store.with(|db| {
+        let chat = db.create_chat("Старый чат")?;
+        db.set_setting(&format!("draft:{chat}"), r#"{"text":"Черновик","files":["/tmp/старый.txt",["новый.txt","/tmp/new.txt"]]}"#)?;
+        Ok(chat)
+    }).unwrap();
+    let snapshot = store
+        .with(|db| chat_store::load(db, Some(chat)))
+        .unwrap();
+    assert_eq!(snapshot.draft.text, "Черновик");
+    assert_eq!(
+        snapshot.draft.files[0],
+        ("старый.txt".into(), "/tmp/старый.txt".into())
+    );
+    assert_eq!(snapshot.draft.files[1].0, "новый.txt");
+    store
+        .with(|db| {
+            db.delete_chat(chat)?;
+            Ok(())
+        })
+        .unwrap();
+    assert!(
+        store
+            .with(|db| Ok(db
+                .get_setting(&format!("draft:{chat}"))?
+                .is_none()))
+            .unwrap()
+    );
+}
+
+#[test]
+fn legacy_empty_cloud_session_means_signed_out() {
+    use xopilot::services::cloud_account;
+    let store = store();
+    store
+        .with(|db| {
+            Ok(db.set_setting(cloud_account::KEY, "")?)
+        })
+        .unwrap();
+    assert!(
+        cloud_account::state(&store).unwrap().is_none()
+    );
+    store
+        .with(|db| {
+            Ok(db.set_setting(
+                cloud_account::KEY,
+                "invalid JSON",
+            )?)
+        })
+        .unwrap();
+    assert!(cloud_account::state(&store).is_err());
+}
+
 /// Проверяет сохранность неизвестных полей профиля, Canvas и проекта.
 #[test]
 fn migration_preserves_unported_profile_canvas_and_workspace_fields()

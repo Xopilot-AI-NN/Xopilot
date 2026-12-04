@@ -1,6 +1,83 @@
 // Описание: Чтение XLSX без запуска формул, макросов и внешних связей.
 use anyhow::{Result, ensure};
-use std::io::{Cursor, Read};
+use std::{
+    borrow::Cow,
+    io::{Cursor, Read},
+};
+
+fn tsv_field(input: &str) -> (Cow<'_, str>, &str) {
+    let mut tail = input;
+    let mut quoted = None;
+    if let Some(mut rest) = tail.strip_prefix('"') {
+        let mut value = String::new();
+        loop {
+            let Some((text, after_quote)) =
+                rest.split_once('"')
+            else {
+                // The editor previews drafts with an unfinished quoted field.
+                value.push_str(rest);
+                tail = "";
+                break;
+            };
+            value.push_str(text);
+            if let Some(after_escape) =
+                after_quote.strip_prefix('"')
+            {
+                value.push('"');
+                rest = after_escape;
+            } else {
+                tail = after_quote;
+                break;
+            }
+        }
+        quoted = Some(value);
+    }
+    let end =
+        tail.find(['\t', '\r', '\n']).unwrap_or(tail.len());
+    let (text, rest) = tail.split_at(end);
+    let value = match quoted {
+        Some(mut value) => {
+            value.push_str(text);
+            Cow::Owned(value)
+        }
+        None => Cow::Borrowed(text),
+    };
+    (value, rest)
+}
+
+/// Returns logical TSV rows and flags rows with more than `column_limit` cells.
+/// Tabs and line breaks inside a quoted field are text, and doubled quotes decode to one quote.
+pub(crate) fn tsv_rows(
+    mut input: &str,
+    column_limit: usize,
+) -> impl Iterator<Item = (Vec<Cow<'_, str>>, bool)> {
+    std::iter::from_fn(move || {
+        if input.is_empty() {
+            return None;
+        }
+        let mut cells = Vec::new();
+        let mut clipped = false;
+        loop {
+            let (cell, rest) = tsv_field(input);
+            if cells.len() < column_limit {
+                cells.push(cell);
+            } else {
+                clipped = true;
+            }
+            if let Some(next) = rest.strip_prefix('\t') {
+                input = next;
+            } else {
+                input = rest
+                    .strip_prefix("\r\n")
+                    .or_else(|| {
+                        rest.strip_prefix(['\r', '\n'])
+                    })
+                    .unwrap_or(rest);
+                return Some((cells, clipped));
+            }
+        }
+    })
+}
 
 /// Ограничивает распаковку каждого XML независимо от размера сжатого архива.
 fn xml(
@@ -161,4 +238,63 @@ pub fn read(raw: &[u8]) -> Result<String> {
         }
     }
     Ok(output)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tsv_preserves_empty_cells_and_quoted_whitespace() {
+        let mut rows = tsv_rows(
+            "\t\"a\tb\n\"\"c\"\"\"\t\r\n\r\nplain\"quote\t\t\"\"\n\t",
+            4,
+        );
+        assert_eq!(
+            rows.next(),
+            Some((
+                vec![
+                    "".into(),
+                    "a\tb\n\"c\"".into(),
+                    "".into()
+                ],
+                false
+            ))
+        );
+        assert_eq!(
+            rows.next(),
+            Some((vec!["".into()], false))
+        );
+        assert_eq!(
+            rows.next(),
+            Some((
+                vec![
+                    "plain\"quote".into(),
+                    "".into(),
+                    "".into()
+                ],
+                false
+            ))
+        );
+        assert_eq!(
+            rows.next(),
+            Some((vec!["".into(), "".into()], false))
+        );
+        assert!(rows.next().is_none());
+        assert!(tsv_rows("", 4).next().is_none());
+    }
+
+    #[test]
+    fn tsv_column_limit_does_not_split_logical_rows() {
+        let mut rows = tsv_rows("a\t\"b\nc\"\nd\n", 1);
+        assert_eq!(
+            rows.next(),
+            Some((vec!["a".into()], true))
+        );
+        assert_eq!(
+            rows.next(),
+            Some((vec!["d".into()], false))
+        );
+        assert!(rows.next().is_none());
+    }
 }

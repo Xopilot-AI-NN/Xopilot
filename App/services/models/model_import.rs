@@ -172,18 +172,20 @@ impl Upload {
             .context("Файл импорта утрачен")?;
         file.flush()?;
         file.as_file().sync_all()?;
-        super::model_installer::install_staged(
-            model, file,
-        )?;
+        let installed =
+            super::model_installer::install_staged(
+                model, file,
+            )?;
         self.finished = true;
         publish(Progress {
             phase: "installed".into(),
             received: self.received,
             total: self.expected,
-            message: format!(
-                "{} готова к работе",
-                model.name
-            ),
+            message: if installed {
+                format!("{} готова к работе", model.name)
+            } else {
+                format!("{} уже установлена", model.name)
+            },
         });
         Ok(model.name.into())
     }

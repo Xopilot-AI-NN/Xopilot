@@ -57,6 +57,19 @@ pub fn update(
         write_json(db, "profile_v1", &value)
     })
 }
+/// Сохраняет инструкции, не затрагивая имя и остальные настройки профиля.
+pub fn save_personal_instructions(
+    store: &Store,
+    instructions: &str,
+) -> Result<()> {
+    store.with(|db| {
+        Ok(db.set_setting(
+            "personal_instructions",
+            instructions,
+        )?)
+    })
+}
+
 /// Проверяет имя и обновляет его без изменения памяти пользователя.
 pub fn rename(store: &Store, name: &str) -> Result<()> {
     ensure!(
@@ -122,8 +135,19 @@ pub fn avatar_file(
 
 /// Собирает язык ответа, имя и память пользователя для системного контекста.
 pub fn instructions(store: &Store) -> Result<String> {
+    instructions_for_workspace(store, "")
+}
+
+pub(crate) fn instructions_for_workspace(
+    store: &Store,
+    workspace_id: &str,
+) -> Result<String> {
     let profile = read(store)?;
-    let saved_memory = super::user_memory::context(store)?;
+    let saved_memory =
+        super::user_memory::context_for_workspace(
+            store,
+            workspace_id,
+        )?;
     store.with(|db| {
         let personal = db.get_setting("personal_instructions")?.unwrap_or_default();
         let language = if db.get_setting("response_language")?.as_deref() == Some("en") {

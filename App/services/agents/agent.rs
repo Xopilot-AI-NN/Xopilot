@@ -1034,9 +1034,11 @@ async fn execute(
         "search_memory" => {
             let query =
                 string(arguments, "query")?.to_lowercase();
-            let text = super::profile::instructions(
-                &context.store,
-            )?;
+            let text =
+                super::profile::instructions_for_workspace(
+                    &context.store,
+                    &context.workspace.id,
+                )?;
             Ok(json!(
                 text.lines()
                     .filter(|line| line

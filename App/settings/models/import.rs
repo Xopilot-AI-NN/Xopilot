@@ -1,6 +1,7 @@
 // Описание: Одна кнопка проводника для Desktop и системного Android chooser.
 use crate::{
     app::{
+        models::model_download::refresh_model_files,
         shared::icons,
         state::{self, AppState},
     },
@@ -66,6 +67,7 @@ pub fn build_model_import() -> Element {
                             .take()
                             .ok_or_else(|| anyhow::anyhow!("Передача не началась"))?;
                         services::runtime::blocking(move || current.finish()).await?;
+                        refresh_model_files();
                     }
                     UploadEvent::Done => {
                         working.set(false);
@@ -125,6 +127,9 @@ pub fn build_model_import() -> Element {
                             ))
                             .await
                             .map(|_| ());
+                        if result.is_ok() {
+                            refresh_model_files();
+                        }
                         working.set(false);
                         state::report(state, result);
                     });

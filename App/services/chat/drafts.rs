@@ -11,10 +11,37 @@ use serde::{Deserialize, Serialize};
 pub struct Draft {
     #[serde(default)]
     pub text: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "read_files")]
     pub files: Vec<(String, String)>,
     #[serde(default)]
     pub reply_to: Option<i64>,
+}
+
+fn read_files<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Vec<(String, String)>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Attachment {
+        Named((String, String)),
+        LegacyPath(String),
+    }
+    let entries =
+        Vec::<Attachment>::deserialize(deserializer)?;
+    Ok(entries
+        .into_iter()
+        .map(|entry| match entry {
+            Attachment::Named(entry) => entry,
+            Attachment::LegacyPath(path) => {
+                let name = path
+                    .rsplit(['/', '\\'])
+                    .find(|part| !part.is_empty())
+                    .unwrap_or("Вложение")
+                    .to_owned();
+                (name, path)
+            }
+        })
+        .collect())
 }
 
 /// Восстанавливает текст и пути вложений черновика выбранного чата.

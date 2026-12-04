@@ -115,21 +115,24 @@ pub fn save_at(
                 r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>"#,
             )?;
             let mut rows = String::new();
-            for (row, line) in content.lines().enumerate() {
+            for (row, (cells, clipped)) in
+                super::spreadsheets::tsv_rows(
+                    content, 16384,
+                )
+                .enumerate()
+            {
+                ensure!(
+                    !clipped && row < 100000,
+                    "Превышен размер таблицы"
+                );
                 rows.push_str(&format!(
                     "<row r=\"{}\">",
                     row + 1
                 ));
-                for (column, value) in
-                    line.split('\t').enumerate()
-                {
-                    ensure!(
-                        column < 16384 && row < 100000,
-                        "Превышен размер таблицы"
-                    );
+                for value in cells {
                     rows.push_str(&format!(
                         "<c t=\"inlineStr\"><is><t xml:space=\"preserve\">{}</t></is></c>",
-                        escaped(value)
+                        escaped(&value).replace('\r', "&#13;")
                     ));
                 }
                 rows.push_str("</row>");
@@ -148,4 +151,65 @@ pub fn save_at(
         .persist(&output)
         .map_err(|error| error.error)?;
     Ok(output)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use quick_xml::events::Event;
+    use std::io::Read;
+
+    #[test]
+    fn xlsx_exports_logical_rows_and_keeps_empty_cells() {
+        let root = tempfile::tempdir().unwrap();
+        let content = "\t\"Привет\t&\"\t\t\"a\r\n\"\"b\"\"\"\t\r\n\r\n\"\"\t=1+1";
+        let path =
+            save_at(root.path(), "Table", content, "xlsx")
+                .unwrap();
+        let mut archive = zip::ZipArchive::new(
+            std::fs::File::open(path).unwrap(),
+        )
+        .unwrap();
+        let mut sheet = String::new();
+        archive
+            .by_name("xl/worksheets/sheet1.xml")
+            .unwrap()
+            .read_to_string(&mut sheet)
+            .unwrap();
+        let mut reader =
+            quick_xml::Reader::from_str(&sheet);
+        let mut rows = Vec::new();
+        loop {
+            match reader.read_event().unwrap() {
+                Event::Start(tag)
+                    if tag.name().as_ref() == "row" =>
+                {
+                    rows.push(Vec::new())
+                }
+                Event::Start(tag)
+                    if tag.name().as_ref() == "t" =>
+                {
+                    let raw = reader
+                        .read_text(tag.name())
+                        .unwrap();
+                    let text =
+                        quick_xml::escape::unescape(&raw)
+                            .unwrap()
+                            .into_owned();
+                    rows.last_mut().unwrap().push(text);
+                }
+                Event::Eof => break,
+                _ => {}
+            }
+        }
+        assert_eq!(
+            rows,
+            [
+                vec!["", "Привет\t&", "", "a\r\n\"b\"", ""],
+                vec![""],
+                vec!["", "=1+1"],
+            ]
+        );
+        assert!(!sheet.contains("<f>"));
+    }
 }

@@ -60,6 +60,7 @@ module.exports = async function offline({
     }
     if (section === "Персонализация") {
       await click("Память обо мне");
+      await click("Добавить запись");
       await input('input[aria-label="Запись памяти"]', "Предпочитаю короткие ответы");
       await click("Сохранить запись");
       await check("Запись появилась в редакторе памяти", "return document.querySelector('.dialog').innerText.includes('Предпочитаю короткие ответы');");

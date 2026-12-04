@@ -1,31 +1,176 @@
-// Описание: Каталог и общий фоновый загрузчик; закрытие окна не останавливает скачивание.
+// Описание: Единый каталог сохранённых API и моделей LiteRT-LM.
 use crate::{
     app::{
-        shared::icons,
+        models::model_download::{
+            MODEL_FILES_CHANGED, build_model_row,
+        },
+        shared::{icons, select::build_select},
         state::{self, AppState, Screen},
     },
     services::{
         self,
-        model_installer::{self, MODELS},
+        api_chat::{self, SavedApiModel},
+        model_installer::{self, MODELS, Model, Progress},
     },
 };
 use dioxus::prelude::*;
 
-/// Собирает каталог моделей с актуальными фазами загрузок.
+#[derive(Clone, Copy, PartialEq)]
+enum Filter {
+    All,
+    Ready,
+    Local,
+    Api,
+}
+
+enum Entry {
+    Local {
+        spec: Model,
+        progress: Progress,
+        installed: bool,
+        imported: bool,
+        selected: bool,
+    },
+    Api(SavedApiModel),
+}
+
+impl Entry {
+    fn name(&self) -> &str {
+        match self {
+            Self::Local { spec, .. } => spec.name,
+            Self::Api(model) => &model.model,
+        }
+    }
+
+    fn priority(&self) -> u8 {
+        match self {
+            Self::Local { selected: true, .. }
+            | Self::Api(SavedApiModel {
+                selected: true,
+                ..
+            }) => 0,
+            Self::Local {
+                installed: true, ..
+            }
+            | Self::Api(_) => 1,
+            Self::Local { progress, .. }
+                if !progress.phase.is_empty() =>
+            {
+                2
+            }
+            _ => 3,
+        }
+    }
+
+    fn size(&self) -> f64 {
+        match self {
+            Self::Local { spec, .. } => spec
+                .size
+                .strip_suffix(" GB")
+                .and_then(|size| size.parse().ok())
+                .unwrap_or(f64::INFINITY),
+            Self::Api(_) => f64::INFINITY,
+        }
+    }
+
+    fn matches(
+        &self,
+        filter: Filter,
+        terms: &[&str],
+    ) -> bool {
+        let (visible, search) = match self {
+            Self::Local {
+                spec,
+                installed,
+                imported,
+                ..
+            } => (
+                filter != Filter::Api
+                    && (filter != Filter::Ready
+                        || *installed),
+                format!(
+                    "{} {} {} {} локальная litert {}",
+                    spec.name,
+                    spec.id,
+                    spec.filename,
+                    spec.size,
+                    if *imported {
+                        "импортирована"
+                    } else {
+                        ""
+                    }
+                ),
+            ),
+            Self::Api(model) => (
+                filter != Filter::Local,
+                format!(
+                    "{} {} {} облако api",
+                    model.model,
+                    model.url,
+                    api_provider(&model.url)
+                ),
+            ),
+        };
+        let search = search.to_lowercase();
+        visible
+            && terms
+                .iter()
+                .all(|word| search.contains(word))
+    }
+}
+
+fn api_provider(url: &str) -> String {
+    let host = reqwest::Url::parse(url)
+        .ok()
+        .and_then(|url| url.host_str().map(str::to_owned));
+    match host.as_deref() {
+        Some("generativelanguage.googleapis.com") => {
+            "Google AI Studio".into()
+        }
+        Some("openrouter.ai") => "OpenRouter".into(),
+        Some(host) => reqwest::Url::parse(url)
+            .ok()
+            .and_then(|url| {
+                url.port()
+                    .map(|port| format!("{host}:{port}"))
+            })
+            .unwrap_or_else(|| host.into()),
+        None => "Совместимый API".into(),
+    }
+}
+
 #[component]
 pub fn build_model_catalog() -> Element {
-    let state = use_context::<Signal<AppState>>();
+    let mut state = use_context::<Signal<AppState>>();
+    let mut query = use_signal(String::new);
+    let mut filter = use_signal(|| Filter::All);
+    let mut sorting = use_signal(|| "ready".to_owned());
     let mut statuses = use_signal(|| {
         MODELS
             .iter()
-            .map(|m| model_installer::progress(m.id))
+            .map(|spec| model_installer::progress(spec.id))
             .collect::<Vec<_>>()
+    });
+    let mut changing_api = use_signal(|| false);
+    let provider_is_local =
+        use_memo(move || state.read().model_local);
+    let mut api = use_resource(move || {
+        let _local = provider_is_local();
+        async move {
+            let store = state::store(state)?;
+            services::runtime::blocking(move || {
+                api_chat::saved_models(&store)
+            })
+            .await
+        }
     });
     use_future(move || async move {
         loop {
             let next = MODELS
                 .iter()
-                .map(|m| model_installer::progress(m.id))
+                .map(|spec| {
+                    model_installer::progress(spec.id)
+                })
                 .collect::<Vec<_>>();
             if *statuses.peek() != next {
                 statuses.set(next);
@@ -39,64 +184,225 @@ pub fn build_model_catalog() -> Element {
             .await;
         }
     });
+    let _files = *MODEL_FILES_CHANGED.read();
+    let q = query.read().to_lowercase();
+    let terms = q.split_whitespace().collect::<Vec<_>>();
+    let selected_filter = *filter.read();
+    let app = state.read();
+    let locked = app.busy
+        || app.live_active
+        || app.uploading
+        || *changing_api.read();
+    let mut entries = MODELS
+        .iter()
+        .copied()
+        .enumerate()
+        .map(|(index, spec)| {
+            let installed =
+                model_installer::installed_path(spec)
+                    .is_ok();
+            Entry::Local {
+                spec,
+                progress: statuses
+                    .read()
+                    .get(index)
+                    .cloned()
+                    .unwrap_or_default(),
+                installed,
+                imported: installed
+                    && model_installer::is_imported(spec),
+                selected: installed
+                    && app.model_local
+                    && app.model == spec.name,
+            }
+        })
+        .collect::<Vec<_>>();
+    drop(app);
+    let remote = api.read();
+    if let Some(Ok(models)) = remote.as_ref() {
+        entries
+            .extend(models.iter().cloned().map(Entry::Api));
+    }
+    entries.retain(|entry| {
+        entry.matches(selected_filter, &terms)
+    });
+    let sort = sorting.read();
+    entries.sort_by(|a, b| {
+        let name = || {
+            a.name()
+                .to_lowercase()
+                .cmp(&b.name().to_lowercase())
+        };
+        match sort.as_str() {
+            "name" => name(),
+            "size" => a
+                .size()
+                .total_cmp(&b.size())
+                .then_with(name),
+            _ => a
+                .priority()
+                .cmp(&b.priority())
+                .then_with(|| a.size().total_cmp(&b.size()))
+                .then_with(name),
+        }
+    });
+    let count = entries.len();
     rsx! {
-        div {
-            class: "model-catalog",
-            for (index, spec) in MODELS.iter().copied().enumerate() {
-                crate::app::models::model_download::build_model_row {
-                    key: "{spec.id}",
-                    id: spec.id.to_string(),
-                    progress: statuses.read().get(index).cloned().unwrap_or_default(),
-                }
-            }
-            super::import::build_model_import {
-            }
-            button {
-                class: "settings-navigation-row model-api-row",
-                onclick: move |_| state::navigate(state, Screen::Api),
-                span {
-                    class: "preference-icon tone-ai",
-                    icons::build_icon {
-                        name: "api",
+        style { {include_str!("catalog.css")} }
+        div { class: "model-catalog model-library",
+            div { class: "model-library-toolbar",
+                div { class: "outlined-search model-library-search",
+                    icons::build_icon { name: "search" }
+                    input {
+                        id: "model-search", "aria-label": "Поиск моделей", placeholder: "Поиск моделей",
+                        value: "{query}",
+                        oninput: move |event| query.set(event.value()),
+                        onkeydown: move |event| {
+                            if event.key() == Key::Escape && !query.peek().is_empty() {
+                                event.stop_propagation(); query.set(String::new());
+                            }
+                        },
                     }
                 }
-                span {
-                    class: "catalog-copy",
-                    strong {
-                        "Подключить API"
-                    }
-                    small {
-                        "Google AI Studio, OpenRouter или свой сервер"
-                    }
-                }
-                icons::build_icon {
-                    name: "chevron_right",
+                build_select {
+                    id: "model-sort", label: "Сортировка моделей", value: sorting.read().clone(),
+                    options: vec![("ready".into(), "Готовые сначала".into()), ("name".into(), "По названию".into()), ("size".into(), "По размеру".into())],
+                    onchange: move |value| sorting.set(value),
                 }
             }
-            div {
-                class: "model-catalog-footer",
-                p {
-                    class: "notice",
-                    "Файлы хранятся на устройстве. Во время скачивания можно закрыть это окно."
+            div { class: "model-library-filters", role: "group", "aria-label": "Категории моделей",
+                for (choice, label) in [(Filter::All, "Все"), (Filter::Ready, "Готовые"), (Filter::Local, "Локальные"), (Filter::Api, "API")] {
+                    button { class: "button model-filter", "aria-pressed": selected_filter == choice, onclick: move |_| filter.set(choice), "{label}" }
                 }
-                button {
-                    class: "text-button",
-                    disabled: state.read().busy,
+            }
+            div { class: "model-library-actions",
+                super::import::build_model_import {}
+                button { class: "button model-api-row", disabled: locked, onclick: move |_| state::navigate(state, Screen::Api),
+                    CloudIcon {} "Подключить API"
+                }
+            }
+            if matches!(remote.as_ref(), Some(Err(_))) {
+                div { class: "model-library-empty", role: "status",
+                    p { "Не удалось загрузить сохранённые API-модели." }
+                    button { class: "button", onclick: move |_| api.restart(), "Повторить" }
+                }
+            }
+            div { class: "model-library-list", "aria-label": "Список моделей",
+                if count == 0 {
+                    p { class: "model-library-empty", role: "status",
+                        if remote.is_none() && selected_filter != Filter::Local { "Загружаем каталог…" }
+                        else if !terms.is_empty() { "Модели не найдены. Попробуйте другое название." }
+                        else if selected_filter == Filter::Api { "Нет сохранённых API-моделей." }
+                        else { "Здесь появятся готовые модели после импорта, загрузки или подключения API." }
+                    }
+                }
+                for entry in entries {
+                    match entry {
+                        Entry::Local { spec, progress, .. } => rsx! {
+                            build_model_row { key: "local-{spec.id}", id: spec.id.to_string(), progress, selection_locked: locked }
+                        },
+                        Entry::Api(model) => rsx! {
+                            SavedModelRow { key: "api-{model.id}", model, locked,
+                                on_select: move |id: String| {
+                                    if *changing_api.peek() || state.peek().busy || state.peek().live_active || state.peek().uploading { return; }
+                                    changing_api.set(true);
+                                    spawn(async move {
+                                        let result = async {
+                                            let store = state::store(state)?;
+                                            let name = services::runtime::blocking(move || api_chat::select_saved_model(&store, &id)).await?;
+                                            state.write().model = name;
+                                            state.write().model_local = false;
+                                            api.restart();
+                                            Ok(())
+                                        }.await;
+                                        changing_api.set(false);
+                                        state::report(state, result);
+                                    });
+                                },
+                                on_remove: move |id: String| {
+                                    if *changing_api.peek() { return; }
+                                    changing_api.set(true);
+                                    spawn(async move {
+                                        let result = async {
+                                            let store = state::store(state)?;
+                                            services::runtime::blocking(move || api_chat::remove_saved_model(&store, &id)).await?;
+                                            api.restart();
+                                            Ok(())
+                                        }.await;
+                                        changing_api.set(false);
+                                        state::report(state, result);
+                                    });
+                                },
+                            }
+                        },
+                    }
+                }
+            }
+            div { class: "model-catalog-footer",
+                p { class: "notice", "Загрузка моделей продолжается после закрытия окна." }
+                button { class: "text-button", disabled: locked,
                     onclick: move |_| {
-                        spawn(async move {
-                            state::report(
-                                state,
-                                services::runtime::blocking(services::litert::unload).await,
-                            );
-                        });
+                        spawn(async move { state::report(state, services::runtime::blocking(services::litert::unload).await); });
                     },
                     "Освободить память"
                 }
             }
             if !services::litert::available() {
-                p {
-                    class: "notice",
-                    "В этой сборке отсутствует библиотека LiteRT. Нужна сборка со встроенным runtime."
+                p { class: "notice", "Локальный запуск недоступен: в сборке нет LiteRT." }
+            }
+        }
+    }
+}
+
+#[component]
+fn CloudIcon() -> Element {
+    rsx! {
+        svg { xmlns: "http://www.w3.org/2000/svg", view_box: "0 0 24 24", width: "20", height: "20", fill: "none", "aria-hidden": "true",
+            path { d: "M7.5 18h10a4 4 0 0 0 .4-7.98A6 6 0 0 0 6.4 9.3 4.4 4.4 0 0 0 7.5 18Z", stroke: "currentColor", stroke_width: "1.7", stroke_linejoin: "round" }
+        }
+    }
+}
+
+#[component]
+fn SavedModelRow(
+    model: SavedApiModel,
+    locked: bool,
+    on_select: EventHandler<String>,
+    on_remove: EventHandler<String>,
+) -> Element {
+    let mut deleting = use_signal(|| false);
+    let id = model.id.clone();
+    let provider = api_provider(&model.url);
+    rsx! {
+        section { class: "model-card model-api-card", "data-model-kind": "api",
+            div { class: "model-card-main",
+                span { class: "model-icon tone-create", CloudIcon {} }
+                span { class: "catalog-copy",
+                    strong { "{model.model}" }
+                    small { "{provider} · API" }
+                }
+                div { class: "model-card-actions",
+                    button { class: "button primary", disabled: locked || model.selected,
+                        onclick: move |_| on_select.call(id.clone()),
+                        if model.selected { "Выбрана" } else { "Выбрать" }
+                    }
+                    if !model.selected {
+                        button { class: "plain-icon model-remove-api", title: "Удалить подключение", "aria-label": "Удалить подключение",
+                            disabled: locked, onclick: move |_| deleting.set(true), icons::build_icon { name: "delete_outline" }
+                        }
+                    }
+                }
+            }
+            if *deleting.read() {
+                div { class: "model-library-confirm", role: "alert",
+                    p { "Удалить API-подключение и его сохранённый ключ? Чаты сохранятся." }
+                    div { class: "row",
+                        button { class: "button", onclick: move |_| deleting.set(false), "Отмена" }
+                        button { class: "button danger", disabled: locked || model.selected,
+                            onclick: move |_| { deleting.set(false); on_remove.call(model.id.clone()); },
+                            "Удалить подключение"
+                        }
+                    }
                 }
             }
         }
