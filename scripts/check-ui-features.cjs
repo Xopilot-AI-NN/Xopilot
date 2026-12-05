@@ -16,14 +16,14 @@ async function checkChatMenu({evaluate,wait,click,check,resize}) {
     resize(1000);await wait(350);
 }
 
-module.exports=async function({root,evaluate,wait,click,input,close,check,until,resize,requests,modelDirectory,screenshot}){
-    await checkChatMenu({evaluate,wait,click,check,resize});
+async function checkAgentActivity({root,evaluate,wait,click,input,close,check,until,screenshot}) {
     const project=path.join(root,'agent-project');fs.mkdirSync(project);fs.writeFileSync(path.join(project,'example.txt'),'До действий агента');
     await click('Рабочие пространства');await click('Новое пространство');
     await input('.dialog input:not([placeholder])','Проект агента');await input('.dialog input[placeholder="/home/user/project"]',project);await click('Сохранить проект');await click('Привязать текущий чат');await close();
     await click('Режим агента');
     await check('Меню агента помещается в экран',"const r=document.querySelector('#agent-mode-menu').getBoundingClientRect();return r.left>=0&&r.top>=0&&r.right<=innerWidth&&r.bottom<=innerHeight;");
     await click('Агент · подтверждать действия');await input('#chat-prompt','Измени example.txt');await click('Отправить сообщение');await click('Пауза');
+    await check('Текущий этап и пауза размещены в ленте', "return !!document.querySelector('.messages .agent-inline')&&!document.querySelector('.composer-area .agent-status');");
     await wait(650);
     await check('Пауза удерживает следующие действия агента',"return !document.querySelector('.agent-approval')&&!![...document.querySelectorAll('button')].find(x=>x.innerText==='Продолжить');");
     assert.equal(fs.readFileSync(path.join(project,'example.txt'),'utf8'),'До действий агента');
@@ -37,13 +37,21 @@ module.exports=async function({root,evaluate,wait,click,input,close,check,until,
     await until("return !document.querySelector('button[title=\"Остановить ответ\"]');",'Агент не обработал отказ');
     assert.equal(fs.readFileSync(path.join(project,'example.txt'),'utf8'),'Изменено агентом');
     await check('Отказ оставляет файл нетронутым',"return document.querySelector('.message.assistant').innerText.includes('Действие отклонено');");
-    await check('Готовность задачи находится над вводом', "const dock=document.querySelector('.activity-dock').getBoundingClientRect(),composer=document.querySelector('.composer').getBoundingClientRect();return dock.bottom<=composer.top&&!!document.querySelector('.task-completion');");
-    await wait(1000);
-    await check('Результат задачи не исчезает сразу', "return !!document.querySelector('.task-completion');");
-    await until("return !document.querySelector('.task-completion');", 'Результат задачи не исчез через 3 секунды', 3000);
-    await check('Результат задачи автоматически скрывается', "return !document.querySelector('.task-completion');");
+    await check('Действия сохраняются в ленте без уведомления «Ответ готов»', `
+        const action=document.querySelector('.messages .agent-action[data-state=completed]');
+        return !!action&&!action.open&&!action.querySelector('.action-technical').open
+            && !document.querySelector('.composer-area .task-completion,.agent-inline');
+    `);
+    await evaluate("setTimeout(()=>{const card=document.querySelector('.messages .agent-action[data-state=completed]');card.open=true;card.querySelector('.action-technical summary').click();},0);return true;");
+    await until("const details=document.querySelector('.messages .agent-action[data-state=completed] .action-technical');return details?.open&&!!details.querySelector('pre').getClientRects().length;", 'Технические детали действия не раскрылись');
+    await evaluate("document.querySelector('.messages .agent-action[data-state=completed]').open=false;return true;");
     screenshot('desktop-agent-actions');
     await click('Режим агента');await click('Чат без инструментов');
+}
+
+module.exports=async function({root,evaluate,wait,click,input,close,check,until,resize,requests,modelDirectory,screenshot}){
+    await checkChatMenu({evaluate,wait,click,check,resize});
+    await checkAgentActivity({root,evaluate,wait,click,input,close,check,until,screenshot});
     await input('#chat-prompt','Черновик автоматического профиля');
     const accountRequests=requests.length;
     await checkProfile({evaluate,wait,click,input,close,check,until,resize,requests,screenshot});
@@ -177,3 +185,5 @@ async function checkProfile({evaluate,wait,click,input,close,check,until,resize,
 }
 
 module.exports.profile = checkProfile;
+
+module.exports.agentActivity = checkAgentActivity;

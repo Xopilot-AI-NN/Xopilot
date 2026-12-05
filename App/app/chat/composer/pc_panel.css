@@ -1,8 +1,5 @@
 .pc-session { margin-block-end: 6px; color: var(--body); font-size: .82rem; }
 .pc-session-bar { display:flex; align-items:center; gap:8px; justify-content:flex-end; }
-.pc-session-trigger { min-height: 30px; gap: 6px; padding: 3px 10px; font-size: .79rem; }
-.pc-session-trigger .material-icons { font-size: 15px; }
-.pc-session[data-active=true] .pc-session-trigger { color:var(--ai-ink); background:var(--ai-from); border-color:var(--ai-edge); }
 .pc-session-details {
     display: grid;
     gap: 9px;

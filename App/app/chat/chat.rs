@@ -80,6 +80,24 @@ pub fn build_chat() -> Element {
         })
         .cloned()
         .collect();
+    #[cfg(all(
+        feature = "desktop",
+        not(target_os = "android")
+    ))]
+    let pet_menu = rsx! {
+        crate::app::main::pet::build_pet_menu {
+            on_settings: move |_| {
+                popup.set(false);
+                state::navigate(state, Screen::Settings);
+                state::select_settings_section(state, Some(1));
+            }
+        }
+    };
+    #[cfg(not(all(
+        feature = "desktop",
+        not(target_os = "android")
+    )))]
+    let pet_menu = rsx! {};
     rsx! {
         header {
             class: "chat-header",
@@ -229,6 +247,19 @@ pub fn build_chat() -> Element {
                                 "{label}"
                             }
                         }
+                        button {
+                            class: "popup-item",
+                            role: "menuitem",
+                            disabled: active.is_none(),
+                            onclick: move |_| {
+                                popup.set(false);
+                                let mut value = state.write();
+                                value.pc_panel_chat = if value.pc_panel_chat == active { None } else { active };
+                            },
+                            icons::build_icon { name: "folder_open" }
+                            "Управление ПК"
+                        }
+                        {pet_menu}
                     }
                     if active.is_some() {
                         div {

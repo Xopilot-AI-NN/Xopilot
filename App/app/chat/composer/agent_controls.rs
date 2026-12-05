@@ -117,29 +117,48 @@ pub fn build_agent_controls() -> Element {
                 id: "agent-mode-menu",
                 anchor: "agent-mode-trigger",
                 onclose: move |_|open.set(false),
-                for (label,enabled,automatic,mode) in [
-                    ("Чат без инструментов",false,false,Mode::Standard),
-                    ("Агент · подтверждать действия",true,false,Mode::Standard),
-                    ("Агент · автоматически",true,true,Mode::Standard),
-                    ("Точный агент",true,settings.automatic,Mode::Precise),
-                    ("Мульти Агенты",true,settings.automatic,Mode::Multi),
-                    ("Мульти Агенты с подкреплением",true,settings.automatic,Mode::Reinforced),
-                ] {
-                    button {
-                        class: "popup-item",
-                        "aria-pressed": settings.enabled==enabled && settings.automatic==automatic && settings.mode==mode,
-                        onclick: move |_| select_mode(state,open,enabled,automatic,mode),
-                        "{label}"
+                div { class: "agent-mode-options",
+                    for (group, options) in [
+                        ("Инструменты", &[
+                            ("Чат без инструментов", "Только ответы в чате", false, false, Mode::Standard),
+                            ("Агент · подтверждать действия", "Изменения после подтверждения", true, false, Mode::Standard),
+                            ("Агент · автоматически", "Запись и команды в папке проекта", true, true, Mode::Standard),
+                        ][..]),
+                        ("Сложные задачи", &[
+                            ("Точный агент", "С дополнительной проверкой ответа", true, settings.automatic, Mode::Precise),
+                            ("Мульти Агенты", "Пять помощников изучают задачу", true, settings.automatic, Mode::Multi),
+                            ("Мульти Агенты с подкреплением", "Координатор ставит задачи помощникам", true, settings.automatic, Mode::Reinforced),
+                        ][..]),
+                    ] {
+                        div { class: "agent-mode-group", role: "group", "aria-label": group,
+                            span { class: "chat-menu-heading", "{group}" }
+                            for &(label, description, enabled, automatic, mode) in options {
+                                button {
+                                    class: "popup-item agent-mode-option",
+                                    "aria-pressed": settings.enabled == enabled && settings.automatic == automatic && settings.mode == mode,
+                                    onclick: move |_| select_mode(state, open, enabled, automatic, mode),
+                                    span { class: "agent-mode-copy",
+                                        span { "{label}" }
+                                        small { "{description}" }
+                                    }
+                                    if settings.enabled == enabled && settings.automatic == automatic && settings.mode == mode {
+                                        icons::build_icon { name: "check" }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if settings.mode != Mode::Standard {
+                        div { class: "agent-mode-permissions",
+                            button {
+                                class: "popup-item",
+                                onclick: move |_| toggle_automatic(state),
+                                if settings.automatic { "Переключить на подтверждение действий" } else { "Разрешить действия автоматически" }
+                            }
+                            small { "Сохранение памяти всегда требует подтверждения." }
+                        }
                     }
                 }
-                if settings.mode!=Mode::Standard {
-                    button {
-                        class: "popup-item",
-                        onclick: move |_| toggle_automatic(state),
-                        if settings.automatic {"Переключить на подтверждение действий"} else {"Разрешить действия автоматически"}
-                    }
-                }
-                p { class: "notice popover-description", "Пять исследователей читают и проверяют данные. Изменения выполняет основной агент с выбранными разрешениями. Локальная модель обслуживает исследования по очереди; API допускает параллельные запросы. Авто разрешает запись и команды проекта, память подтверждается всегда." }
             }
         }
         build_reasoning_controls {}

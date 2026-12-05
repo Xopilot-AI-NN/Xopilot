@@ -180,7 +180,6 @@ async fn submit(
         app.busy = true;
         app.cancelled = Some(token.clone());
         app.error = None;
-        app.task_completion = None;
         app.last_generation = None;
         app.streaming.clear();
     }

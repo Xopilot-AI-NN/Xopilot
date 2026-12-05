@@ -211,7 +211,8 @@ impl Database {
     ) -> Result<()> {
         self.conn.execute(
             "INSERT INTO settings (key, value, updated_at) VALUES (?1, ?2, ?3)
-             ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+             WHERE settings.value IS NOT excluded.value",
             params![key, value, now()],
         )?;
         Ok(())
@@ -878,7 +879,7 @@ impl Database {
             }
         }
         for (key, value) in updates {
-            tx.execute("INSERT INTO settings(key,value,updated_at) VALUES(?1,?2,?3) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at",params![key,value,now()])?;
+            tx.execute("INSERT INTO settings(key,value,updated_at) VALUES(?1,?2,?3) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at WHERE settings.value IS NOT excluded.value",params![key,value,now()])?;
         }
         tx.commit()?;
         Ok(true)

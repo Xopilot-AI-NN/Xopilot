@@ -290,6 +290,41 @@ pub fn select_saved_model(
     })
 }
 
+/// Изменяет подключение на месте, сохраняя его ID и выбор активной модели.
+pub fn update_saved_model(
+    store: &Store,
+    id: &str,
+    config: &ApiConfig,
+) -> Result<Option<String>> {
+    let mut config = config.validate()?;
+    store.with(|db| {
+        let mut settings = PresetSettings::load(db)?;
+        ensure!(
+            !settings.presets.models.iter().any(|preset| {
+                preset.id != id && preset.config.url == config.url && preset.config.model == config.model
+            }),
+            "Модель с таким адресом и идентификатором уже добавлена"
+        );
+        let selected = settings.provider.as_deref() == Some("api")
+            && settings.presets.is_current(id);
+        let preset = settings.presets.models.iter_mut()
+            .find(|preset| preset.id == id)
+            .context("Сохранённая модель API не найдена")?;
+        if config.key.is_empty() {
+            // Старый ключ нельзя автоматически передавать на изменённый адрес.
+            ensure!(
+                preset.config.url == config.url || preset.config.key.is_empty(),
+                "Введите ключ для нового адреса API"
+            );
+            config.key = preset.config.key.clone();
+        }
+        let model = config.model.clone();
+        preset.config = config;
+        settings.persist(db, false)?;
+        Ok(selected.then_some(model))
+    })
+}
+
 pub fn remove_saved_model(
     store: &Store,
     id: &str,
@@ -914,6 +949,87 @@ mod tests {
             model: model.into(),
             key: key.into(),
         }
+    }
+
+    #[test]
+    fn edit_keeps_preset_selection_and_scopes_the_saved_key()
+     {
+        let store = test_store();
+        let first = config(
+            "https://first.example/v1",
+            "first",
+            "first-key",
+        );
+        let second = config(
+            "https://second.example/v1",
+            "second",
+            "second-key",
+        );
+        save_configuration(&store, &first).unwrap();
+        save_configuration(&store, &second).unwrap();
+        let models = saved_models(&store).unwrap();
+        let (first_id, second_id) =
+            (&models[0].id, &models[1].id);
+        let renamed = config(&first.url, "renamed", "");
+
+        assert_eq!(
+            update_saved_model(&store, first_id, &renamed)
+                .unwrap(),
+            None
+        );
+        assert_eq!(
+            selected_configuration(&store).unwrap(),
+            second
+        );
+        assert!(
+            update_saved_model(
+                &store,
+                first_id,
+                &config(
+                    &second.url,
+                    &second.model,
+                    "different"
+                )
+            )
+            .is_err()
+        );
+        assert_eq!(
+            select_saved_model(&store, first_id).unwrap(),
+            "renamed"
+        );
+        assert_eq!(
+            selected_configuration(&store).unwrap().key,
+            "first-key"
+        );
+
+        let moved =
+            config("https://third.example/v1", "new", "");
+        assert!(
+            update_saved_model(&store, first_id, &moved)
+                .is_err()
+        );
+        let moved = ApiConfig {
+            key: "third-key".into(),
+            ..moved
+        };
+        assert_eq!(
+            update_saved_model(&store, first_id, &moved)
+                .unwrap()
+                .as_deref(),
+            Some("new")
+        );
+        assert_eq!(
+            selected_configuration(&store).unwrap(),
+            moved
+        );
+        assert_eq!(
+            saved_models(&store)
+                .unwrap()
+                .iter()
+                .map(|model| &model.id)
+                .collect::<Vec<_>>(),
+            vec![first_id, second_id]
+        );
     }
 
     #[test]

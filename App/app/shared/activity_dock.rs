@@ -1,9 +1,6 @@
 // Описание: Уведомления и фактический прогресс расположены над строкой ввода.
 use crate::{
-    app::{
-        shared::icons, state::AppState,
-        tasks::task_messages,
-    },
+    app::{shared::icons, state::AppState},
     services::{self, model_import, model_installer},
 };
 use dioxus::prelude::*;
@@ -69,7 +66,6 @@ pub fn build_activity_dock() -> Element {
     });
     let error = state.read().error.clone();
     let notice = state.read().notice.clone();
-    let completed = state.read().task_completion.clone();
     let import = imported.read().clone();
     let voice = speech.read().clone();
     rsx! {
@@ -244,40 +240,6 @@ pub fn build_activity_dock() -> Element {
                         value:voice.total.filter(|n|*n>0).map(|n|voice.downloaded as f64/n as f64),label:"Подготовка голоса",
                     }
                     if voice.downloaded>0 {small {{super::progress::byte_progress(voice.downloaded,voice.total)}}}
-                }
-            }
-            task_messages::build_task_messages {
-            }
-            if let Some((message, success)) = completed {
-                div {
-                    class: "activity-item task-completion",
-                    role: "status",
-                    div {
-                        class: "row",
-                        icons::build_icon {
-                            name: if success { "check" } else { "info_outline" },
-                        }
-                        span {
-                            "{message}"
-                        }
-                        span {
-                            class: "spacer",
-                        }
-                        button {
-                            class: "plain-icon",
-                            title: "Скрыть результат задачи",
-                            onclick: move |_| state.write().task_completion = None,
-                            icons::build_icon {
-                                name: "close",
-                            }
-                        }
-                    }
-                    if success {
-                        super::progress::build_progress_bar {
-                            value: Some(1.0),
-                            label: "Работа завершена",
-                        }
-                    }
                 }
             }
         }

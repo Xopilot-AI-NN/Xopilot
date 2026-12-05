@@ -45,8 +45,22 @@ pub struct Session {
     pub settings_section: Option<usize>,
     pub sidebar: bool,
     pub history: Vec<Screen>,
+    #[serde(serialize_with = "serialize_scrolls")]
     pub scrolls: HashMap<String, f64>,
     pub chat_scroll: f64,
+}
+
+// Один снимок должен давать одинаковый JSON, даже если WebView прислал позиции в другом порядке.
+fn serialize_scrolls<S>(
+    scrolls: &HashMap<String, f64>,
+    serializer: S,
+) -> Result<S::Ok, S::Error>
+where
+    S: serde::Serializer,
+{
+    let sorted: std::collections::BTreeMap<_, _> =
+        scrolls.iter().collect();
+    sorted.serialize(serializer)
 }
 
 /// Восстанавливает только ограниченный снимок; ошибки старого UI не блокируют саму историю.

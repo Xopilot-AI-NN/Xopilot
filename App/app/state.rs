@@ -29,6 +29,8 @@ pub struct AppState {
     pub writing_workspace: bool,
     pub screen: Screen,
     pub sidebar: bool,
+    pub pc_panel_chat: Option<i64>,
+    pub canvas_target: Option<String>,
     pub theme: String,
     pub model: String,
     pub model_local: bool,
@@ -39,7 +41,6 @@ pub struct AppState {
         i64,
         Vec<services::task_history::Action>,
     >,
-    pub task_completion: Option<(String, bool)>,
     pub dismissed_downloads:
         std::collections::HashSet<String>,
     pub approval: Option<services::agent::Approval>,
@@ -862,7 +863,6 @@ async fn send_one(
         value.streaming.clear();
         value.cancelled = Some(token.clone());
         value.error = None;
-        value.task_completion = None;
         value.last_generation = None;
     }
     let started = std::time::Instant::now();
@@ -1045,43 +1045,6 @@ async fn send_one(
         value.agent_progress.clear();
         value.approval = None;
         value.streaming.clear();
-        if agent_settings.enabled {
-            let actions =
-                value.action_history.get(&request_id);
-            let tools_ok = actions.is_none_or(|actions| {
-                actions
-                    .iter()
-                    .all(|a| a.state == "completed")
-            });
-            let count = actions.map_or(0, |actions| {
-                actions
-                    .iter()
-                    .filter(|a| a.tool != "thinking")
-                    .count()
-            });
-            value.task_completion = Some(
-                if token.is_cancelled() {
-                    ("Задача остановлена".into(), false)
-                } else if result.is_ok() && tools_ok {
-                    (
-                        if count == 0 {
-                            "Ответ готов".into()
-                        } else {
-                            format!(
-                                "Работа агента завершена · {count} действий"
-                            )
-                        },
-                        true,
-                    )
-                } else {
-                    (
-                        "Есть невыполненные действия"
-                            .into(),
-                        false,
-                    )
-                },
-            );
-        }
     }
     if token.is_cancelled() {
         Ok(None)

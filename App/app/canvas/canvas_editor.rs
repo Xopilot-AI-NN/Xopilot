@@ -142,30 +142,12 @@ pub fn build_canvas_dialog() -> Element {
     let mut removing = use_signal(|| false);
     let mut actions = use_signal(|| false);
     let mut view = use_signal(|| View::Edit);
+    let mut focus_target = use_signal(|| false);
     let mut wrap_source = use_signal(|| false);
     use_effect(move || {
         state.write().unsaved = *dirty.read()
     });
     use_drop(move || state.write().unsaved = false);
-    let _load = use_resource(move || {
-        let _revision = *revision.read();
-        async move {
-            let result = async {
-                let store = state::store(state)?;
-                docs.set(
-                    services::runtime::blocking(
-                        move || {
-                            canvases::list_documents(&store)
-                        },
-                    )
-                    .await?,
-                );
-                Ok(())
-            }
-            .await;
-            state::report(state, result);
-        }
-    });
     let mut open_document = move |next: Document| {
         current.set(next);
         save_version.write().document += 1;
@@ -183,6 +165,64 @@ pub fn build_canvas_dialog() -> Element {
             open_document(next);
         }
     };
+    let mut target =
+        use_signal(|| state.peek().canvas_target.clone());
+    use_effect(move || {
+        if state.peek().canvas_target.is_some() {
+            state.write().canvas_target = None;
+        }
+    });
+    let _load = use_resource(move || {
+        let _revision = *revision.read();
+        let requested = target.peek().clone();
+        async move {
+            let result = async {
+                let store = state::store(state)?;
+                let documents =
+                    services::runtime::blocking(
+                        move || {
+                            canvases::list_documents(&store)
+                        },
+                    )
+                    .await?;
+                if let Some(id) = requested {
+                    target.set(None);
+                    if let Some(next) = documents
+                        .iter()
+                        .find(|doc| doc.id == id)
+                    {
+                        if !*dirty.peek()
+                            && *editor_session.peek() == 0
+                        {
+                            focus_target.set(true);
+                            open_document(next.clone());
+                        }
+                    } else {
+                        status.set(
+                            "Документ Canvas не найден"
+                                .into(),
+                        );
+                    }
+                }
+                docs.set(documents);
+                Ok(())
+            }
+            .await;
+            state::report(state, result);
+        }
+    });
+    use_effect(move || {
+        if *focus_target.read() {
+            focus_target.set(false);
+            document::eval(
+                r#"
+                await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+                const editor = document.querySelector('.dialog-canvas #canvas-content');
+                if (editor && !editor.closest('[inert], [hidden]')) editor.focus({preventScroll:true});
+                "#,
+            );
+        }
+    });
     let mut mark_dirty = move || {
         save_version.write().edits += 1;
         dirty.set(true);

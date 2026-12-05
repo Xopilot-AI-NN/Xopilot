@@ -154,10 +154,12 @@
 
 .workspaces-overview {
     display: grid;
-    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr) minmax(14rem, 0.67fr);
     align-items: start;
-    gap: 12px;
+    gap: 16px;
 }
+
+.workspaces-start { display:flex; justify-content: flex-start; }
 
 .workspaces-panel {
     min-width: 0;
@@ -173,6 +175,12 @@
     display: grid;
     gap: 12px;
     justify-items: start;
+}
+
+.workspaces-panel.workspaces-chats {
+    padding: 8px 0;
+    border: 0;
+    background: transparent;
 }
 
 .workspaces-panel-heading {
@@ -216,7 +224,7 @@
     border-top: 1px solid var(--line);
 }
 
-.workspaces-instructions { white-space: pre-wrap; }
+.workspaces-instructions { white-space: pre-wrap; max-block-size: 9em; overflow: auto; overflow-wrap: anywhere; }
 
 .workspaces-ui .workspaces-form { gap: 10px; }
 .workspaces-ui .workspaces-form .field { margin: 0; }

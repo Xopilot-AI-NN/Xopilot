@@ -160,6 +160,14 @@ const server = http.createServer(async (request, response) => {
         response.end(JSON.stringify({choices:[{message:{content:'Код проверен.'}}],usage:{prompt_tokens:128,completion_tokens:9},context_length:8192,timings:{predicted_per_second:12.5}}));
         return;
     }
+    if (process.env.XOPILOT_REQUEST_UI_ONLY && message.messages[0]?.content?.includes('You are the Xopilot agent')) {
+        const toolRan = message.messages.some(item => item.role === 'tool');
+        const reply = toolRan || agentRequests++ > 0
+            ? { final: 'Документ готов' }
+            : { tool: 'create_canvas', arguments: { kind: 'code', title: 'Rhai UI', content: 'print(7);' } };
+        jsonReply(JSON.stringify(reply));
+        return;
+    }
     if (latest === 'Проверка редактируемого кода') { jsonReply('Пример:\n\n```rhai\nprint(7);\n```\n\n```python\nprint(1)\n```'); return; }
     if (latest.startsWith('Исправь блок кода Xopilot №')) { jsonReply('Предлагаю:\n\n```rhai\nprint(99);\n```'); return; }
     if(await replySeries.mock(system,message.messages,jsonReply))return;
@@ -191,6 +199,54 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
 (async () => {
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     await start();
+    if (process.env.XOPILOT_REQUEST_UI_ONLY) {
+        await openModelCatalog(); await click('Подключить API');
+        await input('.dialog input[placeholder="https://example.com/v1"]', `http://127.0.0.1:${server.address().port}/v1`);
+        await input('.dialog input[placeholder="Идентификатор из каталога провайдера"]', 'interface-test');
+        await click('Сохранить модель');
+        await until("return document.querySelector('.dialog [role=status]')?.textContent==='Настройки модели сохранены';", 'Подключение не сохранилось');
+        await close(); await close(); await openModelCatalog();
+        await click('Редактировать API-модель');
+        await input('.model-api-edit input:not([type])', 'updated-model');
+        await click('Сохранить изменения');
+        await until("return document.querySelector('.model-api-card strong')?.textContent==='updated-model'&&!document.querySelector('.model-api-edit');", 'Модель не обновилась в каталоге');
+        await check('Правка API сохраняет тот же выбранный профиль', "const card=document.querySelector('.model-api-card');return document.querySelectorAll('.model-api-card').length===1 && [...card.querySelectorAll('button')].some(b=>b.disabled && b.innerText==='Выбрана');");
+        await close();
+        await click('Режим агента');
+        await check('Меню агентности группирует режимы и отмечает текущий', "return document.querySelectorAll('#agent-mode-menu .agent-mode-group').length===2 && document.querySelectorAll('#agent-mode-menu [aria-pressed=true]').length===1;");
+        screenshot('agent-menu');
+        await click('Агент · автоматически');
+        await input('#chat-prompt', 'Создай Canvas для проверки'); await click('Отправить сообщение');
+        await until("return !!document.querySelector('.action-canvas-link') && !document.querySelector('button[title=\"Остановить ответ\"]');", 'Агент не создал Canvas');
+        assert.equal(requests[0].model, 'updated-model');
+        await click('Открыть Canvas');
+        await until("const field=document.querySelector('#canvas-content');return field?.value==='print(7);' && field===document.activeElement;", 'Canvas не открылся сразу в редакторе').catch(async cause => {
+            const editor = await evaluate("const field=document.querySelector('#canvas-content');return {value:field?.value, focused:document.activeElement?.outerHTML.slice(0,200), status:document.querySelector('.dialog [role=status]')?.textContent};");
+            throw Error(cause.message + ' ' + JSON.stringify(editor));
+        });
+        await input('#canvas-content', 'print(42);');
+        await click('Сохранить'); await close();
+        await click('Открыть Canvas');
+        await check('Прямая правка Canvas записана в тот же документ', "return document.querySelector('#canvas-content')?.value==='print(42);';");
+        await close();
+        await check('В ленте нет постоянных кнопок доступа к ПК и питомцу', "return !document.querySelector('.pc-session,.xopilot-pet-controls');");
+        await click('Рабочие пространства'); await click('Новое пространство');
+        await input('.dialog input:not([placeholder])', 'Проверка проекта');
+        await click('Сохранить проект');
+        await check('Новый чат запускается из проекта, инструкции и папка доступны рядом', "return !!document.querySelector('.workspaces-start .primary') && document.querySelector('.workspaces-context').innerText.includes('Подключить папку');");
+        screenshot('workspace');
+        await click('Добавить инструкции');
+        await input('.workspaces-form textarea', 'Проверка инструкций');
+        await click('Сохранить проект');
+        await check('Отредактированные инструкции видны в обзоре проекта', "return document.querySelector('.workspaces-instructions')?.textContent==='Проверка инструкций';");
+        await close(); await wait(400);
+        const snapshot = () => ['xopilot.db','xopilot.db-wal'].map(file => fs.statSync(path.join(root, 'data', file)).size);
+        const before = snapshot();
+        await wait(2000);
+        assert.deepEqual(snapshot(), before, 'База или WAL выросли в простое');
+        console.log(`${results.length} проверок интерфейса и замер БД в простое. Артефакты: ${root}`);
+        return;
+    }
     if (process.env.XOPILOT_DESKTOP_FEATURES_ONLY) {
         await openModelCatalog();
         await evaluate("setTimeout(()=>document.querySelector('.model-images-api summary').click(),0);return true;");
@@ -233,6 +289,7 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
                 await until("const img=document.querySelector('.generated-image img');return !!img && img.complete && img.naturalWidth===1;", 'PNG не открылся в исходном размере');
         const folder = path.join(root, 'pc-fixture');
         fs.mkdirSync(folder); fs.writeFileSync(path.join(folder, 'visible-fixture.txt'), 'fixture');
+        await click('Действия чата');
         await click('Управление ПК');
         await check('Действие выбора папки выровнено с полем пути', `
             const picker=document.querySelector('.pc-session-picker');
@@ -274,10 +331,34 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
         const rhai = "[...document.querySelectorAll('.chat-code-card')].find(x=>x.querySelector('.chat-code-language').textContent==='rhai' && x.closest('.message-bubble').innerText.includes('Пример:'))";
         await until(`return !${rhai}.querySelector('button').disabled;`, 'Rhai не активировался');
         const within = async (text) => {
-            await evaluate(`const card=${rhai};const button=[...card.querySelectorAll('button')].find(x=>x.textContent.trim()===${JSON.stringify(text)} || x.getAttribute('aria-label')===${JSON.stringify(text)});if(!button||button.disabled)throw Error('Кнопка недоступна: '+${JSON.stringify(text)});setTimeout(()=>button.click(),0);return true;`);
+            await evaluate(`const card=${rhai};const button=[...card.querySelectorAll('button,[role=button]')].find(x=>x.textContent.trim()===${JSON.stringify(text)} || x.getAttribute('aria-label')===${JSON.stringify(text)});if(!button||button.disabled)throw Error('Кнопка недоступна: '+${JSON.stringify(text)});setTimeout(()=>button.click(),0);return true;`);
             await wait(120);
         };
-        await within('Редактировать код');
+        await within('Открыть редактор блока кода');
+        await input('.chat-code-input', 'nt("hello")\n');
+        await check('Первый символ виден и не перекрыт номером строки', `
+            const card = ${rhai};
+            const input = card.querySelector('.chat-code-input');
+            const line = card.querySelector('.chat-code-mirror .chat-code-line');
+            const number = line.querySelector('.chat-code-number');
+            const token = line.querySelector('.chat-code-tokens');
+            const range = document.createRange();
+            range.setStart(token.firstElementChild.firstChild, 0);
+            range.setEnd(token.firstElementChild.firstChild, 1);
+            const first = range.getBoundingClientRect();
+            const gutter = number.getBoundingClientRect();
+            return input.value === 'nt("hello")\\n'
+                && token.textContent === 'nt("hello")'
+                && first.left >= gutter.right - 0.1;
+        `);
+        await input('.chat-code-input', 'nt'.repeat(160));
+        await evaluate("document.querySelector('.chat-code-input').scrollLeft = 120; return true;");
+        await until(`const card = ${rhai}; const input = card.querySelector('.chat-code-input'); const mirror = card.querySelector('.chat-code-mirror'); return input.scrollLeft > 0 && mirror.scrollLeft === input.scrollLeft;`, 'Горизонтальная прокрутка подсветки не синхронизировалась');
+        await check('При прокрутке номер строки остаётся у края редактора', `
+            const mirror = ${rhai}.querySelector('.chat-code-mirror');
+            const number = mirror.querySelector('.chat-code-number');
+            return Math.abs(number.getBoundingClientRect().left - mirror.getBoundingClientRect().left) < 1;
+        `);
         await input('.chat-code-input', 'print(42);');
         await check('При несохранённых правках нельзя запустить старую версию', `const card=${rhai};return card.querySelector('.chat-code-actions button').disabled&&card.innerText.includes('Сохранить и запустить');`);
         await evaluate("setTimeout(()=>document.querySelector('.chat-code-input').dispatchEvent(new KeyboardEvent('keydown',{key:'s',code:'KeyS',ctrlKey:true,bubbles:true,cancelable:true})),0);return true;");
@@ -456,6 +537,17 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
         await click('Тема оформления'); await click('Лес'); await close();
         await require('./check-ui-features.cjs').profile({evaluate,wait,click,input,close,check,until,resize,requests,screenshot});
         console.log(`${results.length} проверок профиля пройдено. Артефакты: ${root}`);
+        return;
+    }
+    if (process.env.XOPILOT_AGENT_ACTIVITY_ONLY) {
+        await openModelCatalog(); await click('Подключить API');
+        await input('.dialog input[placeholder="https://example.com/v1"]', `http://127.0.0.1:${server.address().port}/v1`);
+        await input('.dialog input[placeholder="Идентификатор из каталога провайдера"]', 'interface-test');
+        await click('Сохранить модель');
+        await until("return document.querySelector('.dialog [role=status]')?.textContent==='Настройки модели сохранены';", 'Подключение не сохранилось');
+        await close(); await close();
+        await require('./check-ui-features.cjs').agentActivity({root,evaluate,wait,click,input,close,check,until,screenshot});
+        console.log(`${results.length} проверок действий агента. Артефакты: ${root}`);
         return;
     }
     if (process.env.XOPILOT_CHAT_CONTROLS_ONLY) {

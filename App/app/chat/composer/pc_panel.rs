@@ -12,8 +12,7 @@ use crate::{
 
 #[component]
 pub(super) fn PcPanel() -> Element {
-    let state = use_context::<Signal<AppState>>();
-    let mut expanded = use_signal(|| false);
+    let mut state = use_context::<Signal<AppState>>();
     let mut folder = use_signal(String::new);
     let mut error = use_signal(String::new);
     let mut session = use_signal(|| None::<Session>);
@@ -28,6 +27,15 @@ pub(super) fn PcPanel() -> Element {
         }
     });
     use_effect(move || {
+        let close_panel = {
+            let value = state.read();
+            value.pc_panel_chat.is_some()
+                && (value.screen != Screen::Chat
+                    || value.pc_panel_chat != value.active)
+        };
+        if close_panel {
+            state.write().pc_panel_chat = None;
+        }
         let value = state.read();
         let grant = session.read().clone();
         if let Some(grant) = grant
@@ -44,19 +52,24 @@ pub(super) fn PcPanel() -> Element {
             active.set(false);
             log.set(Vec::new());
             session.set(None);
-            expanded.set(false);
         }
     });
-    use_future(move || async move {
-        loop {
-            services::runtime::background(async {
-                tokio::time::sleep(
-                    std::time::Duration::from_millis(250),
-                )
-                .await
-            })
-            .await;
-            if let Some(grant) = session.peek().clone() {
+    use_resource(move || {
+        let grant = session.read().clone();
+        async move {
+            let Some(grant) = grant else {
+                return;
+            };
+            loop {
+                services::runtime::background(async {
+                    tokio::time::sleep(
+                        std::time::Duration::from_millis(
+                            250,
+                        ),
+                    )
+                    .await
+                })
+                .await;
                 let running = grant.active();
                 if *active.peek() != running {
                     if !running {
@@ -68,12 +81,23 @@ pub(super) fn PcPanel() -> Element {
                 if items != *log.peek() {
                     log.set(items);
                 }
+                if !running {
+                    break;
+                }
             }
         }
     });
     let running = *active.read();
     let busy = state.read().busy;
-    let open = *expanded.read();
+    let open = {
+        let value = state.read();
+        value.screen == Screen::Chat
+            && value.active.is_some()
+            && value.pc_panel_chat == value.active
+    };
+    if !open && !running {
+        return rsx! {};
+    }
     let linux =
         cfg!(all(target_os = "linux", feature = "desktop"));
     #[cfg(all(target_os = "linux", feature = "desktop"))]
@@ -84,20 +108,18 @@ pub(super) fn PcPanel() -> Element {
     )))]
     let picker = rsx! {};
     let journal = log.read().join("\n");
-    let title = if running {
-        "Управление ПК · права выданы"
-    } else {
-        "Управление ПК"
-    };
     rsx! {
         style { {include_str!("pc_panel.css")} }
-        section { class: "pc-session", "aria-label": "Управление ПК", "data-active": running,
+        section { class: "pc-session", "aria-label": "Доступ к папке", "data-active": running,
             div { class: "pc-session-bar",
-                button { class: "button pc-session-trigger", "aria-expanded": open, "aria-controls":"pc-session-details", onclick: move |_| expanded.toggle(),
-                    icons::build_icon { name:"folder_open" }
-                    "{title}"
+                if open {
+                    button { class: "plain-icon", "aria-label": "Свернуть доступ к папке",
+                        onclick: move |_| state.write().pc_panel_chat = None,
+                        icons::build_icon { name: "close" }
+                    }
                 }
                 if running {
+                    small { "Доступ к папке активен" }
                     button { class: "button danger", "aria-label": "Стоп: управление ПК", onclick: move |_| {
                         if let Some(grant) = session.peek().as_ref() { grant.stop(); log.set(grant.log()); }
                         active.set(false);

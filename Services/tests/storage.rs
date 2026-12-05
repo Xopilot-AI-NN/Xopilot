@@ -106,3 +106,37 @@ fn newer_schema_and_unknown_settings_are_not_downgraded() {
         Some("preserve")
     );
 }
+
+#[test]
+fn unchanged_settings_do_not_grow_the_wal() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("xopilot.db");
+    let db =
+        Database::open(&path, &"a".repeat(64)).unwrap();
+    let wal = dir.path().join("xopilot.db-wal");
+    let wal_len = || std::fs::metadata(&wal).unwrap().len();
+    let key = "ui_session_v1";
+    let initial = r#"{"screen":"chat"}"#;
+    db.set_setting(key, initial).unwrap();
+    let before = wal_len();
+
+    for _ in 0..64 {
+        db.set_setting(key, initial).unwrap();
+        assert!(
+            db.apply_sync_settings(
+                &[(key.into(), Some(initial.into()))],
+                &[(key.into(), initial.into())],
+            )
+            .unwrap()
+        );
+    }
+    assert_eq!(wal_len(), before);
+
+    db.set_setting(key, r#"{"screen":"settings"}"#)
+        .unwrap();
+    assert!(wal_len() > before);
+    assert_eq!(
+        db.get_setting(key).unwrap().as_deref(),
+        Some(r#"{"screen":"settings"}"#)
+    );
+}

@@ -1,25 +1,28 @@
-// Описание: Потоковый ответ и состояние ожидания используют один элемент ленты.
-use crate::app::chat::messages::message::markdown_html;
+// Поток ответа и текущий этап работы отображаются непосредственно в ленте.
+use crate::app::{
+    chat::messages::message::markdown_html,
+    tasks::task_messages,
+};
 use dioxus::prelude::*;
 
-/// Отображает накапливающийся ответ и состояние ожидания в ленте.
 #[component]
 pub fn build_reply_activity(text: String) -> Element {
     rsx! {
-        article {
-            class: "message assistant",
-            "aria-live": "polite",
-            div {
-                class: "message-bubble",
-                if text.is_empty() {
-                    span {
-                        class: "busy notice",
-                        "Готовлю ответ…"
-                    }
-                } else {
+        div {
+            class: "reply-in-flight",
+            task_messages::build_task_messages {
+                waiting: text.is_empty(),
+            }
+            if !text.is_empty() {
+                article {
+                    class: "message assistant",
+                    "aria-live": "polite",
                     div {
-                        class: "markdown",
-                        dangerous_inner_html: markdown_html(&text),
+                        class: "message-bubble",
+                        div {
+                            class: "markdown",
+                            dangerous_inner_html: markdown_html(&text),
+                        }
                     }
                 }
             }

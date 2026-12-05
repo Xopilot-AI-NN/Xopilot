@@ -89,11 +89,6 @@
     accent-color: var(--accent);
 }
 
-.agent-status {
-    justify-content: space-between;
-    margin: 6px 0;
-}
-
 .agent-approval {
     max-width: 720px;
 }
@@ -2766,28 +2761,68 @@ select.preference-select,
     flex: 1;
 }
 
+.reply-in-flight {
+    display: flex;
+    flex-direction: column;
+    flex-shrink: 0;
+    gap: 5px;
+}
+
+.agent-inline {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px 10px;
+    padding: 2px 8px;
+    color: var(--muted);
+    font-size: 12px;
+}
+
+.agent-inline-label { display: inline-flex; align-items: center; gap: 6px; }
+.agent-inline-label .material-icons { color: var(--accent); font-size: 16px; }
+.agent-inline-control {
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--accent);
+    padding: 4px 6px;
+    font: inherit;
+    cursor: pointer;
+}
+.agent-inline-control:hover { background: var(--selection); }
+
 .agent-actions {
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: 2px;
     padding: 0 8px;
     width: 100%;
     flex-shrink: 0;
 }
 
-.agent-action {
-    border: 1px solid var(--line);
-    border-radius: 14px;
-    background: var(--raised);
-    overflow: hidden;
+.agent-action,
+.reasoning-trace {
+    width: fit-content;
+    max-width: 100%;
+    border-radius: 8px;
+    color: var(--muted);
 }
+
+.agent-action[open],
+.reasoning-trace[open] {
+    background: var(--raised);
+}
+
+.agent-action > summary:hover,
+.reasoning-trace > summary:hover { background: var(--raised); border-radius: 8px; }
 
 .agent-action>summary {
     list-style: none;
     display: flex;
-    gap: 10px;
+    gap: 6px;
     align-items: center;
-    padding: 11px 14px;
+    min-height: 28px;
+    padding: 4px 8px;
     cursor: pointer;
 }
 
@@ -2795,16 +2830,25 @@ select.preference-select,
     display: none;
 }
 
-.agent-action>summary>.material-icons:first-child {
+.agent-action > summary .material-icons,
+.reasoning-trace > summary .material-icons {
     color: var(--accent);
+    font-size: 16px;
+    flex-shrink: 0;
+}
+
+.agent-action[open] > summary > .material-icons:last-child {
+    transform: rotate(180deg);
 }
 
 .action-heading {
     flex: 1;
     min-width: 0;
     display: flex;
-    flex-direction: column;
-    gap: 4px;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 6px;
 }
 
 .action-heading strong {
@@ -2834,8 +2878,11 @@ select.preference-select,
 
 .action-details {
     border-top: 1px solid var(--line);
-    padding: 10px 14px;
+    padding: 6px 10px;
 }
+
+.action-technical { font-size: 12px; }
+.action-technical > summary { min-height: 24px; }
 
 .action-details pre {
     max-height: 240px;
@@ -3146,10 +3193,24 @@ select.preference-select,
 }
 
 
-/* Добавил спокойное отображение планов модели, без мигания и тяжёлых эффектов. */
-.reasoning-trace { color:var(--muted); opacity:.76; border-left:2px solid var(--outline); padding:8px 12px; margin:8px 0; }
-.reasoning-trace summary {display:flex;align-items:center;gap:8px;cursor:pointer;}
-.reasoning-trace p {white-space:pre-wrap;font-size:.9em;line-height:1.5;margin:10px 0 0;}
+.reasoning-trace > summary {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 28px;
+    padding: 4px 8px;
+    list-style: none;
+    cursor: pointer;
+    font-size: 12px;
+}
+.reasoning-trace > summary::-webkit-details-marker { display: none; }
+.reasoning-trace p {
+    padding: 6px 10px;
+    white-space: pre-wrap;
+    font-size: 12px;
+    line-height: 1.5;
+    margin: 0;
+}
 .agent-mode-label {max-width:135px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 @media(max-width:600px){.agent-mode-label{max-width:62px}.reasoning-depth-label{display:none}.reasoning-control{padding:8px}.composer-tools{flex-wrap:wrap}}
 .reasoning-trace p {max-height:16rem;overflow:auto;overscroll-behavior:contain;}
@@ -3543,3 +3604,51 @@ select.preference-select,
         font-size: 14px;
     }
 }
+
+.chat-code-source[role="button"] { cursor: text; }
+.chat-code-source[role="button"]:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+}
+
+.agent-action-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 4px;
+    min-width: 0;
+}
+
+.agent-action-row .action-canvas-link {
+    min-height: 28px;
+    padding: 3px 8px;
+    font-size: .79rem;
+}
+
+.action-canvas-link .material-icons { font-size: 16px; }
+
+.agent-mode-options { display: grid; gap: 6px; }
+.agent-mode-group { display: grid; gap: 2px; }
+.agent-mode-group + .agent-mode-group, .agent-mode-permissions {
+    border-top: 1px solid var(--line);
+    padding-top: 6px;
+}
+.agent-mode-option { justify-content: space-between; gap: 8px; }
+.agent-mode-option[aria-pressed="true"] { background: var(--selection); }
+.agent-mode-option[aria-pressed="true"] > .material-icons { color: var(--accent); }
+.agent-mode-copy { display: grid; text-align: start; gap: 2px; }
+.agent-mode-copy small, .agent-mode-permissions small {
+    color: var(--muted);
+    font-size: .77rem;
+}
+.agent-mode-permissions small { display: block; padding: 4px 8px; }
+
+.model-api-edit {
+    display: grid;
+    gap: 10px;
+    margin-top: 10px;
+    padding-top: 10px;
+    border-top: 1px solid var(--line);
+}
+.model-api-edit .field { margin: 0; }
+.model-api-edit .row { flex-wrap: wrap; margin: 0; }

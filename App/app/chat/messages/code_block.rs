@@ -399,7 +399,36 @@ fn CodeCard(
 
                 }
             } else {
-                pre { class: "chat-code-source", Highlight { code: saved_text.to_owned(), language: block.language.clone(), numbered: false } }
+                pre {
+                    class: "chat-code-source",
+                    role: current.as_ref().map(|_| "button"),
+                    tabindex: current.as_ref().map(|_| 0),
+                    "aria-label": current.as_ref().map(|_| "Открыть редактор блока кода"),
+                    onclick: {
+                        let initial = current.as_ref().map(|_| saved_text.to_owned());
+                        move |_| {
+                            if let Some(text) = &initial {
+                                draft.set(text.clone());
+                                compare.set(None);
+                                editor.set(true);
+                            }
+                        }
+                    },
+                    onkeydown: {
+                        let initial = current.as_ref().map(|_| saved_text.to_owned());
+                        move |event: KeyboardEvent| {
+                            if (event.key() == Key::Enter || event.key() == Key::Character(" ".into()))
+                                && let Some(text) = &initial
+                            {
+                                event.prevent_default();
+                                draft.set(text.clone());
+                                compare.set(None);
+                                editor.set(true);
+                            }
+                        }
+                    },
+                    Highlight { code: saved_text.to_owned(), language: block.language.clone(), numbered: false }
+                }
                 if proposal.is_some() { p { class: "chat-code-hint", "Есть правка от ИИ — откройте редактор, чтобы сравнить версии." } }
             }
             if download.read().is_some() {

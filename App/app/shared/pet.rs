@@ -144,7 +144,6 @@ pub(super) fn build_pet(
             });
         }
     }));
-    let mut open = use_signal(|| false);
     let desktop_running = context.desktop_running;
     let catalog = context.catalog.read();
     let options = catalog
@@ -215,40 +214,50 @@ pub(super) fn build_pet(
             if options.mode != Mode::Disabled && !*desktop_running.read() && let Some(atlas) = selected {
                 self::build_sprite { key: "{options.active_pet:?}", atlas, shown }
             }
-            div { class: "xopilot-pet-controls",
-                onkeydown: move |event| {
-                    if *open.peek() && event.key() == Key::Escape {
-                        event.stop_propagation();
-                        open.set(false);
-                        document::eval("document.getElementById('xopilot-pet-toggle')?.focus();");
+        }
+    }
+}
+
+#[component]
+pub(crate) fn build_pet_menu(
+    on_settings: EventHandler<()>,
+) -> Element {
+    use crate::app::shared::icons;
+
+    let context = use_context::<PetContext>();
+    let catalog = context.catalog.read();
+    let mode =
+        catalog.as_ref().map(|value| value.settings.mode);
+    let locked = mode.is_none() || *context.working.read();
+    let mut open = use_signal(|| false);
+    rsx! {
+        button {
+            class: "popup-item pet-menu-toggle",
+            role: "menuitem",
+            "aria-label": "Питомцы",
+            "aria-expanded": *open.read(),
+            onclick: move |_| open.toggle(),
+            icons::build_icon { name: "pets" }
+            "Питомцы"
+            icons::build_icon { name: if *open.read() { "expand_less" } else { "expand_more" } }
+        }
+        if *open.read() {
+            div { class: "pet-menu-options", role: "group", "aria-label": "Действия питомца",
+                button { class: "popup-item", role: "menuitem", disabled: locked,
+                    onclick: move |_| context.update(|settings| {
+                        settings.mode = if settings.mode == Mode::Visible { Mode::Hidden } else { Mode::Visible };
+                    }),
+                    match mode {
+                        Some(Mode::Visible) => "Скрыть питомца",
+                        Some(Mode::Hidden) => "Показать питомца",
+                        _ => "Включить питомца",
                     }
-                },
-                button { id: "xopilot-pet-toggle", class: "brand-button tone-ai", r#type: "button", style:"--button-size:34px",
-                    title:"Питомец", "aria-label":"Питомец", "aria-expanded": *open.read(),
-                    "aria-controls": if *open.read() { Some("xopilot-pet-settings") } else { None },
-                    onclick: move |_| open.toggle(), crate::app::shared::icons::build_icon { name:"auto_awesome" }
                 }
-                if *open.read() {
-                    section { class: "xopilot-pet-panel", id: "xopilot-pet-settings", "aria-label":"Действия питомца",
-                        strong { "Питомец" }
-                        if shown {
-                            div { class:"row",
-                                button { class:"button", onclick:move |_| context.rest(false), "Разбудить" }
-                                button { class:"button", onclick:move |_| context.rest(true), "Уложить спать" }
-                            }
-                            button { class:"button", onclick:move |_| context.update(|s| s.mode=Mode::Hidden), "Скрыть" }
-                        } else {
-                            button { class:"button primary", onclick:move |_| context.update(|s| s.mode=Mode::Visible), if options.mode==Mode::Disabled {"Включить"} else {"Показать"} }
-                        }
-                        button { class:"button pet-add", onclick:move |_| {
-                            open.set(false);
-                            if let Some(state) = try_consume_context::<Signal<crate::app::state::AppState>>() {
-                                crate::app::state::navigate(state, crate::app::state::Screen::Settings);
-                                crate::app::state::select_settings_section(state, Some(1));
-                            }
-                        }, "Настроить питомцев" }
-                    }
+                if mode == Some(Mode::Visible) {
+                    button { class: "popup-item", role: "menuitem", disabled: locked, onclick: move |_| context.rest(false), "Разбудить" }
+                    button { class: "popup-item", role: "menuitem", disabled: locked, onclick: move |_| context.rest(true), "Уложить спать" }
                 }
+                button { class: "popup-item", role: "menuitem", onclick: move |_| on_settings.call(()), "Настроить питомцев" }
             }
         }
     }

@@ -10,7 +10,7 @@ use crate::{
     services::{
         self,
         api_chat::{
-            self, SavedApiModel,
+            self, ApiConfig, SavedApiModel,
             image_generation::{
                 self, ImageInput, ImageReturn,
             },
@@ -311,7 +311,8 @@ pub fn build_model_catalog() -> Element {
                             build_model_row { key: "local-{spec.id}", id: spec.id.to_string(), progress, selection_locked: locked }
                         },
                         Entry::Api(model) => rsx! {
-                            SavedModelRow { key: "api-{model.id}", model, locked,
+                            SavedModelRow { key: "api-{model.id}", model, locked, changing_api,
+                                on_updated: move |_| api.restart(),
                                 on_select: move |id: String| {
                                     if *changing_api.peek() || state.peek().busy || state.peek().live_active || state.peek().uploading { return; }
                                     changing_api.set(true);
@@ -377,11 +378,17 @@ pub(crate) fn CloudIcon() -> Element {
 fn SavedModelRow(
     model: SavedApiModel,
     locked: bool,
+    mut changing_api: Signal<bool>,
+    on_updated: EventHandler<()>,
     on_select: EventHandler<String>,
     on_remove: EventHandler<String>,
 ) -> Element {
+    let mut state = use_context::<Signal<AppState>>();
+    let mut edit = use_signal(|| None::<ApiConfig>);
+    let mut error = use_signal(String::new);
     let mut deleting = use_signal(|| false);
     let id = model.id.clone();
+    let edit_id = id.clone();
     let provider = api_provider(&model.url);
     let images = image_generation::capabilities(
         &model.url,
@@ -421,10 +428,78 @@ fn SavedModelRow(
                         onclick: move |_| on_select.call(id.clone()),
                         if model.selected { "Выбрана" } else { "Выбрать" }
                     }
+                    button {
+                        class: "plain-icon", "aria-label": "Редактировать API-модель",
+                        disabled: locked || *deleting.read(),
+                        onclick: {
+                            let config = ApiConfig { url: model.url.clone(), model: model.model.clone(), key: String::new() };
+                            move |_| {
+                                error.set(String::new());
+                                edit.set(Some(config.clone()));
+                            }
+                        },
+                        icons::build_icon { name: "edit" }
+                    }
                     if !model.selected {
                         button { class: "plain-icon model-remove-api", title: "Удалить подключение", "aria-label": "Удалить подключение",
-                            disabled: locked, onclick: move |_| deleting.set(true), icons::build_icon { name: "delete_outline" }
+                            disabled: locked || edit.read().is_some(), onclick: move |_| deleting.set(true), icons::build_icon { name: "delete_outline" }
                         }
+                    }
+                }
+            }
+            if let Some(config) = edit.read().clone() {
+                form {
+                    class: "model-api-edit",
+                    onsubmit: move |event| {
+                        event.prevent_default();
+                        let value = state.peek();
+                        if *changing_api.peek() || value.busy || value.live_active || value.uploading { return; }
+                        drop(value);
+                        let Some(config) = edit.peek().clone() else { return; };
+                        let id = edit_id.clone();
+                        changing_api.set(true);
+                        error.set(String::new());
+                        spawn(async move {
+                            let result = async {
+                                let store = state::store(state)?;
+                                services::runtime::blocking(move || api_chat::update_saved_model(&store, &id, &config)).await
+                            }.await;
+                            changing_api.set(false);
+                            match result {
+                                Ok(active) => {
+                                    if let Some(name) = active {
+                                        state.write().model = name;
+                                    }
+                                    edit.set(None);
+                                    on_updated.call(());
+                                }
+                                Err(cause) => error.set(cause.to_string()),
+                            }
+                        });
+                    },
+                    label { class: "field", "Адрес API",
+                        input { r#type: "url", required: true, disabled: locked, value: "{config.url}",
+                            onmounted: move |event| async move { let _ = event.data().set_focus(true).await; },
+                            oninput: move |event| { if let Some(config) = edit.write().as_mut() { config.url = event.value(); } }
+                        }
+                    }
+                    label { class: "field", "Идентификатор модели",
+                        input { required: true, disabled: locked, value: "{config.model}",
+                            oninput: move |event| { if let Some(config) = edit.write().as_mut() { config.model = event.value(); } }
+                        }
+                    }
+                    label { class: "field", "Новый ключ API",
+                        input { r#type: "password", autocomplete: "new-password", disabled: locked, value: "{config.key}",
+                            oninput: move |event| { if let Some(config) = edit.write().as_mut() { config.key = event.value(); } }
+                        }
+                        small { class: "notice", "Оставьте поле пустым, чтобы сохранить ключ для прежнего адреса." }
+                    }
+                    if !error.read().is_empty() {
+                        p { class: "error-text", role: "alert", "{error}" }
+                    }
+                    div { class: "row",
+                        button { class: "button primary", r#type: "submit", disabled: locked, "Сохранить изменения" }
+                        button { class: "button", r#type: "button", disabled: locked, onclick: move |_| edit.set(None), "Отмена" }
                     }
                 }
             }

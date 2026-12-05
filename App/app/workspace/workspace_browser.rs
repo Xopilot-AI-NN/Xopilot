@@ -16,6 +16,13 @@ use std::collections::HashMap;
 
 const STYLES: &str = include_str!("workspace.css");
 
+#[derive(Clone, Copy, PartialEq)]
+enum ProjectField {
+    Name,
+    Instructions,
+    Folder,
+}
+
 /// Управляет проектами, папкой и привязками чатов.
 #[component]
 pub fn build_workspaces_dialog() -> Element {
@@ -23,6 +30,7 @@ pub fn build_workspaces_dialog() -> Element {
     let mut data = use_signal(|| None::<Workspaces>);
     let mut selected = use_signal(|| None::<String>);
     let mut draft = use_signal(|| None::<Workspace>);
+    let mut edit_field = use_signal(|| ProjectField::Name);
     let mut query = use_signal(String::new);
     let mut files_open = use_signal(|| false);
     let mut confirming = use_signal(|| false);
@@ -134,7 +142,11 @@ pub fn build_workspaces_dialog() -> Element {
                         input {
                             disabled: operation_locked,
                             value: "{item.name}",
-                            onmounted: move |event| async move { let _ = event.data().set_focus(true).await; },
+                            onmounted: move |event| async move {
+                                if *edit_field.peek() == ProjectField::Name {
+                                    let _ = event.data().set_focus(true).await;
+                                }
+                            },
                             oninput: move |event| {
                                 if state.peek().workspace_locked() { return; }
                                 if let Some(item) = draft.write().as_mut() {
@@ -150,6 +162,11 @@ pub fn build_workspaces_dialog() -> Element {
                         textarea {
                             disabled: operation_locked,
                             value: "{item.instructions}",
+                            onmounted: move |event| async move {
+                                if *edit_field.peek() == ProjectField::Instructions {
+                                    let _ = event.data().set_focus(true).await;
+                                }
+                            },
                             oninput: move |event| {
                                 if state.peek().workspace_locked() { return; }
                                 if let Some(item) = draft.write().as_mut() {
@@ -166,6 +183,11 @@ pub fn build_workspaces_dialog() -> Element {
                             disabled: operation_locked,
                             value: "{item.folder}",
                             placeholder: "/home/user/project",
+                            onmounted: move |event| async move {
+                                if *edit_field.peek() == ProjectField::Folder {
+                                    let _ = event.data().set_focus(true).await;
+                                }
+                            },
                             oninput: move |event| {
                                 if state.peek().workspace_locked() { return; }
                                 if let Some(item) = draft.write().as_mut() {
@@ -259,6 +281,7 @@ pub fn build_workspaces_dialog() -> Element {
                                         if workspace_locked(state) || *confirming.peek() { return; }
                                         status.set(String::new());
                                         files_open.set(false);
+                                        edit_field.set(ProjectField::Name);
                                         draft.set(Some(workspace.clone()));
                                     }
                                 },
@@ -330,6 +353,24 @@ pub fn build_workspaces_dialog() -> Element {
                         }
                     } else {
                         div {
+                            class: "workspaces-start",
+                            button {
+                                class: "button primary",
+                                disabled: chat_locked,
+                                onclick: {
+                                    let id = workspace.id.clone();
+                                    move |_| {
+                                        let id = id.clone();
+                                        spawn(async move {
+                                            state::report(state, state::new_project_chat(state, id).await);
+                                        });
+                                    }
+                                },
+                                icons::build_icon { name: "add_comment" }
+                                "Новый чат в проекте"
+                            }
+                        }
+                        div {
                             class: "workspaces-overview",
                             section {
                                 class: "workspaces-panel workspaces-chats",
@@ -338,21 +379,6 @@ pub fn build_workspaces_dialog() -> Element {
                                     icons::build_icon { name: "chat_bubble_outline" }
                                     h3 { "Чаты проекта" }
                                     span { class: "workspaces-count", "{project_chats.len()}" }
-                                }
-                                button {
-                                    class: "button primary",
-                                    disabled: chat_locked,
-                                    onclick: {
-                                        let id = workspace.id.clone();
-                                        move |_| {
-                                            let id = id.clone();
-                                            spawn(async move {
-                                                state::report(state, state::new_project_chat(state, id).await);
-                                            });
-                                        }
-                                    },
-                                    icons::build_icon { name: "add_comment" }
-                                    "Новый чат в проекте"
                                 }
                                 if project_chats.is_empty() {
                                     p { class: "workspaces-empty", "Начните новый чат или привяжите уже открытый." }
@@ -386,7 +412,7 @@ pub fn build_workspaces_dialog() -> Element {
                                 }
                                 button {
                                     class: "button",
-                                    disabled: locked || active.is_none(),
+                                    disabled: locked || active.is_none() || assigned.as_deref() == Some(workspace.id.as_str()),
                                     onclick: {
                                         let id = workspace.id.clone();
                                         move |_| {
@@ -424,10 +450,22 @@ pub fn build_workspaces_dialog() -> Element {
                                         icons::build_icon { name: "description" }
                                         h4 { "Инструкции для модели" }
                                     }
-                                    if workspace.instructions.trim().is_empty() {
-                                        p { "Инструкции не заданы. Их можно добавить в настройках проекта." }
-                                    } else {
+                                    if !workspace.instructions.trim().is_empty() {
                                         p { class: "workspaces-instructions", "{workspace.instructions}" }
+                                    }
+                                    button {
+                                        class: "button",
+                                        disabled: locked,
+                                        onclick: {
+                                            let workspace = workspace.clone();
+                                            move |_| {
+                                                if workspace_locked(state) { return; }
+                                                status.set(String::new());
+                                                edit_field.set(ProjectField::Instructions);
+                                                draft.set(Some(workspace.clone()));
+                                            }
+                                        },
+                                        if workspace.instructions.trim().is_empty() { "Добавить инструкции" } else { "Изменить инструкции" }
                                     }
                                 }
                                 div {
@@ -438,7 +476,20 @@ pub fn build_workspaces_dialog() -> Element {
                                         h4 { "Файлы проекта" }
                                     }
                                     if workspace.folder.is_empty() {
-                                        p { "Локальная папка не подключена." }
+                                        button {
+                                            class: "button",
+                                            disabled: locked,
+                                            onclick: {
+                                                let workspace = workspace.clone();
+                                                move |_| {
+                                                    if workspace_locked(state) { return; }
+                                                    status.set(String::new());
+                                                    edit_field.set(ProjectField::Folder);
+                                                    draft.set(Some(workspace.clone()));
+                                                }
+                                            },
+                                            "Подключить папку"
+                                        }
                                     } else {
                                         p { code { "{workspace.folder}" } }
                                         button {
@@ -474,6 +525,7 @@ pub fn build_workspaces_dialog() -> Element {
                         onclick: move |_| {
                             if workspace_locked(state) || data.peek().is_none() { return; }
                             status.set(String::new());
+                            edit_field.set(ProjectField::Name);
                             draft.set(Some(Workspace::default()));
                         },
                         icons::build_icon { name: "add" }

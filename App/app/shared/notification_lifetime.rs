@@ -49,24 +49,6 @@ pub fn build_notification_lifetime() -> Element {
     let mut state = use_context::<Signal<AppState>>();
     use_text_timeout(state, false);
     use_text_timeout(state, true);
-    let completed = use_memo(move || {
-        state.read().task_completion.clone()
-    });
-    let _completion_timer = use_resource(move || {
-        let message = completed.read().clone();
-        async move {
-            if message.is_none() {
-                return;
-            }
-            services::runtime::background(async {
-                tokio::time::sleep(LIFETIME).await
-            })
-            .await;
-            if state.peek().task_completion == message {
-                state.write().task_completion = None;
-            }
-        }
-    });
     use_future(move || async move {
         let mut terminal =
             HashMap::<String, (String, Instant)>::new();

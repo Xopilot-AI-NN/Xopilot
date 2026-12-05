@@ -52,7 +52,7 @@ test('desktop chat enables, hides, restores and disables the pet', async () => {
         }
         assert.fail(`${label}\n${log}`);
     }
-    const click = (label, scope = '#xopilot-pet-settings') => evaluate(`
+    const click = (label, scope = '.pet-menu-options') => evaluate(`
         const button = [...document.querySelectorAll(${JSON.stringify(scope)}+' button')]
             .find(button => button.textContent.trim() === ${JSON.stringify(label)}
                 || button.getAttribute('aria-label') === ${JSON.stringify(label)}
@@ -63,12 +63,18 @@ test('desktop chat enables, hides, restores and disables the pet', async () => {
         return true;
     `);
     try {
-        await until("return !!document.querySelector('#xopilot-pet-toggle');", 'Pet settings did not mount');
-        assert(await evaluate("return !document.querySelector('.xopilot-pet-sprite');"));
-        await evaluate("setTimeout(() => document.querySelector('#xopilot-pet-toggle').click(), 0); return true;");
-        await until("return !!document.querySelector('#xopilot-pet-settings button');", 'Quick actions did not open');
-        assert(await evaluate("return !document.querySelector('#xopilot-pet-settings input, #xopilot-pet-settings select');"));
-        await click('Включить');
+        await until("return !!document.querySelector('.app[data-ready=true] [aria-label=\"Действия чата\"]');", 'Chat menu did not mount');
+        await wait(200);
+        assert(await evaluate("return !document.querySelector('.xopilot-pet-sprite, .xopilot-pet-controls');"));
+        await click('Действия чата', '.chat-header-actions');
+        await until("return !!document.querySelector('.pet-menu-toggle');", 'Pet option is missing from chat menu');
+        await click('Питомцы', '#chat-tools-menu');
+        await until("return !!document.querySelector('.pet-menu-options button:not(:disabled)');", 'Quick actions did not open');
+        await click('Включить питомца');
+        await until("return !!document.querySelector('.xopilot-pet-sprite');", 'Sprite did not mount');
+        await click('Закрыть выпадающее меню', '.chat-header');
+        await until("return !document.querySelector('#chat-tools-menu');", 'Chat menu did not close');
+
         await until(`
             const sprite = document.querySelector('.xopilot-pet-sprite');
             if (!sprite || !sprite.dataset.state) return false;
@@ -81,13 +87,17 @@ test('desktop chat enables, hides, restores and disables the pet', async () => {
             const target=document.elementFromPoint(r.left+r.width/2,r.top+Math.min(16,r.height/2));
             return !!target && !layer.contains(target) && getComputedStyle(layer).pointerEvents==='none';
         `), 'Pet layer intercepted input away from the sprite');
+        await click('Действия чата', '.chat-header-actions');
+        await until("return !!document.querySelector('.pet-menu-toggle');", 'Pet option did not reopen');
+        await click('Питомцы', '#chat-tools-menu');
+        await until("return !!document.querySelector('.pet-menu-options');", 'Quick actions did not reopen');
         await click('Уложить спать');
         await until("return document.querySelector('.xopilot-pet-sprite')?.dataset.state==='sleep';", 'Sleep action was ignored');
         await click('Разбудить');
         await until("return document.querySelector('.xopilot-pet-sprite')?.dataset.state==='walk';", 'Wake action was ignored');
-        await click('Скрыть');
+        await click('Скрыть питомца');
         await until("return !!document.querySelector('.xopilot-pet-layer')?.hidden;", 'Sprite did not hide');
-        await click('Показать');
+        await click('Показать питомца');
         await until("return document.querySelector('.xopilot-pet-layer')?.hidden === false;", 'Sprite did not reappear');
         await click('Настроить питомцев');
         await until(`return !!document.querySelector('.dialog [role=combobox][aria-label="Выбрать питомца"]');`, 'Pet library is not available in Personalization');
