@@ -1,5 +1,9 @@
 // Описание: Прежние цвета Аква и дополнительные палитры.
-pub const STYLES: &str = include_str!("design.css");
+pub const STYLES: &str = concat!(
+    include_str!("design.css"),
+    "\n",
+    include_str!("../chat/messages/code_block.css")
+);
 pub const THEMES: &[(&str, &str)] = &[
     ("light", "Аква · светлая"),
     ("dark", "Аква · тёмная"),

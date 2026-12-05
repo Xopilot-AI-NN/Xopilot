@@ -14,8 +14,8 @@ path = "lib.rs"
 
 [features]
 default = ["desktop"]
-desktop = ["dioxus/desktop", "dep:cpal", "dep:tar", "dep:flate2"]
-mobile = ["dioxus/mobile"]
+desktop = ["dioxus/desktop", "dep:cpal", "dep:tar", "dep:flate2", "dep:gtk", "dep:webkit2gtk", "dep:tracing-subscriber"]
+mobile = ["dioxus/mobile", "dep:tracing-subscriber"]
 dev-test = []
 
 [dependencies]
@@ -40,7 +40,7 @@ pulldown-cmark = "0.13"
 ammonia = "4"
 dirs = "7"
 tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tracing-subscriber = { version = "0.3", features = ["env-filter"], optional = true }
 libloading = "0.9"
 fs2 = "0.4"
 zeroize = "1"
@@ -54,9 +54,12 @@ mp4 = "0.14"
 encoding_rs = "0.8"
 
 [target.'cfg(target_os = "linux")'.dependencies]
+rhai = { version = "1.25.1", features = ["no_module"] }
 cpal = { version = "0.18.2", optional = true }
 tar = { version = "0.4", optional = true }
 flate2 = { version = "1", optional = true }
+gtk = { version = "0.18", optional = true }
+webkit2gtk = { version = "2.0.1", features = ["v2_8"], optional = true }
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.22"

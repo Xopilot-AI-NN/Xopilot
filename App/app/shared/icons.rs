@@ -21,6 +21,7 @@ pub fn glyph(name: &str) -> &'static str {
         "expand_less" => "\u{e245}",
         "chat_bubble_outline" => "\u{e155}",
         "chevron_right" => "\u{e15f}",
+
         "close" => "\u{e16a}",
         "code" => "\u{e176}",
         "construction" => "\u{e189}",
@@ -54,6 +55,7 @@ pub fn glyph(name: &str) -> &'static str {
         "person" => "\u{e491}",
         "person_outline" => "\u{e497}",
         "photo_camera" => "\u{f29b}",
+
         "search" => "\u{e567}",
         "send" => "\u{e571}",
         "send_rounded" => "\u{f0147}",
@@ -69,6 +71,7 @@ pub fn glyph(name: &str) -> &'static str {
         "dark_mode_outlined" => "\u{ef9f}",
         "psychology" => "\u{e4ef}",
         "volume_up" => "\u{e6c5}",
+        "volume_off" => "\u{e6c2}",
         "playlist_add" => "\u{e4d2}",
         "edit_note" => "\u{f04f6}",
         "psychology_outlined" => "\u{f2d2}",

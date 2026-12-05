@@ -54,6 +54,61 @@ fn chat_and_draft_keep_their_identity_after_reloading() {
 }
 
 #[test]
+fn inline_edit_preserves_message_metadata_and_following_replies()
+ {
+    let store = store();
+    store
+        .with(|db| {
+            let chat = db.create_chat("Правки")?;
+            let attachment = vec![(
+                "note.txt".into(),
+                "/tmp/note.txt".into(),
+            )];
+            let user = db.add_message_full(
+                chat,
+                "user",
+                "старый текст",
+                Some("цитата"),
+                Some("ссылка"),
+                &attachment,
+                None,
+            )?;
+            db.add_message_full(
+                chat,
+                "ai",
+                "ответ",
+                None,
+                None,
+                &[],
+                None,
+            )?;
+            assert!(db.update_message_if_current(
+                chat,
+                user,
+                "старый текст",
+                "новый текст"
+            )?);
+            assert!(!db.update_message_if_current(
+                chat,
+                user,
+                "старый текст",
+                "устаревшая правка"
+            )?);
+            let messages = db.get_messages(chat)?;
+            assert_eq!(messages.len(), 2);
+            assert_eq!(messages[0].content, "новый текст");
+            assert_eq!(
+                messages[0].quote.as_deref(),
+                Some("цитата")
+            );
+            assert_eq!(messages[0].attachments, attachment);
+            assert_eq!(messages[1].content, "ответ");
+            Ok(())
+        })
+        .unwrap();
+}
+
+#[test]
 fn legacy_attachments_do_not_block_chat_and_deleting_chat_clears_draft()
  {
     let store = store();

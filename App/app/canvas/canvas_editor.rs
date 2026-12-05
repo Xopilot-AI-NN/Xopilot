@@ -17,11 +17,12 @@ use dioxus::prelude::*;
 
 // Таблица хранится как TSV в текстовом Canvas, совместимом с прежними версиями.
 const TABLE_VIEW: &str = "canvas_table_view";
-const KINDS: [(&str, &str, &str); 5] = [
+const KINDS: [(&str, &str, &str); 6] = [
     ("text", "Текст / Markdown", "Текст Markdown"),
     ("table", "Таблица", "Таблица · TSV"),
     ("code", "Код", "Исходный код"),
     ("web", "HTML-сайт", "Исходный HTML"),
+    ("site", "Веб-сайт (HTTPS)", "Адрес сайта"),
     ("drawing", "Рисунок", "Холст"),
 ];
 
@@ -141,6 +142,7 @@ pub fn build_canvas_dialog() -> Element {
     let mut removing = use_signal(|| false);
     let mut actions = use_signal(|| false);
     let mut view = use_signal(|| View::Edit);
+    let mut wrap_source = use_signal(|| false);
     use_effect(move || {
         state.write().unsaved = *dirty.read()
     });
@@ -189,8 +191,11 @@ pub fn build_canvas_dialog() -> Element {
     let document = current.read().clone();
     let kind = canvas_kind(&document);
     let drawing = kind == "drawing";
+    let can_toggle_wrap =
+        matches!(kind, "code" | "web" | "table");
+    let wraps = !can_toggle_wrap || *wrap_source.read();
     let can_preview =
-        matches!(kind, "text" | "table" | "web");
+        matches!(kind, "text" | "table" | "web" | "site");
     let can_delete = !document.id.is_empty();
     let active_view = if can_preview {
         *view.read()
@@ -206,7 +211,10 @@ pub fn build_canvas_dialog() -> Element {
         "table" => {
             "Вставьте данные из таблицы или начните с первой ячейки…"
         }
-        "web" => "Введите HTML…",
+        "web" => {
+            "Введите HTML, встроенные CSS и JavaScript…"
+        }
+        "site" => "https://example.org",
         "code" => "Введите код…",
         _ => "Начните писать…",
     };
@@ -224,6 +232,7 @@ pub fn build_canvas_dialog() -> Element {
         style { {include_str!("workbench.css")} }
         div {
             class: "canvas-workbench",
+            onmounted: move |_| { document::eval(include_str!("shortcuts.js")); },
             inert: if *removing.read() { Some("") } else { None },
             header { class: "canvas-header",
                 div { class: "canvas-library",
@@ -330,6 +339,8 @@ pub fn build_canvas_dialog() -> Element {
                         }
                         button {
                             class: "button primary canvas-save",
+                            title: "Сохранить (Ctrl/⌘+S)",
+                            "aria-keyshortcuts": "Control+S Meta+S",
                             disabled: busy,
                             onclick: move |_| {
                                 if *saving.peek() || *removing.peek() { return; }
@@ -466,25 +477,39 @@ pub fn build_canvas_dialog() -> Element {
                                         class: "canvas-markup-tools",
                                         role: "group",
                                         "aria-label": "Форматирование текста",
-                                        for (icon, label, prefix, suffix) in [
-                                            ("format_bold", "Жирный текст", "**", "**"),
-                                            ("format_italic", "Курсив", "*", "*"),
-                                            ("code", "Моноширинный текст", "`", "`"),
+                                        for (icon, label, prefix, suffix, shortcut, keys) in [
+                                            ("format_bold", "Жирный текст", "**", "**", "b", "Control+B Meta+B"),
+                                            ("format_italic", "Курсив", "*", "*", "i", "Control+I Meta+I"),
+                                            ("code", "Моноширинный текст", "`", "`", "", ""),
                                         ] {
                                             button {
                                                 class: "canvas-tool canvas-markup-tool",
                                                 title: label,
                                                 "aria-label": label,
+                                                "aria-keyshortcuts": (!keys.is_empty()).then_some(keys),
+                                                "data-canvas-shortcut": (!shortcut.is_empty()).then_some(shortcut),
                                                 onclick: move |_| insert_markup(prefix, suffix),
                                                 icons::build_icon { name: icon }
                                             }
                                         }
                                     }
-                                } else if kind == "table" {
-                                    button {
-                                        class: "canvas-tool canvas-tab",
-                                        onclick: move |_| insert_markup("\t", ""),
-                                        "Вставить табуляцию"
+                                } else if can_toggle_wrap {
+                                    div { class: "canvas-source-tools", role: "group", "aria-label": "Инструменты редактора",
+                                        if kind == "table" {
+                                            button {
+                                                class: "canvas-tool canvas-tab",
+                                                onclick: move |_| insert_markup("\t", ""),
+                                                "Вставить табуляцию"
+                                            }
+                                        }
+                                        button {
+                                            class: "canvas-tool canvas-wrap",
+                                            title: "Перенос длинных строк",
+                                            "aria-pressed": wraps,
+                                            "aria-controls": "canvas-content",
+                                            onclick: move |_| wrap_source.toggle(),
+                                            "Перенос строк"
+                                        }
                                     }
                                 }
                             }
@@ -495,6 +520,7 @@ pub fn build_canvas_dialog() -> Element {
                                 "aria-label": "Содержимое Canvas",
                                 "aria-describedby": if kind == "table" { Some("canvas-table-hint") } else { None },
                                 spellcheck: kind == "text",
+                                wrap: if wraps { "soft" } else { "off" },
                                 placeholder,
                                 value: "{document.content}",
                                 oninput: move |e| {
@@ -516,22 +542,16 @@ pub fn build_canvas_dialog() -> Element {
                                         icons::build_icon { name: "description" }
                                         p { "Здесь появится предпросмотр, когда вы добавите содержимое." }
                                     }
-                                } else if kind == "web" {
-                                    iframe {
-                                        class: "canvas-html-preview",
-                                        title: "Предпросмотр Canvas",
-                                        "sandbox": "",
-                                        referrerpolicy: "no-referrer",
-                                        srcdoc: format!(
-                                            "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:;\">{}",
-                                            document.content,
-                                        ),
-                                    }
+                                } else if matches!(kind, "web" | "site") {
+                                    CanvasWebPreview { key: "{session}", site: kind == "site", content: document.content.clone() }
                                 } else if kind == "table" {
                                     CanvasTable { content: document.content.clone() }
                                 } else {
                                     div {
                                         class: "canvas-markdown markdown",
+                                        tabindex: 0,
+                                        role: "region",
+                                        "aria-label": "Предпросмотр Markdown",
                                         dangerous_inner_html: crate::app::chat::messages::message::markdown_html(&document.content),
                                     }
                                 }
@@ -591,126 +611,101 @@ fn CanvasTable(content: String) -> Element {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn save_completion_keeps_newer_edits_and_assigns_first_save_id()
-     {
-        let started = SaveVersion::default();
-        let saved = Document {
-            id: "assigned".into(),
-            title: "Snapshot".into(),
-            kind: "text".into(),
-            content: "Old text".into(),
-            updated_at: 1.0,
-            ..Default::default()
+#[component]
+fn CanvasWebPreview(
+    site: bool,
+    content: String,
+) -> Element {
+    let mut error = use_signal(String::new);
+    let address = site.then(|| {
+        canvases::site_url(&content)
+            .map_err(|error| error.to_string())
+    });
+    #[cfg(all(target_os = "linux", feature = "desktop"))]
+    let preview_button = {
+        use super::web_preview::{Preview, Source};
+        use dioxus::desktop::wry::WebViewExtUnix;
+        use gtk::prelude::*;
+        use std::{cell::RefCell, rc::Rc};
+        let preview = use_hook(|| {
+            Rc::new(RefCell::new(None::<Preview>))
+        });
+        use_drop({
+            let preview = preview.clone();
+            move || {
+                preview.borrow_mut().take();
+            }
+        });
+        let parent = try_consume_context::<
+            dioxus::desktop::DesktopContext,
+        >()
+        .and_then(|desktop| {
+            desktop.webview.webview().toplevel()
+        })
+        .and_downcast::<gtk::Window>();
+        let source = if let Some(address) = &address {
+            address.clone().map(Source::Site)
+        } else {
+            Ok(Source::Local(content))
         };
-        let mut current = Document {
-            title: "New title".into(),
-            kind: "drawing".into(),
-            content: "New text".into(),
-            ..Default::default()
+        let open_preview = move |_| match source
+            .clone()
+            .and_then(|source| {
+                preview.borrow_mut().take();
+                Preview::open(source, parent.as_ref())
+                    .map_err(|error| error.to_string())
+            }) {
+            Ok(window) => {
+                *preview.borrow_mut() = Some(window);
+                error.set(String::new());
+            }
+            Err(message) => error.set(message),
         };
-        current.extra.insert(
-            "strokes".into(),
-            serde_json::json!([[1, 2]]),
-        );
-        let mut expected = current.clone();
-        expected.id = saved.id.clone();
-        expected.updated_at = saved.updated_at;
-        let active = SaveVersion {
-            edits: 1,
-            ..started
-        };
-        assert_eq!(
-            started.apply_saved(
-                active,
-                &mut current,
-                saved
-            ),
-            Some(false)
-        );
-        assert_eq!(current, expected);
-        assert_eq!(
-            active.apply_saved(
-                active,
-                &mut current,
-                expected.clone()
-            ),
-            Some(true)
-        );
-    }
-
-    #[test]
-    fn stale_save_completion_leaves_new_document_session_untouched()
-     {
-        let started = SaveVersion::default();
-        let active = SaveVersion {
-            document: 1,
-            ..started
-        };
-        let saved = Document {
-            id: "assigned".into(),
-            updated_at: 1.0,
-            ..Default::default()
-        };
-        let mut current = Document::default();
-        assert_eq!(
-            started.apply_saved(
-                active,
-                &mut current,
-                saved
-            ),
-            None
-        );
-        assert_eq!(current, Document::default());
-    }
-
-    #[test]
-    fn table_preview_renders_quoted_fields_and_empty_cells()
-    {
-        fn fixture() -> Element {
-            rsx! { CanvasTable { content: "\t\"a\tb\n\"\"c\"\"\"\t".to_owned() } }
+        rsx! {
+            button { class: "button", onclick: open_preview,
+                if site { "Открыть сайт в Canvas" } else { "Запустить локальный предпросмотр" }
+            }
         }
-        let mut dom = VirtualDom::new(fixture);
-        dom.rebuild_in_place();
-        let html = dioxus_ssr::render(&dom);
-        assert_eq!(html.matches("<tr>").count(), 2);
-        assert_eq!(html.matches("<td>").count(), 3);
-        assert_eq!(html.matches("<td></td>").count(), 2);
-        assert!(html.contains("a\tb\n"));
-    }
-
-    #[test]
-    fn table_view_round_trips_as_text_without_mutating_content_or_other_metadata()
-     {
-        let database =
-            advanced_xopilot::db::Database::open(
-                ":memory:",
-                &"a".repeat(64),
-            )
-            .unwrap();
-        let store = services::db::Store::new(database);
-        let mut doc = Document {
-            title: "Таблица".into(),
-            kind: "text".into(),
-            content: "А\tБ\n1\t2".into(),
-            ..Default::default()
-        };
-        doc.extra.insert("other".into(), 42.into());
-        set_canvas_kind(&mut doc, "table".into());
-        canvases::save_document(&store, doc).unwrap();
-        let mut saved = canvases::list_documents(&store)
-            .unwrap()
-            .remove(0);
-        assert_eq!(saved.kind, "text");
-        assert_eq!(canvas_kind(&saved), "table");
-        set_canvas_kind(&mut saved, "web".into());
-        assert_eq!(canvas_kind(&saved), "web");
-        assert!(!saved.extra.contains_key(TABLE_VIEW));
-        assert_eq!(saved.extra["other"], 42);
-        assert_eq!(saved.content, "А\tБ\n1\t2");
+    };
+    #[cfg(not(all(
+        target_os = "linux",
+        feature = "desktop"
+    )))]
+    let preview_button = rsx! {};
+    rsx! {
+        div { class: "canvas-web-actions",
+            if let Some(Err(message)) = &address {
+                p { role: "status", "{message}" }
+            } else {
+                {preview_button}
+                if let Some(Ok(url)) = address {
+                    if cfg!(any(target_os = "linux", target_os = "android", target_os = "windows", target_os = "macos")) {
+                        button { class: "button",
+                            onclick: move |_| match services::platform_links::open(url.as_str()) {
+                                Ok(()) => error.set(String::new()),
+                                Err(result) => error.set(format!("Не удалось открыть браузер: {result}")),
+                            },
+                            "Открыть в системном браузере"
+                        }
+                    } else {
+                        p { "Скопируйте HTTPS-адрес из редактора и откройте его в браузере вручную." }
+                    }
+                }
+                if !cfg!(all(target_os = "linux", feature = "desktop")) {
+                    p { "Изолированный просмотр доступен только на Linux Desktop с WebKitGTK. Исходный документ можно редактировать и сохранять на этой платформе." }
+                } else if site {
+                    p { "Сайт откроется в отдельном окне. Если сайт запретил встраивание или не работает в песочнице, откройте его в системном браузере." }
+                } else {
+                    p { "Отдельное окно запускает снимок текущего HTML со встроенными CSS и JavaScript. Сеть и доступ к файлам отключены. Чтобы показать изменения, запустите предпросмотр заново." }
+                }
+                if !error.read().is_empty() {
+                    p { role: "status", "{error}" }
+                }
+            }
+        }
     }
 }
+
+#[cfg(test)]
+#[path = "canvas_tests.rs"]
+mod tests;

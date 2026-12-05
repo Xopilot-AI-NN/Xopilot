@@ -9,11 +9,19 @@ use crate::{
     },
     services::{
         self,
-        api_chat::{self, SavedApiModel},
+        api_chat::{
+            self, SavedApiModel,
+            image_generation::{
+                self, ImageInput, ImageReturn,
+            },
+        },
         model_installer::{self, MODELS, Model, Progress},
     },
 };
 use dioxus::prelude::*;
+
+#[path = "image_api.rs"]
+mod image_api;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Filter {
@@ -119,7 +127,7 @@ impl Entry {
     }
 }
 
-fn api_provider(url: &str) -> String {
+pub(crate) fn api_provider(url: &str) -> String {
     let host = reqwest::Url::parse(url)
         .ok()
         .and_then(|url| url.host_str().map(str::to_owned));
@@ -281,6 +289,7 @@ pub fn build_model_catalog() -> Element {
                     CloudIcon {} "Подключить API"
                 }
             }
+            image_api::ImageApiSettings { locked }
             if matches!(remote.as_ref(), Some(Err(_))) {
                 div { class: "model-library-empty", role: "status",
                     p { "Не удалось загрузить сохранённые API-модели." }
@@ -339,6 +348,7 @@ pub fn build_model_catalog() -> Element {
                 }
             }
             div { class: "model-catalog-footer",
+                p { class: "notice", "Генерация изображений: подключите https://api.openai.com/v1 с gpt-image-1, gpt-image-1-mini или gpt-image-1.5. Это отдельные модели, не текстовый чат." }
                 p { class: "notice", "Загрузка моделей продолжается после закрытия окна." }
                 button { class: "text-button", disabled: locked,
                     onclick: move |_| {
@@ -355,7 +365,7 @@ pub fn build_model_catalog() -> Element {
 }
 
 #[component]
-fn CloudIcon() -> Element {
+pub(crate) fn CloudIcon() -> Element {
     rsx! {
         svg { xmlns: "http://www.w3.org/2000/svg", view_box: "0 0 24 24", width: "20", height: "20", fill: "none", "aria-hidden": "true",
             path { d: "M7.5 18h10a4 4 0 0 0 .4-7.98A6 6 0 0 0 6.4 9.3 4.4 4.4 0 0 0 7.5 18Z", stroke: "currentColor", stroke_width: "1.7", stroke_linejoin: "round" }
@@ -373,6 +383,29 @@ fn SavedModelRow(
     let mut deleting = use_signal(|| false);
     let id = model.id.clone();
     let provider = api_provider(&model.url);
+    let images = image_generation::capabilities(
+        &model.url,
+        &model.model,
+    );
+    let input = match images.input {
+        ImageInput::ChatVision => {
+            "Ввод изображений: анализ в чате"
+        }
+        ImageInput::ProviderDependent => {
+            "Ввод изображений: зависит от модели и API"
+        }
+        ImageInput::NotSupportedByRoute => {
+            "Ввод изображений: нет, только описание"
+        }
+    };
+    let output = match images.returns {
+        ImageReturn::PngBase64 => {
+            "Возвращает PNG · генерация доступна"
+        }
+        ImageReturn::NotSupportedByApp => {
+            "Вывод изображений и генерация не подключены"
+        }
+    };
     rsx! {
         section { class: "model-card model-api-card", "data-model-kind": "api",
             div { class: "model-card-main",
@@ -380,6 +413,8 @@ fn SavedModelRow(
                 span { class: "catalog-copy",
                     strong { "{model.model}" }
                     small { "{provider} · API" }
+                    small { "{input}" }
+                    small { "{output}" }
                 }
                 div { class: "model-card-actions",
                     button { class: "button primary", disabled: locked || model.selected,

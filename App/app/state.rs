@@ -60,6 +60,16 @@ pub struct AppState {
     pub session_scrolls:
         std::collections::HashMap<String, f64>,
     pub chat_scroll: f64,
+    pub last_generation: Option<ChatGeneration>,
+}
+
+#[derive(Clone)]
+pub struct ChatGeneration {
+    pub(crate) chat: i64,
+    pub(crate) model: String,
+    pub(crate) local: bool,
+    pub(crate) metrics:
+        services::generation::metrics::Metrics,
 }
 
 impl AppState {
@@ -103,7 +113,10 @@ impl AppState {
         Ok(())
     }
 
-    fn append_visible(&mut self, message: StoredMessage) {
+    pub(crate) fn append_visible(
+        &mut self,
+        message: StoredMessage,
+    ) {
         if let Some(chat) = self
             .chats
             .iter_mut()
@@ -546,6 +559,52 @@ pub async fn switch_chat(
     open_changed_chat(state, id).await
 }
 
+/// Создаёт и открывает ветку истории до выбранной реплики.
+pub async fn branch_chat(
+    state: Signal<AppState>,
+    source: i64,
+    message: i64,
+) -> Result<()> {
+    {
+        let value = state.peek();
+        anyhow::ensure!(
+            value.active == Some(source),
+            "Исходный чат уже закрыт"
+        );
+        anyhow::ensure!(
+            !value.live_active,
+            "Остановите Live перед ветвлением"
+        );
+        anyhow::ensure!(
+            !value.uploading,
+            "Дождитесь чтения вложений"
+        );
+        anyhow::ensure!(
+            value.message_queue.is_empty(),
+            "Дождитесь отправки сообщений"
+        );
+        ensure_chat_editor_clean(&value)?;
+    }
+    let _change = ChatChange::begin(state)?;
+    persist_draft(state).await?;
+    services::runtime::blocking(
+        services::litert::reset_context,
+    )
+    .await?;
+    ensure_chat_editor_clean(&state.peek())?;
+    let store = store(state)?;
+    let branch =
+        services::runtime::background(async move {
+            store
+                .run(move |db| {
+                    Ok(db.branch_chat(source, message)?)
+                })
+                .await
+        })
+        .await?;
+    open_changed_chat(state, branch).await
+}
+
 /// Создаёт пустой чат, предварительно сохранив предыдущий черновик.
 pub async fn new_chat(
     state: Signal<AppState>,
@@ -694,6 +753,23 @@ pub async fn send(
         {
             return Ok(());
         }
+        if let (Some(store), Some(chat)) =
+            (value.store.as_ref(), value.active)
+            && services::pc_session::find(store, chat)
+                .is_some()
+        {
+            anyhow::ensure!(
+                !value.busy
+                    && value.message_queue.is_empty(),
+                "Дождитесь окончания команды ПК"
+            );
+            anyhow::ensure!(
+                !draft.text.trim().is_empty()
+                    && draft.files.is_empty()
+                    && draft.reply_to.is_none(),
+                "Управление ПК принимает только текст команды, без цитат и вложений"
+            );
+        }
         value.enqueue_message(&draft, true)?;
         value.draft = Draft::default();
     }
@@ -703,19 +779,47 @@ pub async fn send(
 /// Live отправляет расшифровку, сохраняя набираемый вручную черновик.
 pub async fn send_live(
     mut state: Signal<AppState>,
+    chat: i64,
     text: String,
+    frame: Option<(&'static str, Vec<u8>)>,
 ) -> Result<String> {
-    anyhow::ensure!(
-        !state.read().busy && !state.read().uploading,
-        "Предыдущая задача ещё выполняется"
-    );
-    state.write().enqueue_message(
-        &Draft {
-            text,
-            ..Default::default()
-        },
-        false,
-    )?;
+    {
+        let value = state.read();
+        anyhow::ensure!(
+            value.active == Some(chat)
+                && !value.changing_chat
+                && value.live_active,
+            "Чат Live уже закрыт"
+        );
+        anyhow::ensure!(
+            !value.busy && !value.uploading,
+            "Предыдущая задача ещё выполняется"
+        );
+    }
+    let mut draft = Draft {
+        text,
+        ..Default::default()
+    };
+    if let Some((name, bytes)) = frame {
+        draft.files.push(
+            services::attachments::store_material(
+                name, &bytes,
+            )?,
+        );
+    }
+    if let Err(error) =
+        state.write().enqueue_message(&draft, false)
+    {
+        for (_, path) in &draft.files {
+            let _ = std::fs::remove_file(path);
+            if let Some(parent) =
+                std::path::Path::new(path).parent()
+            {
+                let _ = std::fs::remove_dir(parent);
+            }
+        }
+        return Err(error);
+    }
     Ok(send_pending(state).await?.unwrap_or_default())
 }
 
@@ -759,6 +863,7 @@ async fn send_one(
         value.cancelled = Some(token.clone());
         value.error = None;
         value.task_completion = None;
+        value.last_generation = None;
     }
     let started = std::time::Instant::now();
     let agent_settings = state.read().agent.clone();
@@ -770,6 +875,14 @@ async fn send_one(
             services::reply_series::history_for_request(&value.messages, request_id, &value.message_queue)?
         };
         let request = history.last().context("Сообщение отсутствует в истории")?.content.clone();
+        if let Some(session) = services::pc_session::find(&store, id) {
+            let worker = store.clone();
+            let config = services::runtime::blocking(move || services::generation::selected(&worker)).await?;
+            let answer = services::runtime::background(services::pc_session::respond(session, config, request, token.clone())).await?;
+            if token.is_cancelled() { return Ok(None); }
+            publish_reply(state, &store, id, &answer, started, None)?;
+            return Ok(Some(answer));
+        }
         let worker_store = store.clone();
         let (config, workspace) = services::runtime::blocking(move || {
             // Ошибка извлечения памяти не должна мешать ответу на сохранённое сообщение.
@@ -788,7 +901,10 @@ async fn send_one(
         let worker_workspace = workspace.clone();
         let messages = services::runtime::blocking(move || {
             let instructions = format!("{}\n{}", services::profile::instructions_for_workspace(&worker_store, &worker_workspace.id)?, worker_workspace.instructions);
-            Ok(services::api_chat::build_messages(&history, &instructions))
+            let mut messages = services::api_chat::build_messages(&history, &instructions);
+            let code_context = services::code_blocks::model_context(&worker_store, id, &history)?;
+            services::code_blocks::attach_model_context(&mut messages, &code_context);
+            Ok(messages)
         }).await?;
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         let request_token = token.clone();
@@ -803,9 +919,14 @@ async fn send_one(
             events,
         };
         let first_config = config.clone();
-        let task = services::runtime::runtime().spawn(async move {
-            services::agent_modes::run(first_config, messages, request_token, tx, context).await
-        });
+        let (model, local) = {
+            let value = state.peek();
+            (value.model.clone(), value.model_local)
+        };
+        let allow_inline = !agent_settings.enabled && !state.peek().live_active;
+        let task = services::runtime::runtime().spawn(services::generation::metrics::measure(
+            services::agent_modes::run_reply(first_config, messages, request_token, tx, context, allow_inline),
+        ));
         let (mut text_open, mut events_open) = (true, true);
         while text_open || events_open {
             tokio::select! {
@@ -867,7 +988,10 @@ async fn send_one(
                 }
             }
         }
-        let outcome=task.await.map_err(anyhow::Error::from).and_then(|result|result);
+        let (outcome, metrics) = match task.await {
+            Ok(measured) => measured,
+            Err(error) => (Err(error.into()), None),
+        };
         {
             let mut value=state.write();
             for action in value.action_history.entry(request_id).or_default() {
@@ -881,12 +1005,32 @@ async fn send_one(
             let store=store.clone();
             services::runtime::blocking(move || services::task_history::save(&store,request_id,&actions)).await?;
         }
-        let answer = outcome?;
+        let services::api_chat::ChatReply { text: answer, image } = outcome?;
         if token.is_cancelled() {
             return Ok(None);
         }
-        publish_reply(state, &store, id, &answer, started)?;
-        state.write().agent_control = None;
+        let repair_reply = state.peek().messages.iter().find(|item| item.id == request_id).filter(|item| {
+            item.reply_to_id().is_some() && services::code_blocks::repair_index(&item.content).is_some()
+        }).map(|item| item.id);
+        if let Some(image) = image {
+            let worker_store = store.clone();
+            let worker_token = token.clone();
+            let reply = (answer.clone(), image);
+            let seconds = started.elapsed().as_secs_f64();
+            let message = services::runtime::blocking(move || services::api_chat::generated_images::append_reply(
+                &worker_store, id, repair_reply, reply, seconds, &worker_token,
+            )).await?;
+            let mut value = state.write();
+            value.append_visible(message);
+            value.streaming.clear();
+        } else {
+            publish_reply(state, &store, id, &answer, started, repair_reply)?;
+        }
+        {
+            let mut value = state.write();
+            value.last_generation = metrics.map(|metrics| ChatGeneration { chat: id, model, local, metrics });
+            value.agent_control = None;
+        }
         if !state.peek().live_active
             && let Err(error) = send_follow_ups(state, &store, id, request_id, config, &token).await
         {
@@ -1012,6 +1156,7 @@ fn publish_reply(
     chat: i64,
     answer: &str,
     started: std::time::Instant,
+    repair_reply: Option<i64>,
 ) -> Result<()> {
     anyhow::ensure!(
         !answer.trim().is_empty(),
@@ -1022,7 +1167,7 @@ fn publish_reply(
             chat,
             "ai",
             answer,
-            None,
+            repair_reply,
             &[],
             Some(started.elapsed().as_secs_f64()),
             false,
@@ -1079,11 +1224,20 @@ async fn send_follow_ups(
                 })
                 .map(|message| message.id)
                 .collect::<Vec<_>>();
-            let messages = reply_series::prompt(
+            let mut messages = reply_series::prompt(
                 &history,
                 request_id,
                 &pending,
                 draft.as_ref(),
+            );
+            let code_store = store.clone();
+            let (history, code_context) = services::runtime::blocking(move || {
+                let context = services::code_blocks::model_context(&code_store, chat, &history)?;
+                Ok((history, context))
+            }).await?;
+            services::code_blocks::attach_model_context(
+                &mut messages,
+                &code_context,
             );
             let (tx, _) =
                 tokio::sync::mpsc::unbounded_channel();
@@ -1124,6 +1278,7 @@ async fn send_follow_ups(
                 chat,
                 &answer.text,
                 started,
+                None,
             )?;
             state
                 .write()

@@ -24,6 +24,8 @@ pub mod agent_modes;
 pub mod agent_protocol;
 #[path = "agents/agent_session.rs"]
 pub mod agent_session;
+#[path = "agents/pc_session.rs"]
+pub mod pc_session;
 #[path = "agents/task_history.rs"]
 pub mod task_history;
 
@@ -32,6 +34,8 @@ pub mod task_history;
 pub mod api_chat;
 #[path = "chat/chat_store.rs"]
 pub mod chat_store;
+#[path = "chat/code_blocks.rs"]
+pub mod code_blocks;
 #[path = "chat/context_compaction.rs"]
 pub mod context_compaction;
 #[path = "chat/drafts.rs"]
@@ -44,6 +48,8 @@ pub mod message_navigation;
 pub mod prompt_templates;
 #[path = "chat/reply_series.rs"]
 pub mod reply_series;
+#[path = "chat/snippet_runner.rs"]
+pub mod snippet_runner;
 #[path = "chat/ui_session.rs"]
 pub mod ui_session;
 

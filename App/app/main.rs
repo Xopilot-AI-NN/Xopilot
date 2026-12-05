@@ -12,11 +12,69 @@ use crate::{
 };
 use dioxus::prelude::*;
 
+#[cfg(all(
+    feature = "desktop",
+    not(target_os = "android")
+))]
+#[path = "shared/pet.rs"]
+pub(crate) mod pet;
+
 const FONT: &str = super::shared::static_assets::FONT;
+
+#[cfg(all(target_os = "linux", feature = "desktop"))]
+fn configure_live_capture(
+    window: &dioxus::desktop::DesktopContext,
+) {
+    use dioxus::desktop::wry::WebViewExtUnix;
+    use gtk::prelude::*;
+    use webkit2gtk::{
+        PermissionRequestExt, SettingsExt,
+        UserMediaPermissionRequestExt, WebViewExt,
+    };
+
+    let webview = window.webview.webview();
+    if let Some(settings) = WebViewExt::settings(&webview) {
+        settings.set_enable_media_stream(true);
+    }
+    webview.connect_permission_request(|view, request| {
+        let Some(media) = request.downcast_ref::<webkit2gtk::UserMediaPermissionRequest>() else {
+            return false;
+        };
+        // Linux Live использует ALSA для звука; WebView получает только видео и только по разрешению.
+        if media.is_for_audio_device() || !view.uri().is_some_and(|uri| uri.starts_with("dioxus://index.html/")) {
+            request.deny();
+            return true;
+        }
+        let Some(parent) = view.toplevel().and_downcast::<gtk::Window>() else {
+            request.deny();
+            return true;
+        };
+        let dialog = gtk::MessageDialog::new(
+            Some(&parent),
+            gtk::DialogFlags::MODAL | gtk::DialogFlags::DESTROY_WITH_PARENT,
+            gtk::MessageType::Question,
+            gtk::ButtonsType::YesNo,
+            "Разрешить Xopilot захват камеры или экрана для Live?",
+        );
+        dialog.set_default_response(gtk::ResponseType::No);
+        let request = request.clone();
+        dialog.connect_response(move |dialog, response| {
+            if response == gtk::ResponseType::Yes { request.allow(); } else { request.deny(); }
+            dialog.close();
+        });
+        dialog.show();
+        true
+    });
+}
 
 /// Инициализирует приложение и фоновое сохранение черновика.
 #[component]
 pub fn build_app_ui() -> Element {
+    #[cfg(all(target_os = "linux", feature = "desktop"))]
+    use_hook(|| {
+        configure_live_capture(&dioxus::desktop::window())
+    });
+
     let state = use_context_provider(|| {
         Signal::new(AppState {
             theme: "light".into(),
@@ -80,6 +138,11 @@ pub fn build_app_ui() -> Element {
 /// Компоновка отдельно от инициализации: её можно проверить на тестовой базе.
 #[component]
 pub fn build_window() -> Element {
+    #[cfg(all(
+        feature = "desktop",
+        not(target_os = "android")
+    ))]
+    use_context_provider(pet::PetContext::new);
     let mut state = use_context::<Signal<AppState>>();
     let value = state.read();
     let theme = value.theme.clone();
@@ -126,6 +189,21 @@ pub fn build_window() -> Element {
             }
         },
     ));
+    #[cfg(all(
+        feature = "desktop",
+        not(target_os = "android")
+    ))]
+    let pet = rsx! {
+        pet::build_pet {
+            ready: ready && has_store,
+            active: ready && !outside_chat && !approval_open && pending_screen.is_none() && pending_section.is_none(),
+        }
+    };
+    #[cfg(not(all(
+        feature = "desktop",
+        not(target_os = "android")
+    )))]
+    let pet = rsx! {};
     rsx! {
         document::Title {
             "Xopilot"
@@ -189,6 +267,7 @@ pub fn build_window() -> Element {
                         class: "main",
                         chat::chat::build_chat {
                         }
+                        {pet}
                     }
                     menu::menu::build_menu_overlay {
                     }

@@ -1,0 +1,180 @@
+use super::*;
+use crate::services::{
+    api_chat::{self, ApiConfig},
+    db::Store,
+};
+use advanced_xopilot::db::Database;
+
+#[component]
+fn Fixture(
+    url: String,
+    selected_model: String,
+    local: bool,
+    custom: bool,
+) -> Element {
+    let state: Signal<AppState> = use_context_provider(
+        || {
+            let store = Store::new(
+                Database::open(":memory:", "test-key")
+                    .unwrap(),
+            );
+            api_chat::save_configuration(
+                &store,
+                &ApiConfig {
+                    url,
+                    model: selected_model.clone(),
+                    key: "test-key".into(),
+                },
+            )
+            .unwrap();
+            if local {
+                store
+                    .with(|db| {
+                        Ok(db.set_setting(
+                            "chat_provider",
+                            "local",
+                        )?)
+                    })
+                    .unwrap();
+            }
+            if custom {
+                compatible::activate(&store, compatible::CompatibleConfig {
+                    url: "https://images.example.com/proxy/v1".into(),
+                    model: "studio/image-v2".into(),
+                    key: "never-render-this-secret".into(),
+                }).unwrap();
+            }
+            Signal::new(AppState {
+                store: Some(store),
+                model: selected_model,
+                model_local: local,
+                active: Some(1),
+                draft: Draft {
+                    text: "Кот на Луне".into(),
+                    ..Draft::default()
+                },
+                ..AppState::default()
+            })
+        },
+    );
+    let model = model(&state.read());
+    rsx! { ImageControls { model } }
+}
+
+#[test]
+fn image_control_only_renders_for_selected_supported_api_model()
+ {
+    for (url, selected_model, local, expected) in [
+        (
+            "https://api.openai.com/v1",
+            "gpt-image-1",
+            false,
+            true,
+        ),
+        (
+            "https://api.openai.com/v1",
+            "gpt-4o",
+            false,
+            false,
+        ),
+        (
+            "https://api.openai.com/v1",
+            "unrecognized",
+            false,
+            false,
+        ),
+        (
+            "https://another-provider.test/v1",
+            "gpt-image-1",
+            false,
+            false,
+        ),
+        (
+            "https://api.openai.com/v1",
+            "gpt-image-1",
+            true,
+            false,
+        ),
+    ] {
+        let mut dom = VirtualDom::new_with_props(
+            Fixture,
+            FixtureProps {
+                url: url.into(),
+                selected_model: selected_model.into(),
+                local,
+                custom: false,
+            },
+        );
+        dom.rebuild_in_place();
+        assert_eq!(
+            dioxus_ssr::render(&dom)
+                .contains("Создать изображение"),
+            expected,
+            "{url} {selected_model} local={local}"
+        );
+    }
+}
+
+#[test]
+fn a_stale_compatible_button_cannot_send_to_another_host_or_to_openai()
+ {
+    let store = Store::new(
+        Database::open(":memory:", "test-key").unwrap(),
+    );
+    api_chat::save_configuration(
+        &store,
+        &ApiConfig {
+            url: "https://api.openai.com/v1".into(),
+            model: "gpt-image-1".into(),
+            key: "official-key".into(),
+        },
+    )
+    .unwrap();
+    let app = AppState {
+        store: Some(store.clone()),
+        model: "gpt-image-1".into(),
+        ..AppState::default()
+    };
+    for host in ["first.example.com", "second.example.com"]
+    {
+        let previous = model(&app).unwrap();
+        compatible::activate(
+            &store,
+            compatible::CompatibleConfig {
+                url: format!("https://{host}/v1"),
+                model: "alias".into(),
+                key: "image-only".into(),
+            },
+        )
+        .unwrap();
+        assert!(route_for_target(&app, &previous).is_err());
+    }
+    let custom = model(&app).unwrap();
+    compatible::disable(&store).unwrap();
+    assert!(matches!(
+        selection(&app).unwrap(),
+        Some((_, Route::OpenAi(_)))
+    ));
+    assert!(route_for_target(&app, &custom).is_err());
+}
+
+#[test]
+fn compatible_control_discloses_the_destination_and_model_but_not_its_key()
+ {
+    let mut dom = VirtualDom::new_with_props(
+        Fixture,
+        FixtureProps {
+            url: "https://chat.example.com/v1".into(),
+            selected_model: "chat-model".into(),
+            local: true,
+            custom: true,
+        },
+    );
+    dom.rebuild_in_place();
+    let html = dioxus_ssr::render(&dom);
+    assert!(html.contains("Создать изображение"));
+    assert!(html.contains("https://images.example.com/proxy/v1/images/generations"));
+    assert!(html.contains("studio/image-v2"));
+    assert!(!html.contains("never-render-this-secret"));
+    assert!(!html.contains("chat.example.com"));
+}

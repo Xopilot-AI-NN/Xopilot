@@ -603,6 +603,55 @@ button {
     white-space: pre-wrap;
 }
 
+.message-bubble.is-editing {
+    max-width: min(100%, 520px);
+}
+
+.message-edit-surface {
+    position: relative;
+    min-width: min(8ch, 100%);
+    max-height: 42dvh;
+    overflow: hidden;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+/* The hidden text keeps the bubble fitted to what is being typed. */
+.message-edit-measure {
+    display: block;
+    visibility: hidden;
+}
+
+.message-edit-field {
+    position: absolute;
+    inset: 0;
+    display: block;
+    width: 100%;
+    height: 100%;
+    resize: none;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    letter-spacing: inherit;
+    overflow-wrap: anywhere;
+}
+
+.message-edit-field:focus-visible { outline: none; }
+.message-bubble.is-editing:focus-within { outline: 1px solid var(--accent); }
+
+.message-edit-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 5px;
+    margin-top: 6px;
+}
+
+.message-edit-actions button { min-height: 34px; padding: 5px 10px; }
+.message-action:hover { background: var(--selection); }
+
 .message-footer {
     display: flex;
     align-items: center;
@@ -821,6 +870,32 @@ blockquote {
 .model-button>.material-icons {
     font-size: 16px;
 }
+
+#composer-model-menu {
+    width: 290px;
+    min-width: 0;
+}
+
+.quick-model-search {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    min-height: 38px;
+    margin-bottom: 4px;
+    background: var(--raised);
+}
+
+.quick-model-search:focus-within { border-color: var(--accent); }
+.quick-model-notice { margin: 0; padding: 8px; color: var(--muted); font-size: 12px; line-height: 1.4; }
+.quick-model-option { min-height: 44px; gap: 8px; padding: 6px 8px; }
+.quick-model-option[aria-pressed=true] { background: var(--selection); }
+.quick-model-option:focus-visible, .quick-model-catalog:focus-visible { outline-offset: -2px; }
+.quick-model-icon { display: grid; place-items: center; flex: none; width: 24px; color: var(--accent); }
+.quick-model-copy { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.quick-model-copy :is(strong, small) { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.quick-model-copy strong { font-size: 13px; }
+.quick-model-copy small { color: var(--muted); font-size: 11px; }
+.quick-model-catalog { margin-top: 4px; min-height: 44px; border-top: 1px solid var(--line); }
 
 .mobile-model-label {
     display: none;

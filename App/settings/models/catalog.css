@@ -34,3 +34,27 @@
     .model-library :is(.model-filter, .model-card-actions .button, .model-remove-api, .model-library-actions .button) { min-height: 44px; }
     .model-library .model-remove-api { min-width: 44px; }
 }
+
+.model-images-api {
+    min-width: 0;
+    padding: 10px 12px;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    background: var(--surface);
+}
+.model-images-api summary { cursor: pointer; }
+.model-images-api summary small { margin-inline-start: 10px; }
+.model-images-api p { margin: 8px 0 0; overflow-wrap: anywhere; }
+.model-images-form {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px 10px;
+    margin-top: 10px;
+}
+.model-images-form .field { min-width: 0; margin: 0; gap: 4px; }
+.model-images-form input { min-width: 0; min-height: 42px; padding: 8px 10px; }
+.model-images-url, .model-images-actions { grid-column: 1 / -1; }
+.model-images-actions { justify-content: flex-end; }
+@media (max-width: 599px) {
+    .model-images-form { grid-template-columns: minmax(0, 1fr); }
+}

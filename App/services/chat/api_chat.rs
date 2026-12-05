@@ -3,6 +3,9 @@
 use super::{
     attachments::build_attachment_message_parts,
     db::{Store, read_json},
+    generation::metrics::{
+        self, ContextTokens, Metrics, Rate,
+    },
 };
 use advanced_xopilot::db::{Database, StoredMessage};
 use anyhow::{Context, Result, bail, ensure};
@@ -10,8 +13,13 @@ use base64::{Engine, prelude::BASE64_STANDARD};
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio_util::sync::CancellationToken;
+
+#[path = "generated_images.rs"]
+pub(crate) mod generated_images;
+#[path = "image_generation.rs"]
+pub(crate) mod image_generation;
 
 pub const KEY: &str = "api_config_v1";
 const SAVED_MODELS_KEY: &str = "api_saved_models_v1";
@@ -314,15 +322,24 @@ pub fn endpoint(config: &ApiConfig) -> String {
     )
 }
 
-/// Полная история остаётся в БД. Лимит API не выдумываем: превышение возвращает провайдер.
-/// Изображения и файлы исторических сообщений тоже передаются выбранной модели.
+pub(crate) fn require_chat(
+    config: &ApiConfig,
+) -> Result<()> {
+    ensure!(
+        !image_generation::is_image_model(&config.model),
+        "GPT Image не поддерживает текстовый чат. Используйте «Создать изображение» с поддерживаемым адресом OpenAI или явно выберите модель чата"
+    );
+    Ok(())
+}
+
+/// Пользовательские вложения входят в контекст; сгенерированные файлы остаются только в истории.
 pub fn build_messages(
     history: &[StoredMessage],
     instructions: &str,
 ) -> Vec<Value> {
     let mut messages = vec![
         json!({"role": "system", "content": format!(
-        "Ты Xopilot, полезный ИИ-помощник. Отвечай на языке пользователя. Не утверждай, что выполнил действие, если у тебя нет результата инструмента. Видеовложения представлены выбранными кадрами с временными отметками: используй указанное число кадров, учитывай их порядок и не делай выводов о пропущенных промежутках. Если переданы и звук, и изображения, анализируй оба вида данных. Не выдумывай речь, которую не слышишь.\n{instructions}")}),
+        "Ты Xopilot, полезный ИИ-помощник. Отвечай на языке пользователя. Выводи примеры кода в отдельных блоках Markdown с языком, например rhai или rust. Не утверждай, что выполнил действие, если у тебя нет результата инструмента. Видеовложения представлены выбранными кадрами с временными отметками: используй указанное число кадров, учитывай их порядок и не делай выводов о пропущенных промежутках. Если переданы и звук, и изображения, анализируй оба вида данных. Не выдумывай речь, которую не слышишь.\n{instructions}")}),
     ];
     for message in history {
         let role = if message.role == "ai"
@@ -332,10 +349,32 @@ pub fn build_messages(
         } else {
             "user"
         };
-        let parts = build_attachment_message_parts(
-            &message.attachments,
-        );
+        let has_generated =
+            message.attachments.iter().any(|(_, path)| {
+                generated_images::is_generated(path)
+            });
+        let parts = if has_generated {
+            let inputs = message
+                .attachments
+                .iter()
+                .filter(|(_, path)| {
+                    !generated_images::is_generated(path)
+                })
+                .cloned()
+                .collect::<Vec<_>>();
+            build_attachment_message_parts(&inputs)
+        } else {
+            build_attachment_message_parts(
+                &message.attachments,
+            )
+        };
         let mut text = message.content.clone();
+        if role == "assistant"
+            && has_generated
+            && text.trim().is_empty()
+        {
+            text = "[Изображение сохранено в истории, не передано модели]".into();
+        }
         if let Some(quote) = &message.quote {
             text.push_str(&format!("\nЦитата:\n{quote}"));
         }
@@ -415,9 +454,158 @@ impl EventDecoder {
     }
 }
 
-/// Разбирает SSE-событие, отличая текст, завершение и ошибку провайдера.
+#[derive(Default)]
+struct Usage {
+    prompt: Option<u64>,
+    completion: Option<u64>,
+    context_length: Option<u64>,
+    tokens_per_second: Option<f64>,
+}
+
+impl Usage {
+    fn update(&mut self, value: &Value) {
+        let usage = &value["usage"];
+        self.prompt =
+            usage["prompt_tokens"].as_u64().or(self.prompt);
+        self.completion = usage["completion_tokens"]
+            .as_u64()
+            .or(self.completion);
+        // Some compatible servers expose the window explicitly; usage.total_tokens is not a limit.
+        self.context_length = value["context_length"]
+            .as_u64()
+            .filter(|limit| *limit > 0)
+            .or(self.context_length);
+        // llama-server can report decoding speed independently of the HTTP stream cadence.
+        self.tokens_per_second =
+            value["timings"]["predicted_per_second"]
+                .as_f64()
+                .filter(|rate| {
+                    rate.is_finite() && *rate > 0.0
+                })
+                .or(self.tokens_per_second);
+    }
+}
+
+fn has_image_parts(message: &Value) -> bool {
+    message["content"].as_array().is_some_and(|parts| {
+        parts.iter().any(|part| {
+            matches!(
+                part["type"].as_str(),
+                Some(
+                    "image" | "image_url" | "output_image"
+                )
+            )
+        })
+    })
+}
+
+fn reject_chat_images(message: &Value) -> Result<()> {
+    let images = &message["images"];
+    ensure!(
+        images.is_null()
+            || images.as_array().is_some_and(Vec::is_empty),
+        "Изображения в этом режиме Chat Completions не поддерживаются"
+    );
+    ensure!(
+        !has_image_parts(message),
+        "Картинные части content в Chat Completions не поддерживаются"
+    );
+    Ok(())
+}
+
+const MAX_INLINE_PNG_BYTES: usize = 2 * 1024 * 1024;
+
+#[derive(Default)]
+struct InlineImage {
+    allow: bool,
+    encoded: Option<String>,
+}
+
+impl InlineImage {
+    fn capture(&mut self, message: &Value) -> Result<()> {
+        if !self.allow {
+            return reject_chat_images(message);
+        }
+        ensure!(
+            !has_image_parts(message),
+            "Картинные части content в Chat Completions не поддерживаются"
+        );
+        let images = &message["images"];
+        if images.is_null() {
+            return Ok(());
+        }
+        let images = images.as_array().context(
+            "Ожидался массив images в Chat Completions",
+        )?;
+        if images.is_empty() {
+            return Ok(());
+        }
+        ensure!(
+            images.len() == 1 && self.encoded.is_none(),
+            "Chat Completions поддерживает один целый PNG на ответ"
+        );
+        let image = &images[0];
+        ensure!(
+            image["type"] == "image_url",
+            "Ожидалось изображение типа image_url в images"
+        );
+        let encoded = image["image_url"]["url"].as_str()
+            .and_then(|url| url.strip_prefix("data:image/png;base64,"))
+            .context("Chat Completions принимает только встроенный PNG data:image/png;base64; ссылки не загружаются")?;
+        image_generation::check_base64_size(
+            encoded,
+            MAX_INLINE_PNG_BYTES,
+        )?;
+        self.encoded = Some(encoded.into());
+        Ok(())
+    }
+
+    async fn finish(
+        self,
+        cancelled: &CancellationToken,
+    ) -> Result<Option<image_generation::GeneratedPng>>
+    {
+        let Some(encoded) = self.encoded else {
+            return Ok(None);
+        };
+        let task = tokio::task::spawn_blocking(move || {
+            image_generation::normalize_base64_png(
+                &encoded,
+                MAX_INLINE_PNG_BYTES,
+            )
+        });
+        tokio::select! {
+            biased;
+            _ = cancelled.cancelled() => bail!("Запрос отменён"),
+            result = task => Ok(Some(result??)),
+        }
+    }
+}
+
+pub(crate) struct ChatReply {
+    pub text: String,
+    pub image: Option<image_generation::GeneratedPng>,
+}
+
+impl From<String> for ChatReply {
+    fn from(text: String) -> Self {
+        Self { text, image: None }
+    }
+}
+
+#[cfg(test)]
 fn decode_line(
     line: &str,
+    usage: &mut Usage,
+) -> Result<(Option<String>, bool)> {
+    decode_event(line, usage, &mut InlineImage::default())
+}
+
+/// Разбирает SSE-событие, отличая текст, завершение и ошибку провайдера.
+fn decode_event(
+    line: &str,
+    usage: &mut Usage,
+    inline: &mut InlineImage,
 ) -> Result<(Option<String>, bool)> {
     let Some(data) = line.strip_prefix("data:") else {
         return Ok((None, false));
@@ -440,8 +628,13 @@ fn decode_line(
                 .unwrap_or("запрос отклонён")
         );
     }
-    let delta = &value["choices"][0]["delta"]["content"];
-    Ok((delta.as_str().map(str::to_owned), false))
+    usage.update(&value);
+    let delta = &value["choices"][0]["delta"];
+    inline.capture(delta)?;
+    Ok((
+        delta["content"].as_str().map(str::to_owned),
+        false,
+    ))
 }
 
 fn is_google_ai_studio(url: &reqwest::Url) -> bool {
@@ -452,6 +645,21 @@ fn is_google_ai_studio(url: &reqwest::Url) -> bool {
             "/v1beta/openai/chat/completions"
                 | "/v1/openai/chat/completions"
         )
+}
+
+fn supports_usage_option(url: &reqwest::Url) -> bool {
+    url.scheme() == "https"
+        && (is_google_ai_studio(url)
+            || matches!(
+                (url.host_str(), url.path()),
+                (
+                    Some("api.openai.com"),
+                    "/v1/chat/completions"
+                ) | (
+                    Some("openrouter.ai"),
+                    "/api/v1/chat/completions"
+                )
+            ))
 }
 
 fn retry_delay(
@@ -516,21 +724,46 @@ pub async fn generate_reply(
     cancelled: CancellationToken,
     updates: tokio::sync::mpsc::UnboundedSender<String>,
 ) -> Result<String> {
+    Ok(generate_chat_reply(
+        config, messages, cancelled, updates, false,
+    )
+    .await?
+    .text)
+}
+
+pub(crate) async fn generate_chat_reply(
+    config: ApiConfig,
+    messages: Vec<Value>,
+    cancelled: CancellationToken,
+    updates: tokio::sync::mpsc::UnboundedSender<String>,
+    allow_inline: bool,
+) -> Result<ChatReply> {
     let config = config.validate()?;
+    require_chat(&config)?;
     let client = super::http_client::builder()?
         .connect_timeout(Duration::from_secs(15))
         .timeout(Duration::from_secs(600))
         // Ключ API нельзя пересылать на адрес из редиректа.
         .redirect(reqwest::redirect::Policy::none())
         .build()?;
-    let mut request = client.post(endpoint(&config)).json(&json!({
-        "model": config.model, "messages": messages, "stream": true,
-    }));
+    let estimate = metrics::enabled()
+        .then(|| metrics::estimate_input(&messages));
+    let url = reqwest::Url::parse(&endpoint(&config))?;
+    let mut body =
+        json!({"model": config.model, "stream": true});
+    body["messages"] = Value::Array(messages);
+    if estimate.is_some() && supports_usage_option(&url) {
+        body["stream_options"] =
+            json!({"include_usage": true});
+    }
+    let mut request = client.post(url).json(&body);
+    drop(body);
     if !config.key.is_empty() {
         request = request.bearer_auth(&config.key);
     }
     let request = request.build()?;
     let google = is_google_ai_studio(request.url());
+    let started = Instant::now();
     let response =
         send_request(&client, request, google, &cancelled)
             .await?;
@@ -557,13 +790,18 @@ pub async fn generate_reply(
     let mut decoder = EventDecoder::default();
     let mut answer = String::new();
     let mut json_body = Vec::new();
-    loop {
+    let mut usage = Usage::default();
+    let mut inline = InlineImage {
+        allow: allow_inline,
+        encoded: None,
+    };
+    let tail = 'stream: loop {
         let chunk = tokio::select! {
             _ = cancelled.cancelled() => bail!("Запрос отменён"),
             result = tokio::time::timeout(Duration::from_secs(120), stream.next()) => result.context("API не ответил за 120 секунд")?,
         };
         let Some(chunk) = chunk else {
-            break;
+            break decoder.finish()?;
         };
         let chunk =
             chunk.context("Соединение с API прервано")?;
@@ -577,7 +815,11 @@ pub async fn generate_reply(
             continue;
         }
         for line in decoder.push(&chunk)? {
-            let (text, done) = decode_line(&line)?;
+            let (text, done) = decode_event(
+                &line,
+                &mut usage,
+                &mut inline,
+            )?;
             if let Some(text) = text {
                 answer.push_str(&text);
                 let _ = updates.send(text);
@@ -587,36 +829,69 @@ pub async fn generate_reply(
                 "Ответ API превышает 8 МиБ"
             );
             if done {
-                ensure!(
-                    !answer.trim().is_empty(),
-                    "Модель вернула пустой ответ"
-                );
-                return Ok(answer);
+                break 'stream Vec::new();
             }
         }
-    }
+    };
     if is_json {
         let value: Value =
             serde_json::from_slice(&json_body)?;
-        answer = value["choices"][0]["message"]["content"]
+        usage.update(&value);
+        let message = &value["choices"][0]["message"];
+        inline.capture(message)?;
+        answer = message["content"]
             .as_str()
             .unwrap_or_default()
             .into();
         let _ = updates.send(answer.clone());
     } else {
-        for line in decoder.finish()? {
-            if let (Some(text), _) = decode_line(&line)? {
+        // После [DONE] не разбираем данные, уже буферизованные за маркером.
+        for line in tail {
+            if let (Some(text), _) = decode_event(
+                &line,
+                &mut usage,
+                &mut inline,
+            )? {
                 answer.push_str(&text);
                 let _ = updates.send(text);
             }
         }
     }
+    let image = inline.finish(&cancelled).await?;
     ensure!(
-        !answer.trim().is_empty(),
+        !answer.trim().is_empty() || image.is_some(),
         "Модель вернула пустой ответ"
     );
-    Ok(answer)
+    if let Some(estimate) = estimate {
+        let context = usage.prompt.map_or(
+            ContextTokens::EstimatedText(estimate),
+            ContextTokens::Input,
+        );
+        let rate = usage
+            .tokens_per_second
+            .map(Rate::Provider)
+            .or_else(|| {
+                Rate::observed(
+                    usage.completion,
+                    &answer,
+                    started.elapsed(),
+                )
+            });
+        metrics::record(Metrics {
+            context,
+            limit: usage.context_length,
+            rate,
+        });
+    }
+    Ok(ChatReply {
+        text: answer,
+        image,
+    })
 }
+
+#[cfg(test)]
+#[path = "inline_png_tests.rs"]
+mod inline_png_tests;
 
 #[cfg(test)]
 mod tests {
@@ -917,6 +1192,69 @@ mod tests {
         assert_eq!(retry_delay(&headers, 2), None);
     }
 
+    #[test]
+    fn final_stream_event_can_carry_usage_without_choices()
+    -> Result<()> {
+        let mut usage = Usage::default();
+        let (text, done) = decode_line(
+            r#"data: {"choices":[{"delta":{"content":"Привет"}}],"usage":null}"#,
+            &mut usage,
+        )?;
+        assert_eq!(text.as_deref(), Some("Привет"));
+        assert!(!done);
+        assert!(usage.prompt.is_none());
+
+        let (text, done) = decode_line(
+            r#"data: {"choices":[],"usage":{"prompt_tokens":128,"completion_tokens":9,"total_tokens":137},"timings":{"predicted_per_second":12.5}}"#,
+            &mut usage,
+        )?;
+        assert!(text.is_none());
+        assert!(!done);
+        assert!(decode_line("data: [DONE]", &mut usage)?.1);
+        assert_eq!(usage.prompt, Some(128));
+        assert_eq!(usage.completion, Some(9));
+        assert_eq!(usage.tokens_per_second, Some(12.5));
+        assert_eq!(usage.context_length, None);
+        usage.update(&json!({"context_length": 8192}));
+        usage.update(&json!({"context_length": 0}));
+        assert_eq!(usage.context_length, Some(8192));
+        Ok(())
+    }
+
+    #[test]
+    fn only_known_endpoints_are_sent_the_usage_option() {
+        for (url, supported) in [
+            (
+                "https://api.openai.com/v1/chat/completions",
+                true,
+            ),
+            (
+                "https://openrouter.ai/api/v1/chat/completions",
+                true,
+            ),
+            (
+                "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+                true,
+            ),
+            (
+                "https://api.openai.com.example.org/v1/chat/completions",
+                false,
+            ),
+            (
+                "http://127.0.0.1:8080/v1/chat/completions",
+                false,
+            ),
+        ] {
+            assert_eq!(
+                supports_usage_option(
+                    &url.parse().unwrap()
+                ),
+                supported,
+                "{url}"
+            );
+        }
+    }
+
     #[tokio::test]
     async fn temporary_503_is_retried_before_streaming() {
         use tokio::io::{
@@ -989,10 +1327,16 @@ mod tests {
             lines.extend(decoder.push(&[*byte]).unwrap());
         }
         lines.extend(decoder.finish().unwrap());
+        let mut usage = Usage::default();
         assert_eq!(
-            decode_line(&lines[0]).unwrap().0.as_deref(),
+            decode_line(&lines[0], &mut usage)
+                .unwrap()
+                .0
+                .as_deref(),
             Some("Привет")
         );
-        assert!(decode_line(&lines[2]).unwrap().1);
+        assert!(
+            decode_line(&lines[2], &mut usage).unwrap().1
+        );
     }
 }

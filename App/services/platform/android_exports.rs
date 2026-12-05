@@ -1,4 +1,4 @@
-// Публикация PNG в общих «Загрузках» Android 10+ через MediaStore.
+// Публикация файлов в общих «Загрузках» Android 10+ через MediaStore.
 use super::android::with_context;
 use anyhow::{Result, ensure};
 use jni::{
@@ -10,6 +10,14 @@ use jni::{
 pub(super) fn publish_png(
     name: &str,
     bytes: &[u8],
+) -> Result<bool> {
+    publish_download(name, bytes, "image/png")
+}
+
+pub(super) fn publish_download(
+    name: &str,
+    bytes: &[u8],
+    mime: &str,
 ) -> Result<bool> {
     with_context(|env, activity| {
         let sdk = env
@@ -48,7 +56,7 @@ pub(super) fn publish_png(
         )?;
         for (key, value) in [
             ("_display_name", name),
-            ("mime_type", "image/png"),
+            ("mime_type", mime),
             ("relative_path", "Download/Xopilot"),
         ] {
             let key = env.new_string(key)?;

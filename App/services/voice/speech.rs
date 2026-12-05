@@ -98,16 +98,23 @@ pub fn chunks(text: &str) -> Vec<String> {
     for event in Parser::new(text) {
         match event {
             Event::Start(Tag::CodeBlock(_)) => code = true,
-            Event::End(TagEnd::CodeBlock) => code = false,
+            Event::End(TagEnd::CodeBlock) => {
+                code = false;
+                plain.push(' ');
+            }
             Event::Text(text) | Event::Code(text)
                 if !code =>
             {
-                plain.push_str(&text);
-                plain.push(' ');
+                plain.push_str(&text)
             }
-            Event::SoftBreak | Event::HardBreak => {
-                plain.push(' ')
-            }
+            Event::SoftBreak
+            | Event::HardBreak
+            | Event::Rule
+            | Event::End(
+                TagEnd::Paragraph
+                | TagEnd::Heading(_)
+                | TagEnd::Item,
+            ) => plain.push(' '),
             _ => {}
         }
     }
@@ -249,8 +256,7 @@ mod tests {
     #[test]
     fn speaks_text_without_code_blocks() {
         let result=chunks("**Привет**, мир!\n```rust\nsecret();\n```\nКонец.").join(" ");
-        assert!(result.contains("Привет"));
-        assert!(!result.contains("secret"));
+        assert_eq!(result, "Привет, мир! Конец.");
         assert!(result.contains("Конец"));
     }
     /// Длинный русский текст не режется по байтам и не теряет слова.

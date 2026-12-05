@@ -8,6 +8,8 @@ pub fn build_popover(
     onclose: EventHandler<()>,
     children: Element,
     #[props(default = "menu".to_string())] role: String,
+    #[props(default)] searchable: bool,
+    label: Option<String>,
 ) -> Element {
     let cleanup = id.clone();
     let focus_anchor = anchor.clone();
@@ -39,6 +41,8 @@ pub fn build_popover(
         div {
             id,
             class: "floating-menu",
+            "data-searchable": searchable.then_some("true"),
+            "aria-label": label,
             role,
             onkeydown: move |e| {
                 if e.key() == Key::Escape {
@@ -51,7 +55,7 @@ pub fn build_popover(
                         ),
                     );
                     onclose.call(());
-                } else if e.key() == Key::Tab {
+                } else if !searchable && e.key() == Key::Tab {
                     onclose.call(());
                 }
             },

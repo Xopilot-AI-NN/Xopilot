@@ -9,6 +9,12 @@ use serde_json::Value;
 use std::path::PathBuf;
 use tokio_util::sync::CancellationToken;
 
+#[path = "generation_metrics.rs"]
+pub(crate) mod metrics;
+
+pub(crate) const LOCAL_CONTEXT_LIMIT: u64 =
+    super::litert::CONTEXT_LIMIT;
+
 #[derive(Clone, PartialEq)]
 pub enum Configuration {
     Api(ApiConfig),
@@ -17,9 +23,9 @@ pub enum Configuration {
 /// Разрешает явный выбор провайдера и устройства для запроса.
 pub fn selected(store: &Store) -> Result<Configuration> {
     if api_chat::is_api_selected(store)? {
-        return Ok(Configuration::Api(
-            api_chat::selected_configuration(store)?,
-        ));
+        let config = api_chat::selected_configuration(store)?;
+        api_chat::require_chat(&config)?;
+        return Ok(Configuration::Api(config));
     }
     let (filename, backend) = store.with(|db| {
         Ok((
@@ -193,12 +199,33 @@ async fn attempt(
         }
         emitted
     });
+    let measuring = metrics::enabled();
+    let estimated_input = measuring
+        .then(|| metrics::estimate_input(&messages));
     let result = super::runtime::blocking(move || {
-        super::litert::generate(
+        super::litert::generate_measured(
             path, backend, messages, token, tx, 1024,
         )
     })
     .await;
     let emitted = relay.await.unwrap_or(true);
+    let result = result.map(|(answer, tokens, elapsed)| {
+        if let Some(estimated) = estimated_input {
+            let context = tokens.map_or(
+                metrics::ContextTokens::EstimatedText(
+                    estimated,
+                ),
+                metrics::ContextTokens::Resident,
+            );
+            metrics::record(metrics::Metrics {
+                context,
+                limit: Some(LOCAL_CONTEXT_LIMIT),
+                rate: metrics::Rate::observed(
+                    None, &answer, elapsed,
+                ),
+            });
+        }
+        answer
+    });
     (result, emitted)
 }

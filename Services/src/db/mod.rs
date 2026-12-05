@@ -54,11 +54,15 @@ impl StoredMessage {
     }
 
     pub fn reply_to_id(&self) -> Option<i64> {
-        self.reply_to
-            .as_deref()?
-            .strip_prefix("message:")?
-            .parse()
-            .ok()
+        Self::parse_reply_reference(
+            self.reply_to.as_deref()?,
+        )
+    }
+
+    fn parse_reply_reference(
+        reference: &str,
+    ) -> Option<i64> {
+        reference.strip_prefix("message:")?.parse().ok()
     }
 
     pub fn reply_original<'a>(
@@ -296,6 +300,83 @@ impl Database {
         Ok(id)
     }
 
+    /// Копирует историю до выбранной реплики включительно, не изменяя исходный чат.
+    pub fn branch_chat(
+        &self,
+        chat_id: i64,
+        message_id: i64,
+    ) -> Result<i64> {
+        let tx = self.conn.unchecked_transaction()?;
+        let title: String = tx.query_row(
+            "SELECT COALESCE(c.title, '') FROM chats c JOIN messages m ON m.chat_id=c.id WHERE c.id=?1 AND m.id=?2",
+            params![chat_id, message_id],
+            |row| row.get(0),
+        )?;
+        let branch = self.create_chat("Ветка")?;
+        let title = title.trim();
+        let name = if title.is_empty() {
+            format!("Ветка №{branch}")
+        } else {
+            format!("Ветка №{branch} — {title}")
+        };
+        self.rename_chat(branch, &name)?;
+
+        let prefix = {
+            let mut source = tx.prepare(
+                "SELECT id, reply_to FROM messages WHERE chat_id=?1 AND id<=?2 ORDER BY id",
+            )?;
+            source
+                .query_map(
+                    params![chat_id, message_id],
+                    |row| {
+                        Ok((
+                            row.get::<_, i64>(0)?,
+                            row.get::<_, Option<String>>(
+                                1,
+                            )?,
+                        ))
+                    },
+                )?
+                .collect::<Result<Vec<_>>>()?
+        };
+        let mut ids =
+            std::collections::HashMap::with_capacity(
+                prefix.len(),
+            );
+        {
+            let mut copy = tx.prepare(
+                "INSERT INTO messages(chat_id,role,content,quote,reply_to,created_at,elapsed_seconds)
+                 SELECT ?1,role,content,quote,reply_to,created_at,elapsed_seconds FROM messages WHERE id=?2",
+            )?;
+            let mut attachments = tx.prepare(
+                "INSERT INTO message_attachments(message_id,name,path)
+                 SELECT ?1,name,path FROM message_attachments WHERE message_id=?2 ORDER BY id",
+            )?;
+            for (old, _) in &prefix {
+                copy.execute(params![branch, old])?;
+                let new = tx.last_insert_rowid();
+                ids.insert(*old, new);
+                attachments.execute(params![new, old])?;
+            }
+        }
+        for (old, reply) in prefix {
+            if let Some(target) = reply.as_deref().and_then(
+                StoredMessage::parse_reply_reference,
+            ) {
+                // Как при синхронизации: 0 означает недоступный оригинал.
+                let reply = StoredMessage::reply_reference(
+                    ids.get(&target).copied().unwrap_or(0),
+                );
+                tx.execute(
+                    "UPDATE messages SET reply_to=?1 WHERE id=?2",
+                    params![reply, ids[&old]],
+                )?;
+            }
+        }
+        tx.commit()?;
+        Ok(branch)
+    }
+
     /// Полная версия: с цитатой/ответом и списком вложений (имя, путь).
     #[allow(clippy::too_many_arguments)] // Сохраняем контракт нативного хранилища.
     pub fn add_message_full(
@@ -417,6 +498,21 @@ impl Database {
         let affected = self.conn.execute(
             "UPDATE messages SET content = ?1 WHERE id = ?2",
             params![content, message_id],
+        )?;
+        Ok(affected > 0)
+    }
+
+    /// Меняет только текст в указанном чате, если исходная версия не была изменена.
+    pub fn update_message_if_current(
+        &self,
+        chat_id: i64,
+        message_id: i64,
+        expected: &str,
+        content: &str,
+    ) -> Result<bool> {
+        let affected = self.conn.execute(
+            "UPDATE messages SET content=?1 WHERE chat_id=?2 AND id=?3 AND content=?4",
+            params![content, chat_id, message_id, expected],
         )?;
         Ok(affected > 0)
     }
@@ -806,6 +902,9 @@ impl Database {
         )
     }
 }
+
+#[cfg(test)]
+mod branch_tests;
 
 /// Возвращает текущее время для метаданных записей.
 fn now() -> i64 {

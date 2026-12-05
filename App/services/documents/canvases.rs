@@ -38,6 +38,24 @@ pub fn list_documents(
     store.read(KEY)
 }
 
+/// Адрес для открытия в Canvas или системном браузере.
+/// Не принимает относительные адреса, credentials и альтернативные схемы.
+pub fn site_url(input: &str) -> Result<reqwest::Url> {
+    let input = input.trim();
+    ensure!(
+        !input.chars().any(|c| c.is_control() || c == '\\')
+            && input.get(..8).is_some_and(|s| s.eq_ignore_ascii_case("https://")),
+        "Введите полный HTTPS-адрес сайта"
+    );
+    let url = reqwest::Url::parse(input)
+        .map_err(|_| anyhow::anyhow!("Некорректный HTTPS-адрес"))?;
+    ensure!(
+        url.has_host() && url.username().is_empty() && url.password().is_none(),
+        "Укажите HTTPS-адрес без логина и пароля"
+    );
+    Ok(url)
+}
+
 /// Проверяет и сохраняет документ Canvas с постоянным ID.
 pub fn save_document(
     store: &Store,
@@ -48,10 +66,13 @@ pub fn save_document(
         "Введите название Canvas"
     );
     ensure!(
-        ["text", "code", "web", "drawing"]
+        ["text", "code", "web", "site", "drawing"]
             .contains(&document.kind.as_str()),
         "Неизвестный вид Canvas"
     );
+    if document.kind == "site" && !document.content.trim().is_empty() {
+        site_url(&document.content)?;
+    }
     store.with(|db| {
         let mut docs: Vec<Document> = read_json(db, KEY)?;
         if document.id.is_empty() {

@@ -25,11 +25,29 @@ if (menu && findAnchor()) {
     addEventListener('resize',position,{signal:controller.signal});
     addEventListener('scroll',position,{capture:true,signal:controller.signal});
     window.visualViewport?.addEventListener('resize',position,{signal:controller.signal});
-    const availableControls = () => [...menu.querySelectorAll('button:not(:disabled)')]
-        .filter(button => button.getClientRects().length);
-    availableControls()[0]?.focus({preventScroll:true});
+    const visible = element => element.getClientRects().length;
+    const availableControls = () => [...menu.querySelectorAll('button:not(:disabled)')].filter(visible);
+    const search = menu.dataset.searchable === 'true' ? menu.querySelector('[data-popover-search]') : null;
+    const coarse = matchMedia('(pointer: coarse)').matches;
+    (search && !coarse ? search : availableControls()[0])?.focus({preventScroll:true});
+    if (search && typeof ResizeObserver !== 'undefined') {
+        // Результаты поиска меняют высоту меню, открытого над полем ввода.
+        const observer = new ResizeObserver(position);
+        observer.observe(menu);
+        controller.signal.addEventListener('abort', () => observer.disconnect(), {once: true});
+    }
     menu.addEventListener('keydown', event => {
-        if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+        if (search && event.key === 'Tab') {
+            const controls = [search, ...availableControls()];
+            const current = controls.indexOf(document.activeElement);
+            if ((current === 0 && event.shiftKey) || (current === controls.length - 1 && !event.shiftKey)) {
+                event.preventDefault();
+                controls[event.shiftKey ? controls.length - 1 : 0].focus();
+            }
+            return;
+        }
+        if (event.isComposing || !['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+        if (event.target === search && ['Home', 'End'].includes(event.key)) return;
         event.preventDefault();
         const controls = availableControls();
         if (!controls.length) return;

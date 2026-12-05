@@ -7,6 +7,56 @@ use std::{
 };
 use tokio_util::sync::CancellationToken;
 
+// Keep the formats we negotiate in sync with both typed callbacks.
+macro_rules! pcm {
+    ($format:expr, $convert:ident, $fallback:expr) => {
+        match $format {
+            cpal::SampleFormat::I8 => $convert!(i8),
+            cpal::SampleFormat::I16 => $convert!(i16),
+            cpal::SampleFormat::I24 => $convert!(cpal::I24),
+            cpal::SampleFormat::I32 => $convert!(i32),
+            cpal::SampleFormat::I64 => $convert!(i64),
+            cpal::SampleFormat::U8 => $convert!(u8),
+            cpal::SampleFormat::U16 => $convert!(u16),
+            cpal::SampleFormat::U24 => $convert!(cpal::U24),
+            cpal::SampleFormat::U32 => $convert!(u32),
+            cpal::SampleFormat::U64 => $convert!(u64),
+            cpal::SampleFormat::F32 => $convert!(f32),
+            cpal::SampleFormat::F64 => $convert!(f64),
+            _ => $fallback,
+        }
+    };
+}
+
+fn choose_pcm(
+    configs: impl IntoIterator<
+        Item = cpal::SupportedStreamConfigRange,
+    >,
+) -> Option<cpal::SupportedStreamConfig> {
+    macro_rules! supported {
+        ($ty:ty) => {
+            true
+        };
+    }
+    configs
+        .into_iter()
+        .filter(|c| {
+            (1..=8).contains(&c.channels())
+                && c.min_sample_rate() <= 192000
+                && c.max_sample_rate() > 0
+                && pcm!(c.sample_format(), supported, false)
+        })
+        .max_by(|a, b| a.cmp_default_heuristics(b))
+        .map(|c| {
+            c.try_with_standard_sample_rate()
+                .unwrap_or_else(|| {
+                    c.with_sample_rate(
+                        c.max_sample_rate().min(192000),
+                    )
+                })
+        })
+}
+
 /// Смешивает входные каналы с проверкой общего лимита записи.
 fn append<T: cpal::Sample>(
     input: &[T],
@@ -36,30 +86,16 @@ pub(super) fn record(
     stop: CancellationToken,
     automatic: bool,
 ) -> Result<Vec<u8>> {
+    ensure!(!stop.is_cancelled(), "Запись отменена");
     let device = cpal::default_host()
         .default_input_device()
-        .context("Микрофон не найден")?;
-    let config = device.default_input_config()?;
+        .context("Микрофон ALSA по умолчанию не найден")?;
+    let config = choose_pcm(device.supported_input_configs().map_err(|error|
+        anyhow::anyhow!("Микрофон ALSA по умолчанию недоступен: {error}"))?)
+        .context("Микрофон ALSA не предлагает совместимый PCM")?;
     let rate = config.sample_rate();
     let channels = usize::from(config.channels());
     let format = config.sample_format();
-    ensure!(
-        rate > 0
-            && rate <= 192000
-            && (1..=8).contains(&channels),
-        "Неподдерживаемые параметры микрофона"
-    );
-    ensure!(
-        matches!(
-            format,
-            cpal::SampleFormat::F32
-                | cpal::SampleFormat::F64
-                | cpal::SampleFormat::I16
-                | cpal::SampleFormat::U16
-                | cpal::SampleFormat::I32
-        ),
-        "Формат микрофона не поддерживается"
-    );
     let limit = rate as usize * 30;
     let samples =
         Arc::new(Mutex::new(Vec::with_capacity(limit)));
@@ -73,69 +109,14 @@ pub(super) fn record(
             let Ok(mut output) = target.lock() else {
                 return;
             };
-            match format {
-                cpal::SampleFormat::F32 => {
-                    if let Some(input) =
-                        data.as_slice::<f32>()
-                    {
-                        append(
-                            input,
-                            channels,
-                            limit,
-                            &mut output,
-                        );
+            macro_rules! capture {
+                ($ty:ty) => {
+                    if let Some(input) = data.as_slice::<$ty>() {
+                        append(input, channels, limit, &mut output);
                     }
-                }
-                cpal::SampleFormat::F64 => {
-                    if let Some(input) =
-                        data.as_slice::<f64>()
-                    {
-                        append(
-                            input,
-                            channels,
-                            limit,
-                            &mut output,
-                        );
-                    }
-                }
-                cpal::SampleFormat::I16 => {
-                    if let Some(input) =
-                        data.as_slice::<i16>()
-                    {
-                        append(
-                            input,
-                            channels,
-                            limit,
-                            &mut output,
-                        );
-                    }
-                }
-                cpal::SampleFormat::U16 => {
-                    if let Some(input) =
-                        data.as_slice::<u16>()
-                    {
-                        append(
-                            input,
-                            channels,
-                            limit,
-                            &mut output,
-                        );
-                    }
-                }
-                cpal::SampleFormat::I32 => {
-                    if let Some(input) =
-                        data.as_slice::<i32>()
-                    {
-                        append(
-                            input,
-                            channels,
-                            limit,
-                            &mut output,
-                        );
-                    }
-                }
-                _ => {}
+                };
             }
+            pcm!(format, capture, ());
         },
         move |error| {
             if let Ok(mut failure) = callback_failure.lock()
@@ -144,63 +125,63 @@ pub(super) fn record(
             }
         },
         Some(Duration::from_secs(5)),
-    )?;
-    stream.play()?;
+    ).map_err(|error| anyhow::anyhow!("Не удалось открыть вход ALSA ({format}, {rate} Гц, {channels} кан.): {error}"))?;
+    ensure!(!stop.is_cancelled(), "Запись отменена");
+    stream.play().map_err(|error| {
+        anyhow::anyhow!(
+            "Не удалось запустить микрофон ALSA: {error}"
+        )
+    })?;
     let began = Instant::now();
+    let mut last_input = began;
     let mut gate = super::voice::SilenceGate::default();
     let mut observed = 0;
     while !stop.is_cancelled()
         && began.elapsed() < Duration::from_secs(30)
     {
-        if samples
-            .lock()
-            .map_err(|_| {
-                anyhow::anyhow!("Ошибка буфера микрофона")
-            })?
-            .len()
-            >= limit
-        {
+        if failure.lock().unwrap().is_some() {
             break;
         }
-        if automatic {
+        {
             let samples = samples.lock().map_err(|_| {
-                anyhow::anyhow!("Ошибка микрофона")
+                anyhow::anyhow!("Ошибка буфера микрофона")
             })?;
             let fresh = &samples[observed..];
             if !fresh.is_empty() {
-                let rms = (fresh
-                    .iter()
-                    .map(|v| v * v)
-                    .sum::<f32>()
-                    / fresh.len() as f32)
-                    .sqrt();
-                let seconds =
-                    fresh.len() as f32 / rate as f32;
+                last_input = Instant::now();
                 observed = samples.len();
-                if gate.update(rms, seconds) {
-                    break;
+                if automatic {
+                    let rms = (fresh
+                        .iter()
+                        .map(|v| v * v)
+                        .sum::<f32>()
+                        / fresh.len() as f32)
+                        .sqrt();
+                    if gate.update(
+                        rms,
+                        fresh.len() as f32 / rate as f32,
+                    ) {
+                        break;
+                    }
                 }
             }
+            if observed >= limit {
+                break;
+            }
         }
-        if failure
-            .lock()
-            .map_err(|_| {
-                anyhow::anyhow!("Ошибка микрофона")
-            })?
-            .is_some()
-        {
+        if last_input.elapsed() >= Duration::from_secs(5) {
             break;
         }
         std::thread::sleep(Duration::from_millis(20));
     }
     drop(stream);
-    ensure!(
-        !automatic || gate.heard,
-        "Речь не обнаружена. Нажмите Live и попробуйте ещё раз"
-    );
     if let Some(error) = failure.lock().unwrap().take() {
-        anyhow::bail!("Ошибка микрофона: {error}");
+        anyhow::bail!("Ошибка микрофона ALSA: {error}");
     }
+    ensure!(
+        last_input.elapsed() < Duration::from_secs(5),
+        "Вход ALSA не передаёт аудиоданные. Проверьте системный источник звука"
+    );
     let samples = samples.lock().map_err(|_| {
         anyhow::anyhow!("Ошибка буфера микрофона")
     })?;
@@ -210,6 +191,14 @@ pub(super) fn record(
     );
     let bytes = super::media_codecs::wav(&samples, rate);
     super::media::validate_wav(&bytes)?;
+    ensure!(
+        bytes[44..].iter().any(|&byte| byte != 0),
+        "Микрофон передаёт тишину. Проверьте, не выключен ли вход и выбран ли нужный источник"
+    );
+    ensure!(
+        !automatic || gate.heard,
+        "Речь не обнаружена. Нажмите Live и попробуйте ещё раз"
+    );
     Ok(bytes)
 }
 

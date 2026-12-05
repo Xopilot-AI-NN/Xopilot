@@ -42,7 +42,7 @@ pub fn build_templates() -> Element {
         .read()
         .iter()
         .filter(|t| {
-            (t.title.clone() + &t.body)
+            (t.title.clone() + t.body.as_str())
                 .to_lowercase()
                 .contains(&needle)
         })

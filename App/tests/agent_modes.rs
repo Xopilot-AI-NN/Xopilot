@@ -181,10 +181,35 @@ async fn modes_execute_plans_workers_and_coordinator()
         let workers = requests
             .iter()
             .filter(|r| {
-                r["messages"][0]["content"]
+                let prompt = r["messages"][0]["content"]
                     .as_str()
-                    .unwrap()
-                    .contains("research specialist")
+                    .unwrap();
+                if !prompt.contains("research specialist") {
+                    return false;
+                }
+                assert!(
+                    prompt.contains("Research-only mode")
+                );
+                assert!(
+                    prompt.contains("- list_canvases {}")
+                );
+                for unavailable in [
+                    "list_project_files",
+                    "read_project_file",
+                    "search_project",
+                    "git_project",
+                    "write_project_file",
+                    "run_project_command",
+                    "create_canvas",
+                    "update_canvas",
+                    "save_memory",
+                ] {
+                    assert!(
+                        !prompt.contains(unavailable),
+                        "Provider saw {unavailable}"
+                    );
+                }
+                true
             })
             .count();
         assert_eq!(

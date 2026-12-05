@@ -7,14 +7,23 @@ use crate::app::{
 };
 use dioxus::prelude::*;
 
+#[path = "image_prompt.rs"]
+mod image_prompt;
+
+#[path = "metrics.rs"]
+mod metrics;
+#[path = "pc_panel.rs"]
+mod pc_panel;
+
 /// Сохраняет набираемый текст и собирает компактные инструменты чата.
 #[component]
 pub fn build_prompt() -> Element {
     let mut state = use_context::<Signal<AppState>>();
     let draft = state.read().draft.clone();
-    let model = state.read().model.clone();
-    let local = state.read().model_local;
+
     let busy = state.read().busy;
+    let image_model = image_prompt::model(&state.read());
+    let images = image_model.is_some();
     let has_prompt =
         !draft.text.is_empty() || !draft.files.is_empty();
     rsx! {
@@ -23,6 +32,7 @@ pub fn build_prompt() -> Element {
             if state.read().screen == Screen::Chat {
                 crate::app::shared::activity_dock::build_activity_dock {}
             }
+            pc_panel::PcPanel {}
             div {
                 class: "composer",
                 if let Some(id) = draft.reply_to {
@@ -64,8 +74,8 @@ pub fn build_prompt() -> Element {
                 textarea {
                     id: "chat-prompt",
                     rows: 1,
-                    placeholder: "Напишите сообщение…",
-                    "aria-label": "Сообщение",
+                    placeholder: if images { "Опишите изображение…" } else { "Напишите сообщение…" },
+                    "aria-label": if images { "Описание изображения" } else { "Сообщение" },
                     value: "{draft.text}",
                     oninput: move |event| {
                         state.write().draft.text = event.value();
@@ -74,7 +84,7 @@ pub fn build_prompt() -> Element {
                         );
                     },
                     onkeydown: move |event| {
-                        if event.key() == Key::Enter && !event.modifiers().shift()
+                        if !images && event.key() == Key::Enter && !event.modifiers().shift()
                             && !event.is_composing()
                         {
                             event.prevent_default();
@@ -85,58 +95,41 @@ pub fn build_prompt() -> Element {
                         }
                     },
                 }
+                if images {
+                    small { class: "notice",
+                        if !state.read().draft.files.is_empty() || state.read().draft.reply_to.is_some() {
+                            "Чтобы создать изображение, уберите вложения и привязку к ответу."
+                        } else {
+                            "OpenAI Images · только описание, без истории и вложений."
+                        }
+                    }
+                } else {
+                    metrics::ComposerMetrics {}
+                }
                 div {
                     class: "composer-tools",
-                    if cfg!(target_os = "android") {
+                    if !images && cfg!(target_os = "android") {
                         add_material::build_android_material_button {
                         }
-                    } else {
+                    } else if !images {
                         add_material::build_add_material_button {
                         }
                     }
-                    button {
-                        class: "model-button tone-ai",
-                        title: "Выбор модели",
-                        "aria-label": "Выбор модели",
-                        onclick: move |_| state::navigate(state, Screen::Model),
-                        span {
-                            class: "model-robot",
-                            icons::build_icon {
-                                name: "auto_awesome",
-                            }
-                        }
-                        span {
-                            class: "model-name",
-                            if model.is_empty() {
-                                span {
-                                    class: "desktop-model-label",
-                                    "Модель не выбрана"
-                                }
-                                span {
-                                    class: "mobile-model-label",
-                                    "Модель"
-                                }
-                            } else if local {
-                                "{model}"
-                            } else {
-                                "API · {model}"
-                            }
-                        }
-                        icons::build_icon {
-                            name: "expand_more",
-                        }
-                    }
-                    super::agent_controls::build_agent_controls {
+                    super::model_picker::build_model_picker {}
+                    if !images {
+                        super::agent_controls::build_agent_controls {}
                     }
                     span {
                         class: "spacer",
                     }
-                    super::voice::build_voice_button {}
-                    super::live::build_live_button {}
-                    if has_prompt || busy {
-                        send::build_send_button {
+                    if images {
+                        image_prompt::ImageControls { model: image_model }
+                    } else {
+                        super::voice::build_voice_button {}
+                        super::live::LiveButton {}
+                        if has_prompt || busy {
+                            send::build_send_button {}
                         }
-
                     }
                 }
             }

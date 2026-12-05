@@ -15,7 +15,7 @@ const root = fs.mkdtempSync('/tmp/xopilot-ui-check-');
 const modelDirectory=process.env.XOPILOT_TEST_MODEL?path.join(repository,'target/ui-models',path.basename(root)):path.join(root,'data/models');
 fs.chmodSync(root, 0o700);
 const socket = path.join(root, 'ui.sock');
-const binary = path.join(repository, 'target/dx/xopilot/debug/linux/app/xopilot');
+const binary = process.env.XOPILOT_APP_BINARY || path.join(repository, 'target/dx/xopilot/debug/linux/app/xopilot');
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 let child, windowId;
 const results = [];
@@ -36,7 +36,7 @@ async function evaluate(script) {
             if (response.error || response.value?.__ui_error) reject(Error(response.error || response.value.__ui_error));
             else resolve(response.value);
         });
-        connection.setTimeout(10000, () => { connection.destroy(); reject(Error('Нет ответа WebKit')); });
+        connection.setTimeout(10000, () => { connection.destroy(); reject(Error(`Нет ответа WebKit: ${script.trim().slice(0, 180)}`)); });
     });
 }
 async function until(script, message, timeout = 7000) {
@@ -86,6 +86,9 @@ const close = () => click('Закрыть окно');
 // Снимки снимаются только с окна запущенного стенда.
 const screenshot = name => {if(windowId)execFileSync('niri',['msg','action','screenshot-window','--id',String(windowId),'--path',path.join(root,name+'.png')]);};
 const menu = () => click('Действия чата');
+async function openModelCatalog() {
+    await click('Выбор модели'); await click('Каталог моделей');
+}
 async function checkChatControls() {
     await click('Поиск в чате');
     await check('Поиск доступен напрямую и сразу получает фокус', "return document.activeElement?.id==='chat-search-input';");
@@ -140,6 +143,25 @@ const server = http.createServer(async (request, response) => {
     const message=JSON.parse(body);
     const system=message.messages[0]?.content || '';
     const jsonReply=content=>{response.writeHead(200,{'Content-Type':'application/json'});response.end(JSON.stringify({choices:[{message:{content}}]}));};
+    const latest = String(message.messages.filter(item => item.role === 'user').at(-1)?.content || '');
+    if (process.env.XOPILOT_DESKTOP_FEATURES_ONLY && system.includes('Propose one read-only action')) {
+        if (latest === 'PC запоздалый вызов') await wait(1800);
+        if (!response.destroyed) jsonReply(JSON.stringify(latest === 'PC запрещённое действие' ? {command:'delete'} : {command:'list'}));
+        return;
+    }
+    if (process.env.XOPILOT_DESKTOP_FEATURES_ONLY && latest === 'Desktop PNG и медиа') {
+        const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVQI12N49uwXAAV8AselqwRtAAAAAElFTkSuQmCC';
+        response.writeHead(200, {'Content-Type':'application/json'});
+        response.end(JSON.stringify({choices:[{message:{content:'[Медиа](https://media.example.invalid/fixture.wav) · [YouTube](https://www.youtube.com/watch?v=fixture)',images:[{type:'image_url',image_url:{url:`data:image/png;base64,${png}`}}]}}]}));
+        return;
+    }
+    if (latest.startsWith('Проверка кода\n\n```rhai')) {
+        response.writeHead(200, {'Content-Type':'application/json'});
+        response.end(JSON.stringify({choices:[{message:{content:'Код проверен.'}}],usage:{prompt_tokens:128,completion_tokens:9},context_length:8192,timings:{predicted_per_second:12.5}}));
+        return;
+    }
+    if (latest === 'Проверка редактируемого кода') { jsonReply('Пример:\n\n```rhai\nprint(7);\n```\n\n```python\nprint(1)\n```'); return; }
+    if (latest.startsWith('Исправь блок кода Xopilot №')) { jsonReply('Предлагаю:\n\n```rhai\nprint(99);\n```'); return; }
     if(await replySeries.mock(system,message.messages,jsonReply))return;
     if(system.includes('Give a short public work plan')){await wait(120);jsonReply('Проверю данные, составлю план и сверю результат.');return;}
     if(system.includes('research specialist')){
@@ -169,8 +191,136 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
 (async () => {
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     await start();
+    if (process.env.XOPILOT_DESKTOP_FEATURES_ONLY) {
+        await openModelCatalog();
+        await evaluate("setTimeout(()=>document.querySelector('.model-images-api summary').click(),0);return true;");
+        await until("const details=document.querySelector('.model-images-api');return details?.open;", 'Форма Images API не открылась');
+        await check('Images API использует поля темы и отдельную подпись для каждого значения', `
+            const form=document.querySelector('.model-images-form');
+            const fields=[...form.querySelectorAll('label.field')];
+            return fields.length===3&&getComputedStyle(form).display==='grid'
+                && fields.every(field=>field.querySelector('input').getBoundingClientRect().top>field.getBoundingClientRect().top);
+        `);
+        await input('.model-images-form input[type=url]', 'https://images.example.com/v1');
+        await input('.model-images-form input:not([type])', 'image-test');
+        await input('.model-images-form input[type=password]', 'fixture-key');
+        await click('Сохранить и включить');
+        await until("return document.querySelector('.model-images-api [role=status]')?.textContent.includes('image-test');", 'Режим Images API не включился');
+        await click('Выключить и удалить ключ');
+        await until("return document.querySelector('.model-images-api summary small')?.textContent==='Выключена';", 'Режим Images API не выключился');
+        await click('Подключить API');
+        await input('.dialog input[placeholder="https://example.com/v1"]', `http://127.0.0.1:${server.address().port}/v1`);
+        await input('.dialog input[placeholder="Идентификатор из каталога провайдера"]', 'interface-test');
+        await click('Сохранить модель');
+        await until("return document.querySelector('.dialog [role=status]')?.textContent==='Настройки модели сохранены';", 'Подключение не сохранилось');
+        await close(); await close();
+        await check('Текстовая модель не предлагает генерацию изображений', `return ![...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Создать изображение');`);
+        await input('#chat-prompt', 'Desktop PNG и медиа'); await click('Отправить сообщение');
+        await until("return !!document.querySelector('.message.assistant');", 'Нет ответа с PNG');
+        await check('Встроенное медиа не загружается само; YouTube остаётся ссылкой', `
+            const player=document.querySelector('.chat-media audio');
+            return !!player && player.paused && !player.autoplay && !player.getAttribute('src')
+                && document.querySelectorAll('.chat-media').length===1;
+        `);
+        await click('Загрузить HTTPS-медиа');
+        await until(`return !!document.querySelector('.chat-media [role="alert"]')?.textContent.trim();`, 'Недоступный HTTPS-источник не показал ошибку');
+        await wait(600); await stop(); await start();
+        await check('PNG провайдера сохранился после перезапуска', "return !!document.querySelector('.generated-image');");
+        await click('Предпросмотр PNG');
+        await until("const img=document.querySelector('.generated-image img');return !!img && img.complete && img.naturalWidth>0;", 'PNG не открылся');
+                await click('Открыть в полном размере');
+                await until("const img=document.querySelector('.generated-image img');return !!img && img.complete && img.naturalWidth===1;", 'PNG не открылся в исходном размере');
+        const folder = path.join(root, 'pc-fixture');
+        fs.mkdirSync(folder); fs.writeFileSync(path.join(folder, 'visible-fixture.txt'), 'fixture');
+        await click('Управление ПК');
+        await check('Действие выбора папки выровнено с полем пути', `
+            const picker=document.querySelector('.pc-session-picker');
+            const field=picker.querySelector('input').getBoundingClientRect();
+            const button=picker.querySelector('button').getBoundingClientRect();
+            return Math.abs(field.top-button.top)<1&&field.right<=button.left;
+        `);
+        await input('input[aria-label="Папка для управления ПК"]', folder);
+        await click('Разрешить команды на 5 минут');
+        await until(`return !!document.querySelector('.pc-session[data-active="true"]');`, 'Не выданы права сессии');
+        await input('#chat-prompt', 'PC разрешённое действие'); await click('Отправить сообщение');
+        await until(`return document.querySelector('.pc-session pre')?.textContent.includes('visible-fixture.txt')===true;`, 'Нет вывода разрешённой команды');
+        await check('Команда прошла без повторного подтверждения', 'return !document.querySelector("[role=alertdialog]");');
+        await input('#chat-prompt', 'PC запрещённое действие'); await click('Отправить сообщение');
+        await until(`return document.querySelector('.pc-session pre')?.textContent.includes('Отклонено:')===true;`, 'Запрещённое действие не отклонено');
+        await check('Запрещённая команда не изменила выданные права и папку', `return document.querySelector('.pc-session').dataset.active==='true';`);
+        assert.equal(fs.readFileSync(path.join(folder, 'visible-fixture.txt'), 'utf8'), 'fixture');
+        const beforeStop = await evaluate(`return document.querySelector('.pc-session pre').textContent.split('Начато:').length;`);
+        await input('#chat-prompt', 'PC запоздалый вызов'); await click('Отправить сообщение');
+        await click('Стоп: управление ПК'); await wait(2200);
+        await check('Стоп отзывает права и поздний ответ модели не выполняет действие', `
+            const session=document.querySelector('.pc-session');
+            const log=session.querySelector('pre').textContent;
+            return session.dataset.active==='false' && log.includes('Права отозваны') && log.split('Начато:').length===${beforeStop};
+        `);
+        console.log(`${results.length} проверок новых функций. Артефакты: ${root}`);
+        return;
+    }
+    if (process.env.XOPILOT_SNIPPETS_ONLY) {
+        await openModelCatalog(); await click('Подключить API');
+        await input('.dialog input[placeholder="https://example.com/v1"]', `http://127.0.0.1:${server.address().port}/v1`);
+        await input('.dialog input[placeholder="Идентификатор из каталога провайдера"]', 'interface-test');
+        await click('Сохранить модель'); await close(); await close();
+        await click('Режим агента'); await click('Чат без инструментов');
+        await input('#chat-prompt', 'Проверка редактируемого кода'); await click('Отправить сообщение');
+        await until("return document.querySelectorAll('.chat-code-card').length===2;", 'Блоки не появились');
+        await check('Неподдерживаемый Python не запускается', "const python=[...document.querySelectorAll('.chat-code-card')].find(x=>x.querySelector('.chat-code-language').textContent==='python');return python.querySelector('button').disabled && python.innerText.includes('нельзя запускать');");
+        const rhai = "[...document.querySelectorAll('.chat-code-card')].find(x=>x.querySelector('.chat-code-language').textContent==='rhai' && x.closest('.message-bubble').innerText.includes('Пример:'))";
+        await until(`return !${rhai}.querySelector('button').disabled;`, 'Rhai не активировался');
+        const within = async (text) => {
+            await evaluate(`const card=${rhai};const button=[...card.querySelectorAll('button')].find(x=>x.textContent.trim()===${JSON.stringify(text)} || x.getAttribute('aria-label')===${JSON.stringify(text)});if(!button||button.disabled)throw Error('Кнопка недоступна: '+${JSON.stringify(text)});setTimeout(()=>button.click(),0);return true;`);
+            await wait(120);
+        };
+        await within('Редактировать код');
+        await input('.chat-code-input', 'print(42);');
+        await check('При несохранённых правках нельзя запустить старую версию', `const card=${rhai};return card.querySelector('.chat-code-actions button').disabled&&card.innerText.includes('Сохранить и запустить');`);
+        await evaluate("setTimeout(()=>document.querySelector('.chat-code-input').dispatchEvent(new KeyboardEvent('keydown',{key:'s',code:'KeyS',ctrlKey:true,bubbles:true,cancelable:true})),0);return true;");
+        await until(`return ${rhai}.querySelector('.chat-code-bar small')?.textContent==='Версия 1';`, 'Ctrl+S не сохранил код');
+        await within('Закрыть редактор'); await within('▶ Запустить');
+        await until(`return ${rhai}.querySelector('.chat-code-result pre')?.textContent.trim()==='42';`, 'Из чата запустилась не сохранённая версия');
+        await within('Скачать код');
+        await input('input[aria-label="Имя файла кода"]', 'edited.rhai'); await within('Сохранить файл');
+        assert.equal(fs.readFileSync(path.join(root, 'data', 'exports', 'edited.rhai'), 'utf8'), 'print(42);');
+        const beforeContext = requests.length;
+        await input('#chat-prompt', 'Как изменился код?'); await click('Отправить сообщение');
+        await until("return document.querySelectorAll('.message.assistant').length>=2 && !document.querySelector('button[title=\"Остановить ответ\"]');", 'Вопрос о правке не обработан');
+        const outgoing = requests.slice(beforeContext).flatMap(request=>request.messages).find(message=>message.role==='user' && String(message.content).startsWith('Как изменился код?'));
+        assert(outgoing, 'Нет запроса о правке');
+        const versions = JSON.parse(outgoing.content.split('актуальная версия пользователя:\n')[1]);
+        assert.equal(versions[0].assistant_original, 'print(7);\n');
+        assert.equal(versions[0].user_saved_version, 'print(42);');
+        console.log('✓ В запрос ИИ попали исходник и сохранённая правка');
+        await wait(600); await stop(); await start();
+        await until(`return ${rhai}?.querySelector('.chat-code-source')?.textContent.includes('42');`, 'Версия не пережила перезапуск');
+        await within('Редактировать код'); await input('.chat-code-input', 'let x = 1;\nthrow "ошибка";'); await within('Сохранить и запустить');
+        await until(`return ${rhai}.innerText.includes('К строке ошибки · 2');`, 'Нет строки ошибки');
+        await within('К строке ошибки · 2');
+        await check('Переход выделяет строку ошибки в редакторе', "const field=document.querySelector('.chat-code-input');return field.value.slice(field.selectionStart,field.selectionEnd)==='throw \"ошибка\";';");
+        await input('.chat-code-input', 'print(88);');
+        await check('Старая ошибка не указывает строку новой версии', `const card=${rhai};return card.innerText.includes('результат предыдущей версии') && !card.innerText.includes('К строке ошибки');`);
+        await within('Закрыть редактор'); await within('Отбросить правки');
+        await until(`return !${rhai}.querySelector('.chat-code-input');`, 'Правки не отменились');
+        await within('Редактировать код'); await within('Исправить с ИИ');
+        await until("return document.querySelector('#chat-prompt').value.startsWith('Исправь блок кода Xopilot');", 'Черновик исправления не появился');
+        await click('Отправить сообщение');
+        await until(`return ${rhai}.innerText.includes('ИИ предложил новую версию');`, 'Предложение не связано с исходным блоком');
+        await within('Посмотреть правку ИИ');
+        await check('Предложение показывает diff без перезаписи', `const card=${rhai};return card.querySelector('.code-diff-add').textContent.includes('99') && card.querySelector('.chat-code-input').value.includes('throw');`);
+        if (windowId) {
+            resize(390); await wait(350);
+            await check('Редактор кода помещается в узком окне', `const card=${rhai};return card.getBoundingClientRect().right<=innerWidth && card.scrollWidth<=card.clientWidth+1;`);
+        }
+        console.log('Проверки кодовых блоков пройдены. Артефакты: ' + root);
+        return;
+    }
     if (process.env.XOPILOT_MODEL_CATALOG_ONLY) {
         await click('Выбор модели');
+        await check('Кнопка модели открывает список с поиском без модального окна', "return !!document.querySelector('#composer-model-menu input') && !document.querySelector('.modal-backdrop') && document.activeElement?.id==='quick-model-search';");
+        await click('Каталог моделей');
         const modelNames = "[...document.querySelectorAll('.model-library-list .catalog-copy strong')].map(node=>node.textContent)";
         await input('#model-search', 'E2B');
         await check('Поиск модели не учитывает регистр', `return ${modelNames}.join('')==='Gemma4-e2b';`);
@@ -198,14 +348,29 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
         await click('Выбрать');
         await until("return document.querySelector('.model-api-card .button.primary')?.textContent==='Выбрана';", 'Сохранённая модель не выбрана');
         await close(); await wait(600); await stop(); await start();
-        await click('Выбор модели'); await click('API');
+        await openModelCatalog(); await click('API');
         await until("return document.querySelectorAll('.model-api-card').length===2;", 'Сохранённые модели не восстановились');
         await check('После перезапуска сохраняется список и активный API', "return [...document.querySelectorAll('.model-api-card')].some(card=>card.innerText.includes('Beta API')&&card.querySelector('.button.primary').textContent==='Выбрана');");
         if (windowId) {
             resize(390); await wait(350);
             await check('Каталог моделей помещается в узком окне', "return [...document.querySelectorAll('.model-library-toolbar,.model-card')].every(node=>node.scrollWidth<=node.clientWidth+1&&node.getBoundingClientRect().right<=innerWidth);");
         }
-        console.log(`${results.length} проверок каталога пройдено. Артефакты: ${root}`);
+        await close();
+        await input('#chat-prompt', 'Черновик при смене модели');
+        await click('Выбор модели');
+        await until("return document.querySelector('.quick-model-option[aria-pressed=true] strong')?.textContent==='Beta API';", 'Активная модель не выделилась');
+        await check('Активная модель отображается на кнопке и подсвечена в списке', "return document.querySelector('#composer-model-trigger .model-name').textContent==='Beta API' && !!document.querySelector('.quick-model-option[aria-pressed=true] > .material-icons');");
+        await input('#quick-model-search', 'Google');
+        await check('Выпадающий поиск фильтрует готовые модели по провайдеру', "const buttons=document.querySelectorAll('.quick-model-option');return buttons.length===1 && buttons[0].querySelector('strong').textContent==='Alpha API';");
+        await click('Alpha API');
+        await until("return !document.querySelector('#composer-model-menu') && document.querySelector('#composer-model-trigger .model-name').textContent==='Alpha API';", 'Название модели не обновилось');
+        await check('Выбор модели не сбрасывает черновик', "return document.querySelector('#chat-prompt').value==='Черновик при смене модели';");
+        await click('Выбор модели');
+        await until("return document.querySelector('.quick-model-option[aria-pressed=true] strong')?.textContent==='Alpha API';", 'Новая активная модель не выделилась');
+        await check('Список моделей остаётся внутри видимой области', "const r=document.querySelector('#composer-model-menu').getBoundingClientRect();return r.left>=0 && r.right<=innerWidth && r.top>=0 && r.bottom<=innerHeight;");
+        await evaluate("setTimeout(()=>document.querySelector('#quick-model-search').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true})),0);return true;");
+        await until("return !document.querySelector('#composer-model-menu') && document.activeElement?.id==='composer-model-trigger';", 'Escape не вернул фокус кнопке модели');
+        console.log(`${results.length} проверок каталога и быстрого выбора пройдено. Артефакты: ${root}`);
         return;
     }
     if (process.env.XOPILOT_MEMORY_UI_ONLY) {
@@ -292,19 +457,95 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
         return;
     }
     if (process.env.XOPILOT_CHAT_CONTROLS_ONLY) {
-        await click('Выбор модели'); await click('Подключить API');
+        await openModelCatalog(); await click('Подключить API');
         await input('.dialog input[placeholder="https://example.com/v1"]', `http://127.0.0.1:${server.address().port}/v1`);
         await input('.dialog input[placeholder="Идентификатор из каталога провайдера"]', 'interface-test');
-        await click('Сохранить модель'); await close(); await close();
+        await click('Сохранить модель');
+        await until("return document.querySelector('.dialog [role=status]')?.textContent==='Настройки модели сохранены';", 'Подключение не сохранилось');
+        await close(); await close();
         await input('#chat-prompt', 'Проверка действий чата'); await click('Отправить сообщение');
         await until("return !!document.querySelector('.message.assistant') && !document.querySelector('button[title=\"Остановить ответ\"]');", 'Чат не получил ответ');
         await checkChatControls();
         await require('./check-ui-features.cjs').chatMenu({evaluate,wait,click,check,resize});
+        const beforeEdit = requests.length;
+        if (windowId) { resize(390); await wait(350); }
+        const originalBubbleWidth = await evaluate("return document.querySelector('.message.user .message-bubble').offsetWidth;");
+        await click('Изменить сообщение');
+        await check('Текст редактируется на месте: без внутренней рамки и с прежним размером пузыря', `
+            const field=document.querySelector('.message.user .message-bubble .message-edit-field');
+            const bubble=field?.closest('.message-bubble');
+            return !!field && field===document.activeElement && !document.querySelector('.modal-backdrop')
+                && !bubble.querySelector('.message-edit-actions') && !!bubble.parentElement.querySelector('.message-edit-actions')
+                && parseFloat(getComputedStyle(field).borderWidth)===0 && Math.abs(bubble.offsetWidth-${originalBubbleWidth})<8
+                && field.offsetHeight<35 && field.getBoundingClientRect().right<=innerWidth;
+        `);
+        await input('.message-edit-field', 'Не сохранять'); await click('Отмена');
+        await check('Отмена возвращает исходный текст сообщения', "return document.querySelector('.message.user .message-bubble').innerText==='Проверка действий чата';");
+        await click('Изменить сообщение'); await input('.message-edit-field', 'Сохранённая правка'); await click('Сохранить');
+        await until("return document.querySelector('.message.user .message-bubble')?.innerText==='Сохранённая правка';", 'Правка не сохранилась');
+        await check('Сохранение не убирает следующий ответ', "return !!document.querySelector('.message.assistant') && !document.querySelector('.message-edit-field');");
+        assert.equal(requests.length, beforeEdit, 'Сохранение не должно запускать новый запрос');
+        await wait(600); await stop(); await start();
+        await check('Правка сообщения переживает перезапуск', "return document.querySelector('.message.user .message-bubble')?.innerText==='Сохранённая правка' && !!document.querySelector('.message.assistant');");
+        const beforeBranch = requests.length;
+        await click('Live — голосовой разговор');
+        await check('Live открывается без захвата, панель и все кнопки помещаются в окне', `
+            const panel=document.querySelector('.live-panel');
+            return panel?.querySelector('video').hidden && panel.querySelector('video').srcObject===null
+                && panel.querySelector('.live-stage').textContent==='Микрофон выключен'
+                && !!panel.querySelector('[data-live-source="camera"]') && !!panel.querySelector('[data-live-source="screen"]')
+                && [...panel.querySelectorAll('button')].every(button=>button.getBoundingClientRect().right<=innerWidth);
+        `);
+        const captureAvailability = await evaluate(`return {
+            camera: typeof navigator.mediaDevices?.getUserMedia === 'function',
+            screen: typeof navigator.mediaDevices?.getDisplayMedia === 'function',
+        };`);
+        await check('Кнопки захвата отражают возможности этой версии WebKit', `
+            const camera=document.querySelector('[data-live-source="camera"]');
+            const screen=document.querySelector('[data-live-source="screen"]');
+            return !!camera && !!screen && camera.disabled===${!captureAvailability.camera}
+                && screen.disabled===${!captureAvailability.screen};
+        `);
+        console.log(`API захвата в WebKit: камера — ${captureAvailability.camera ? 'есть' : 'нет'}, экран — ${captureAvailability.screen ? 'есть' : 'нет'}`);
+        await check('Live заменяет строку ввода и включает субтитры по умолчанию', `
+            return getComputedStyle(document.getElementById('chat-prompt')).display==='none'
+                && !!document.querySelector('.live-captions') && document.querySelector('.live-tool[aria-label="Субтитры"]').getAttribute('aria-pressed')==='true';
+        `);
+        await click('Субтитры');
+        await check('Субтитры можно скрыть', "return !document.querySelector('.live-captions');");
+        await click('Субтитры'); await click('Голос');
+        await check('Голос в Live можно выключить без запуска микрофона', `
+            return document.querySelector('.live-tool[aria-label="Голос"]').getAttribute('aria-pressed')==='false'
+                && document.querySelector('.live-stage').textContent==='Микрофон выключен' && !!document.querySelector('.live-captions');
+        `);
+        await evaluate(`const button=document.querySelector('.message.user .message-action-menu > button');button.scrollIntoView({block:'nearest'});setTimeout(()=>button.click(),0);return true;`);
+        await click('Создать ветку отсюда');
+        await until('return !document.querySelector(".message.assistant");', 'Ветка с одной пользовательской репликой не открылась');
+        await until('return !document.querySelector(".live-panel");', 'Live остался открыт после смены чата');
+        await check('Ветка копирует выбранную реплику без следующего ответа и закрывает Live', "return document.querySelector('.message.user .message-bubble')?.innerText==='Сохранённая правка' && document.body.innerText.includes('Ветка №');");
+        assert.equal(requests.length, beforeBranch, 'Ветка и открытие Live не должны запускать запрос');
+        await input('#chat-prompt', 'Проверка кода\n\n```rhai\nlet value = 42;\n```');
+        await check('Черновик ветки принимает многострочный текст', "return document.querySelector('#chat-prompt')?.value.includes('```rhai');");
+        await click('Отправить сообщение');
+        await until('return !!document.querySelector(".message.assistant") && !document.querySelector(\'button[title="Остановить ответ"]\');', 'Ветка не получила ответ');
+        await check('Код в пользовательской реплике форматируется, контекст и скорость видны', `
+            const code=document.querySelector('.message.user pre code');
+            const metrics=document.querySelector('.composer-generation-metrics');
+            return !!code && code.textContent.includes('let value = 42;') && !code.textContent.includes(String.fromCharCode(96).repeat(3))
+                && !!metrics && metrics.textContent.includes('ток.') && metrics.textContent.includes('ток/с');
+        `);
+        await evaluate("const summary=document.querySelector('.composer-generation-metrics summary');setTimeout(()=>summary.click(),0);return true;");
+        await check('Контекстное окно показывает размер и заполнение из данных провайдера', `
+            const metrics=document.querySelector('.composer-generation-metrics');
+            const meter=metrics?.querySelector('progress');
+            return !!meter && metrics.open && meter.value===128 && meter.max===8192
+                && metrics.querySelector('summary').innerText.includes('12,5 ток/с');
+        `);
         console.log(`${results.length} проверок действий чата пройдено. Артефакты: ${root}`);
         return;
     }
     if (process.env.XOPILOT_CHAT_TEST_ONLY) {
-        await click('Выбор модели'); await click('Подключить API');
+        await openModelCatalog(); await click('Подключить API');
         await input('.dialog input[placeholder="https://example.com/v1"]', `http://127.0.0.1:${server.address().port}/v1`);
         await input('.dialog input[placeholder="Идентификатор из каталога провайдера"]', 'interface-test');
         await click('Сохранить модель'); await close(); await close();
@@ -437,7 +678,7 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
     await check('Шаблон редактируется без создания дубликата', "return document.querySelectorAll('.dialog .list .section').length === 1 && document.querySelector('.dialog .list').innerText.includes('Исправленный шаблон');");
     await click('Вставить в сообщение');
     await check('Шаблон дополняет черновик без отправки', `return document.querySelector('#chat-prompt').value === ${JSON.stringify('Черновик первого чата\n\nИсправленный шаблон')};`);
-    await click('Выбор модели'); await click('Подключить API');
+    await openModelCatalog(); await click('Подключить API');
     await input('.dialog input[type=password]', 'test-key-only'); await click('OpenRouter');
     await check('Смена провайдера очищает прежний ключ', "return document.querySelector('.dialog input[type=password]').value === '';");
     await close(); await click('Остаться');

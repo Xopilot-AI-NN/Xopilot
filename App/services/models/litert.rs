@@ -10,10 +10,12 @@ use std::{
     path::{Path, PathBuf},
     ptr,
     sync::{Mutex, OnceLock},
+    time::{Duration, Instant},
 };
 use tokio_util::sync::CancellationToken;
 static ENGINE_LOADS: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
+pub(crate) const CONTEXT_LIMIT: u64 = 4096;
 type Handle = *mut c_void;
 type Callback = unsafe extern "C" fn(Handle, *const c_void);
 
@@ -262,7 +264,10 @@ impl Engine {
             api.settings_delete,
         )?;
         api.check(unsafe {
-            (api.tokens)(settings.pointer, 4096)
+            (api.tokens)(
+                settings.pointer,
+                CONTEXT_LIMIT as c_int,
+            )
         })?;
         let threads = std::thread::available_parallelism()
             .map(|n| n.get().min(6) as i32)
@@ -315,7 +320,7 @@ impl Engine {
         token: CancellationToken,
         updates: tokio::sync::mpsc::UnboundedSender<String>,
         output_limit: i32,
-    ) -> Result<String> {
+    ) -> Result<(String, Duration)> {
         ensure!(!token.is_cancelled(), "Запрос отменён");
         ensure!(
             !messages.is_empty(),
@@ -425,6 +430,7 @@ impl Engine {
         let message = merge_new_messages(new_messages)?;
         let message =
             CString::new(serde_json::to_string(&message)?)?;
+        let started = Instant::now();
         let result = stream_reply(
             &self.api,
             cache.pointer,
@@ -432,6 +438,7 @@ impl Engine {
             token,
             updates,
         );
+        let elapsed = started.elapsed();
         match result {
             Ok(answer) => {
                 let cache = self.cached.as_mut().unwrap();
@@ -440,19 +447,20 @@ impl Engine {
                     .history
                     .push(serde_json::json!({"role":"assistant","content":answer}));
                 let mut tokens = 0;
-                let _ = unsafe {
+                let status = unsafe {
                     (self.api.token_count)(
                         cache.pointer,
                         &mut tokens,
                     )
                 };
-                self.statistics.tokens = tokens;
+                self.statistics.tokens =
+                    if status == 0 { tokens } else { 0 };
                 if reusable {
                     self.statistics.reused += 1;
                 } else {
                     self.statistics.rebuilt += 1;
                 }
-                Ok(answer)
+                Ok((answer, elapsed))
             }
             Err(error) => {
                 self.clear_context();
@@ -746,6 +754,25 @@ pub fn generate(
     updates: tokio::sync::mpsc::UnboundedSender<String>,
     output_limit: i32,
 ) -> Result<String> {
+    generate_measured(
+        path,
+        backend,
+        messages,
+        token,
+        updates,
+        output_limit,
+    )
+    .map(|(answer, _, _)| answer)
+}
+
+pub(crate) fn generate_measured(
+    path: PathBuf,
+    backend: String,
+    messages: Vec<Value>,
+    token: CancellationToken,
+    updates: tokio::sync::mpsc::UnboundedSender<String>,
+    output_limit: i32,
+) -> Result<(String, Option<u64>, Duration)> {
     ensure!(!token.is_cancelled(), "Запрос отменён");
     let mut engine = ENGINE
         .get_or_init(|| Mutex::new(None))
@@ -759,12 +786,16 @@ pub fn generate(
         *engine = None;
         *engine = Some(Engine::open(&path, &backend)?);
     }
-    engine.as_mut().unwrap().reply(
+    let engine = engine.as_mut().unwrap();
+    let (answer, elapsed) = engine.reply(
         messages,
         token,
         updates,
         output_limit,
-    )
+    )?;
+    // Read under the same lock as generation: another request may replace the conversation.
+    let tokens = engine.statistics.tokens as u64;
+    Ok((answer, (tokens > 0).then_some(tokens), elapsed))
 }
 
 #[cfg(test)]

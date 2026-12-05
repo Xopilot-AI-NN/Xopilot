@@ -10,17 +10,35 @@ use dioxus::prelude::*;
 
 /// Очищает отрисованный Markdown от скриптов, опасных ссылок и внешних изображений.
 pub fn markdown_html(text: &str) -> String {
+    render_markdown(text, false)
+}
+
+fn render_markdown(
+    text: &str,
+    preserve_line_breaks: bool,
+) -> String {
+    use pulldown_cmark::{Event, Parser, html};
+
+    let events = Parser::new_ext(
+        text,
+        services::code_blocks::MARKDOWN_OPTIONS,
+    )
+    .filter_map(|event| match event {
+        Event::Html(_) | Event::InlineHtml(_) => None,
+        Event::SoftBreak if preserve_line_breaks => {
+            Some(Event::HardBreak)
+        }
+        other => Some(other),
+    });
     let mut html = String::new();
-    pulldown_cmark::html::push_html(
-        &mut html,
-        pulldown_cmark::Parser::new_ext(
-            text,
-            pulldown_cmark::Options::ENABLE_TABLES | pulldown_cmark::Options::ENABLE_STRIKETHROUGH,
-        ),
-    );
+    html::push_html(&mut html, events);
     // Удалённые картинки не подгружаем автоматически из ответа провайдера.
     ammonia::Builder::default()
-        .rm_tags(&["img"])
+        .rm_tags(&[
+            "img", "audio", "video", "source", "track",
+            "iframe",
+        ])
+        .url_relative(ammonia::UrlRelative::Deny)
         .clean(&html)
         .to_string()
 }
@@ -62,19 +80,118 @@ pub fn build_message(message: StoredMessage) -> Element {
     let mut state = state;
     let mut actions = use_signal(|| false);
     let mut editing = use_signal(|| false);
-    let mut text = use_signal(|| message.content.clone());
+    let mut text = use_signal(String::new);
+    let mut original = use_signal(String::new);
+    let mut saving = use_signal(|| false);
     let mut deleting = use_signal(|| false);
     let id = message.id;
     let active = state.read().active;
     let busy = state.read().busy;
+    let locked = busy || state.read().changing_chat;
+    let can_branch = {
+        let value = state.read();
+        active.is_some()
+            && !locked
+            && !value.writing_workspace
+            && !value.live_active
+            && !value.uploading
+            && !value.unsaved
+            && value.message_queue.is_empty()
+    };
     let user = message.role == "user";
+    #[cfg(all(target_os = "linux", feature = "desktop"))]
+    let media = super::chat_media::cards(
+        matches!(message.role.as_str(), "ai" | "assistant")
+            .then_some(message.content.as_str()),
+        &message.attachments,
+    );
+    #[cfg(not(all(
+        target_os = "linux",
+        feature = "desktop"
+    )))]
+    let media = if message.attachments.iter().any(
+        |(name, _)| {
+            std::path::Path::new(name)
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| {
+                    matches!(
+                        ext.to_ascii_lowercase().as_str(),
+                        "mp3"
+                            | "wav"
+                            | "ogg"
+                            | "oga"
+                            | "opus"
+                            | "flac"
+                            | "m4a"
+                            | "mp4"
+                            | "m4v"
+                            | "webm"
+                    )
+                })
+        },
+    ) {
+        rsx! { small { class: "notice", "Встроенный плеер доступен только на Linux Desktop." } }
+    } else {
+        rsx! {}
+    };
     let marked = state.read().bookmarks.contains(&id);
     let copy_text = message.content.clone();
+    let begin_edit = EventHandler::new({
+        let saved = message.content.clone();
+        move |()| {
+            if locked || *editing.peek() {
+                return;
+            }
+            actions.set(false);
+            deleting.set(false);
+            original.set(saved.clone());
+            text.set(saved.clone());
+            editing.set(true);
+        }
+    });
+    let cancel_edit = EventHandler::new(move |()| {
+        if !*saving.peek() {
+            editing.set(false);
+        }
+    });
+    let save_edit = EventHandler::new(move |()| {
+        if *saving.peek()
+            || locked
+            || *text.peek() == *original.peek()
+        {
+            return;
+        }
+        let content = text.peek().clone();
+        let expected = original.peek().clone();
+        saving.set(true);
+        spawn(async move {
+            let result = async {
+                let _change = state::ChatChange::begin(state)?;
+                let chat = active.ok_or_else(|| anyhow::anyhow!("Чат не выбран"))?;
+                let store = state::store(state)?;
+                let content = services::runtime::blocking(move || {
+                    let updated = store.with(|db| Ok(db.update_message_if_current(chat, id, &expected, &content)?))?;
+                    anyhow::ensure!(updated, "Сообщение уже изменено или удалено. Ваш текст оставлен в редакторе.");
+                    Ok(content)
+                }).await?;
+                let mut app = state.write();
+                if app.active == Some(chat) && let Some(message) = app.messages.iter_mut().find(|item| item.id == id) {
+                    message.content = content;
+                    app.history_revision = app.history_revision.wrapping_add(1);
+                }
+                editing.set(false);
+                Ok(())
+            }.await;
+            saving.set(false);
+            state::report(state, result);
+        });
+    });
     rsx! {
         article {
             class: if user { "message user" } else { "message assistant" },
             div {
-                class: "message-bubble",
+                class: if *editing.read() { "message-bubble is-editing" } else { "message-bubble" },
                 if let Some(original) = message.reply_to_id() {
                     button {
                         class: "reply-preview",
@@ -90,76 +207,88 @@ pub fn build_message(message: StoredMessage) -> Element {
                     }
                 }
                 if *editing.read() {
-                    textarea {
-                        class: "editor",
-                        "aria-label": "Текст сообщения",
-                        value: "{text}",
-                        oninput: move |e| text.set(e.value()),
-                    }
-                    div {
-                        class: "row",
-                        button {
-                            class: "button",
-                            onclick: move |_| {
-                                spawn(async move {
-                                    let result = async {
-                                        let _change = state::ChatChange::begin(state)?;
-                                        let store = state::store(state)?;
-                                        let content = text.read().clone();
-                                        services::runtime::background(async move {
-                                                store
-                                                    .run(move |db| {
-                                                        db.update_message(id, &content)?;
-                                                        Ok(())
-                                                    })
-                                                    .await
-                                            })
-                                            .await?;
-                                        state::refresh(state, active).await?;
-                                        editing.set(false);
-                                        Ok(())
-                                    }
-                                        .await;
-                                    state::report(state, result);
-                                });
+                    div { class: "message-edit-surface",
+                        span { class: "message-edit-measure", "aria-hidden": "true", "{text}\u{200b}" }
+                        textarea {
+                            class: "message-edit-field",
+                            "aria-label": "Текст сообщения",
+                            rows: 1,
+                            value: "{text}",
+                            disabled: *saving.read(),
+                            onmounted: move |event| async move { let _ = event.data().set_focus(true).await; },
+                            oninput: move |e| text.set(e.value()),
+                            onkeydown: move |event| {
+                                if event.is_composing() { return; }
+                                if event.key() == Key::Escape {
+                                    event.stop_propagation();
+                                    cancel_edit.call(());
+                                } else if event.key() == Key::Enter && (event.modifiers().ctrl() || event.modifiers().meta()) {
+                                    event.prevent_default();
+                                    save_edit.call(());
+                                }
                             },
-                            "Сохранить"
-                        }
-                        button {
-                            class: "button",
-                            onclick: move |_| editing.set(false),
-                            "Отмена"
                         }
                     }
                 } else if user {
                     div {
-                        "{message.content}"
+                        class: "markdown",
+                        dangerous_inner_html: render_markdown(&message.content, true),
                     }
                 } else {
-                    div {
-                        class: "markdown",
-                        dangerous_inner_html: markdown_html(&message.content),
-                    }
+                    super::code_block::MessageMarkdown { message: id, chat: active, source: message.content.clone() }
+                }
+                if !*editing.read() {
+                    {media}
                 }
                 if !message.attachments.is_empty() {
                     div {
                         class: "files",
-                        for (name, _) in message.attachments {
-                            span {
-                                class: "attachment",
-                                icons::build_icon {
-                                    name: "description",
+                        for (name, path) in message.attachments {
+                            if services::api_chat::generated_images::is_generated(&path) {
+                                super::generated_image::GeneratedImage { path }
+                            } else {
+                                span {
+                                    class: "attachment",
+                                    icons::build_icon {
+                                        name: "description",
+                                    }
+                                    "{name}"
                                 }
-                                "{name}"
                             }
                         }
                     }
                 }
             }
-            div {
+            if *editing.read() {
+                div { class: "message-edit-actions",
+                    button {
+                        class: "button",
+                        disabled: *saving.read(),
+                        onclick: move |_| cancel_edit.call(()),
+                        "Отмена"
+                    }
+                    button {
+                        class: "button primary",
+                        disabled: locked || *saving.read() || *text.read() == *original.read(),
+                        onclick: move |_| save_edit.call(()),
+                        if *saving.read() { "Сохранение…" } else { "Сохранить" }
+                    }
+                }
+            } else {
+              div {
                 class: "message-footer",
                 if !user {
                     crate::app::chat::composer::live::build_speech_button {text:message.content.clone()}
+                } else {
+                    button {
+                        class: "message-action message-edit-trigger",
+                        title: "Изменить сообщение",
+                        "aria-label": "Изменить сообщение",
+                        "aria-expanded": *editing.read(),
+                        disabled: locked || *editing.read(),
+                        onclick: move |_| begin_edit.call(()),
+                        icons::build_icon { name: "edit" }
+                    }
                 }
                 button {
                     class: "message-action",
@@ -228,6 +357,21 @@ pub fn build_message(message: StoredMessage) -> Element {
                             }
                             button {
                                 class: "popup-item",
+                                disabled: !can_branch,
+                                onclick: move |_| {
+                                    actions.set(false);
+                                    if let Some(chat) = active {
+                                        spawn(async move {
+                                            let result = state::branch_chat(state, chat, id).await;
+                                            state::report(state, result);
+                                        });
+                                    }
+                                },
+                                icons::build_icon { name: "add_comment_outlined" }
+                                "Создать ветку отсюда"
+                            }
+                            button {
+                                class: "popup-item",
                                 onclick: move |_| {
                                     actions.set(false);
                                     spawn(async move {
@@ -258,15 +402,8 @@ pub fn build_message(message: StoredMessage) -> Element {
                             }
                             button {
                                 class: "popup-item",
-                                disabled: busy,
-                                onclick: {
-                                    let saved = message.content.clone();
-                                    move |_| {
-                                        actions.set(false);
-                                        text.set(saved.clone());
-                                        editing.set(true);
-                                    }
-                                },
+                                disabled: locked || *editing.read(),
+                                onclick: move |_| begin_edit.call(()),
                                 icons::build_icon {
                                     name: "edit",
                                 }
@@ -302,6 +439,7 @@ pub fn build_message(message: StoredMessage) -> Element {
                         "Время ответа · {seconds:.1} с"
                     }
                 }
+              }
             }
             if *deleting.read() {
                 div {
@@ -347,16 +485,90 @@ pub fn build_message(message: StoredMessage) -> Element {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn user_messages_render_fences_without_code_cards() {
+        fn fixture() -> Element {
+            let ordinary = StoredMessage {
+                id: 1,
+                role: "user".into(),
+                content: "**Пример**\nВторая строка\n\n```rhai\nprint(7);\n```".into(),
+                quote: Some("Ранее обсуждали Rhai".into()),
+                reply_to: None,
+                attachments: Vec::new(),
+                created_at: 0,
+                elapsed_seconds: None,
+            };
+            let repair = StoredMessage {
+                id: 2,
+                content:
+                    services::code_blocks::repair_request(
+                        0,
+                        "rhai",
+                        "print(42);",
+                        None,
+                    ),
+                quote: None,
+                reply_to: Some(
+                    StoredMessage::reply_reference(
+                        ordinary.id,
+                    ),
+                ),
+                ..ordinary.clone()
+            };
+            use_context_provider(|| {
+                Signal::new(AppState {
+                    active: Some(1),
+                    messages: vec![
+                        ordinary.clone(),
+                        repair.clone(),
+                    ],
+                    ..AppState::default()
+                })
+            });
+            rsx! {
+                build_message { message: ordinary }
+                build_message { message: repair }
+            }
+        }
+
+        let mut dom = VirtualDom::new(fixture);
+        dom.rebuild_in_place();
+        let html = dioxus_ssr::render(&dom);
+        assert!(html.contains(
+            "<blockquote>Ранее обсуждали Rhai</blockquote>"
+        ));
+        assert!(
+            html.contains("Перейти к исходному сообщению")
+        );
+        assert!(html.contains(
+            "<strong>Пример</strong><br>\nВторая строка"
+        ));
+        assert!(
+            html.contains("Исправь блок кода Xopilot №1")
+        );
+        assert_eq!(html.matches("<pre><code").count(), 2);
+        for code in ["print(7);", "print(42);"] {
+            assert!(html.contains(&format!(
+                ">{code}\n</code></pre>"
+            )));
+        }
+        assert!(!html.contains("chat-code-card"));
+    }
+
     /// Проверяет очистку Markdown от исполнения кода и внешних картинок.
     #[test]
     fn markdown_cannot_run_scripts_or_load_tracking_images()
     {
-        let html = markdown_html(
-            "# Hello\n<script>alert(1)</script>\n<img src='https://tracker.test/pixel'>\n[x](javascript:alert(1))",
-        );
-        assert!(html.contains("<h1>"));
-        assert!(!html.contains("<script"));
-        assert!(!html.contains("<img"));
-        assert!(!html.contains("href=\"javascript:"));
+        let source = "# Hello\n<script>alert(1)</script>\n<img src='https://tracker.test/pixel'>\n[x](javascript:alert(1))";
+        for html in [
+            markdown_html(source),
+            render_markdown(source, true),
+        ] {
+            assert!(html.contains("<h1>"));
+            assert!(!html.contains("<script"));
+            assert!(!html.contains("<img"));
+            assert!(!html.contains("href=\"javascript:"));
+        }
     }
 }

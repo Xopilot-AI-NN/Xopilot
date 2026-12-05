@@ -15,6 +15,8 @@ mod dev_test;
 
 #[cfg(not(any(feature = "desktop", feature = "mobile")))]
 fn main() {
+    #[cfg(target_os = "linux")]
+    xopilot::services::snippet_runner::worker_entry();
     eprintln!(
         "Для запуска: cargo run -p xopilot --features desktop"
     );
@@ -23,6 +25,8 @@ fn main() {
 /// Настраивает платформенное окно и запускает Dioxus.
 #[cfg(any(feature = "desktop", feature = "mobile"))]
 fn main() {
+    #[cfg(target_os = "linux")]
+    xopilot::services::snippet_runner::worker_entry();
     xopilot::flow_trace::begin("Запуск Xopilot");
     tracing_subscriber::fmt()
         .with_env_filter(

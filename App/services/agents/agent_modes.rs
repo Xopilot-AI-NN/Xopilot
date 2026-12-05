@@ -591,11 +591,22 @@ async fn specialists(
 /// Подключаю выбранные проходы к настоящему циклу агента и его журналу.
 pub async fn run(
     config: Configuration,
-    mut messages: Vec<Value>,
+    messages: Vec<Value>,
     token: CancellationToken,
     updates: mpsc::UnboundedSender<String>,
     context: ContextData,
 ) -> Result<String> {
+    Ok(run_reply(config, messages, token, updates, context, false).await?.text)
+}
+
+pub(crate) async fn run_reply(
+    config: Configuration,
+    mut messages: Vec<Value>,
+    token: CancellationToken,
+    updates: mpsc::UnboundedSender<String>,
+    context: ContextData,
+    allow_inline: bool,
+) -> Result<super::api_chat::ChatReply> {
     let _lifetime = context.control.close_on_drop();
     let task = task_text(&messages);
     let effective_mode = if context.settings.enabled {
@@ -658,15 +669,9 @@ pub async fn run(
         add_material(&mut messages, note);
     }
     if context.settings.enabled {
-        agent::run(
-            config, messages, token, updates, context,
-        )
-        .await
+        agent::run(config, messages, token, updates, context).await.map(Into::into)
     } else {
-        agent::chat(
-            config, messages, token, updates, context,
-        )
-        .await
+        agent::chat_reply(config, messages, token, updates, context, allow_inline).await
     }
 }
 

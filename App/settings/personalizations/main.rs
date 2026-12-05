@@ -66,6 +66,16 @@ pub fn build_personalizations(
         state::report(state, result);
     });
     let theme = state.read().theme.clone();
+    #[cfg(all(
+        feature = "desktop",
+        not(target_os = "android")
+    ))]
+    let pets = rsx! { crate::app::settings::pet_settings::build_pet_settings {} };
+    #[cfg(not(all(
+        feature = "desktop",
+        not(target_os = "android")
+    )))]
+    let pets = rsx! { p { class:"notice", "Питомцы доступны в настольной версии Xopilot." } };
     rsx! {
         if memory_only {
             style { {include_str!("memory.css")} }
@@ -313,6 +323,12 @@ pub fn build_personalizations(
                     onclick: move |_| state::navigate(state, Screen::Model),
                     if state.read().model.is_empty() {"Выберите аудиомодель"}else{"{state.read().model}"}
                 }
+            }
+            self::build_preference_card {
+                icon: "auto_awesome",
+                title: "Питомцы",
+                description: "Выберите персонажа, добавьте свой атлас и настройте, где он будет жить.",
+                {pets}
             }
             self::build_preference_card {
                 icon: "record_voice_over",
