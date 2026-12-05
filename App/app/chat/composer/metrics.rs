@@ -85,7 +85,7 @@ pub(super) fn ComposerMetrics() -> Element {
             (label, format!("{source}: {limit} токенов"))
         } else {
             (
-                format!("{used} ток. · лимит неизвестен"),
+                format!("{used} ток."),
                 "Лимит контекстного окна неизвестен".into(),
             )
         };
@@ -111,17 +111,20 @@ pub(super) fn ComposerMetrics() -> Element {
         });
     rsx! {
         style { {include_str!("metrics.css")} }
-        details { class: "composer-generation-metrics",
+        details { class: "composer-generation-metrics themed-disclosure",
             summary {
-                span { title: "{context_title}", "{context_label}" }
-                if let Some((label, title)) = speed.as_ref() {
-                    span { title: "{title}", "{label}" }
+                span { "{context_label}" }
+                if let Some((label, _)) = speed.as_ref() {
+                    span { class: "composer-metric-speed", "{label}" }
                 }
             }
             div { class: "composer-metric-detail",
                 strong { "Контекстное окно" }
                 if let Some((used, max)) = occupancy {
-                    progress { "aria-label": "Заполнение контекстного окна", value: "{used}", max: "{max}" }
+                    crate::app::shared::progress::build_progress_bar {
+                        value: Some(used as f64 / max as f64),
+                        label: "Заполнение контекстного окна",
+                    }
                 }
                 p { "{context_title}." }
                 if let Some((_, explanation)) = speed {

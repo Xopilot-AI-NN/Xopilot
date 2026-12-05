@@ -11,7 +11,7 @@
 .chat-code-card .plain-icon { width: 34px; height: 34px; }
 .chat-code-hint { margin: 0; padding: 6px 9px; overflow-wrap: anywhere; }
 .chat-code-source, .chat-code-mirror, .chat-code-card textarea.chat-code-input, .chat-code-result pre, .chat-code-diff pre { margin: 0; padding: 8px; font: 13px/20px ui-monospace, monospace; tab-size: 4; }
-.chat-code-source { overflow: auto; max-height: 42dvh; }
+.chat-code-source { overflow: auto; max-height: 42dvh; background: var(--surface); }
 .chat-code-line { display: block; white-space: pre; }
 .chat-code-tokens { white-space: pre; }
 .chat-code-editor { padding: 8px; }
@@ -33,3 +33,7 @@
 .code-diff-del { color: var(--danger-ink); background: var(--danger-from); }
 .code-diff-add { background: var(--selection); }
 @media (pointer: coarse) { .chat-code-card .button, .chat-code-card .plain-icon { min-height: 44px; } }
+
+@media (max-width: 599px) {
+    .chat-code-actions { flex: 1 0 100%; margin-inline-start: 0; }
+}

@@ -42,8 +42,16 @@
     border-radius: 14px;
     background: var(--surface);
 }
-.model-images-api summary { cursor: pointer; }
-.model-images-api summary small { margin-inline-start: 10px; }
+.model-images-api > summary { min-height: 30px; }
+.model-images-title { flex: 1; min-width: 0; font-weight: 600; }
+.model-images-status {
+    padding: 3px 8px;
+    border-radius: 999px;
+    background: var(--raised);
+    color: var(--muted);
+    text-align: center;
+}
+.model-images-status[data-active=true] { color: var(--accent); }
 .model-images-api p { margin: 8px 0 0; overflow-wrap: anywhere; }
 .model-images-form {
     display: grid;

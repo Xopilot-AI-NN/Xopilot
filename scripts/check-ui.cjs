@@ -201,6 +201,7 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
             return fields.length===3&&getComputedStyle(form).display==='grid'
                 && fields.every(field=>field.querySelector('input').getBoundingClientRect().top>field.getBoundingClientRect().top);
         `);
+        screenshot('models-images-api');
         await input('.model-images-form input[type=url]', 'https://images.example.com/v1');
         await input('.model-images-form input:not([type])', 'image-test');
         await input('.model-images-form input[type=password]', 'fixture-key');
@@ -239,6 +240,7 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
             const button=picker.querySelector('button').getBoundingClientRect();
             return Math.abs(field.top-button.top)<1&&field.right<=button.left;
         `);
+        screenshot('pc-folder-access');
         await input('input[aria-label="Папка для управления ПК"]', folder);
         await click('Разрешить команды на 5 минут');
         await until(`return !!document.querySelector('.pc-session[data-active="true"]');`, 'Не выданы права сессии');
@@ -537,10 +539,12 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
         await evaluate("const summary=document.querySelector('.composer-generation-metrics summary');setTimeout(()=>summary.click(),0);return true;");
         await check('Контекстное окно показывает размер и заполнение из данных провайдера', `
             const metrics=document.querySelector('.composer-generation-metrics');
-            const meter=metrics?.querySelector('progress');
-            return !!meter && metrics.open && meter.value===128 && meter.max===8192
+            const meter=metrics?.querySelector('.progress-track[role=progressbar]');
+            return !!meter && metrics.open && Number(meter.getAttribute('aria-valuenow'))===128/8192*100
+                && getComputedStyle(metrics.querySelector('summary')).listStyleType==='none'
                 && metrics.querySelector('summary').innerText.includes('12,5 ток/с');
         `);
+        screenshot('composer-context');
         console.log(`${results.length} проверок действий чата пройдено. Артефакты: ${root}`);
         return;
     }

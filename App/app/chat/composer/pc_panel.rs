@@ -153,7 +153,8 @@ pub(super) fn PcPanel() -> Element {
                     }
                     if !error.read().is_empty() { p { role:"alert", "{error}" } }
                     if !log.read().is_empty() {
-                        details { open: true, summary { "Локальный журнал действий" }
+                        details { class: "themed-disclosure pc-session-journal", open: true,
+                            summary { "Локальный журнал действий" }
                             pre { "{journal}" }
                         }
                     }

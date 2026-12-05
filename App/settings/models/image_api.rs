@@ -48,12 +48,17 @@ pub(super) fn ImageApiSettings(locked: bool) -> Element {
     let mut key = use_signal(String::new);
     let editable = !locked && state.read().store.is_some();
     rsx! {
-        details { class: "model-images-api",
+        details { class: "model-images-api themed-disclosure",
             summary {
-                "Генерация изображений через Images API"
+                span { class: "model-images-title", "Генерация изображений" }
                 small {
-                    class: "notice",
-                    if matches!(&*target.read(), Ok(Some(_))) { "Включена" } else { "Выключена" }
+                    class: "model-images-status",
+                    "data-active": matches!(&*target.read(), Ok(Some(_))),
+                    match &*target.read() {
+                        Ok(Some(_)) => "Включена",
+                        Ok(None) => "Выключена",
+                        Err(()) => "Ошибка настроек",
+                    }
                 }
             }
             p { class: "notice", "Для генерации Xopilot отправляет описание и отдельный ключ на указанный HTTPS-адрес. Модель чата остаётся выбранной." }

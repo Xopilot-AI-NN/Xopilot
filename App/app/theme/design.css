@@ -49,6 +49,41 @@
     overflow-y: auto;
 }
 
+/* Один раскрывающий маркер для компактных секций чата и настроек. */
+.themed-disclosure > summary {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    list-style: none;
+    cursor: pointer;
+}
+
+.themed-disclosure > summary::-webkit-details-marker {
+    display: none;
+}
+
+.themed-disclosure > summary::before {
+    content: "";
+    box-sizing: border-box;
+    flex: 0 0 6px;
+    width: 6px;
+    height: 6px;
+    margin-inline: 2px 3px;
+    border: solid var(--accent);
+    border-width: 0 1.5px 1.5px 0;
+    transform: rotate(-45deg);
+}
+
+.themed-disclosure[open] > summary::before {
+    transform: translateY(-1px) rotate(45deg);
+}
+
+.themed-disclosure > summary:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 3px;
+    border-radius: 6px;
+}
+
 .download-progress {
     width: 100%;
     accent-color: var(--accent);
