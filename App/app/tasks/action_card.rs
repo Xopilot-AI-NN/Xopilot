@@ -7,6 +7,36 @@ use crate::{
     services::task_history::{self, Action},
 };
 use dioxus::prelude::*;
+
+fn action_subject(action: &Action) -> String {
+    let args = &action.arguments;
+    if let Some(argv) = args["argv"].as_array() {
+        return argv
+            .iter()
+            .filter_map(|item| item.as_str())
+            .map(|arg| {
+                if arg.is_empty()
+                    || arg.chars().any(|c| {
+                        c.is_whitespace()
+                            || c.is_control()
+                            || matches!(c, '"' | '\\')
+                    })
+                {
+                    format!("{arg:?}")
+                } else {
+                    arg.to_owned()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+    }
+    ["path", "entry", "command", "query", "title", "id"]
+        .iter()
+        .find_map(|key| args[*key].as_str())
+        .unwrap_or_default()
+        .to_owned()
+}
+
 #[component]
 /// Показывает ход, результат и подробности каждого реального вызова инструмента.
 pub fn build_action_cards(
@@ -50,14 +80,15 @@ pub fn build_action_cards(
             role: "log",
             "aria-live": "off",
             "aria-label": "Журнал ответа",
-            for action in actions.into_iter().filter(|action| action.tool != task_history::TEAM_SUMMARY) {
+            for action in actions.into_iter().filter(|action| action.is_work_log_entry() && action.tool != task_history::TEAM_SUMMARY) {
                 if action.tool == task_history::REPLY_ACTIVITY {
                     if let Some(result) = action.output["result"].as_str() {
                         p { key: "{action.id}", class: "notice",
                             "{result}"
                         }
                     }
-                } else if matches!(action.tool.as_str(), "thinking" | "reply_follow_up" | task_history::MODEL_REASONING) {
+                } else if action.tool == "thinking" || (action.tool == task_history::MODEL_STEP
+                    && action.output["result"].as_str().is_some_and(|text| !text.trim().is_empty())) {
                     details {
                         key: "{action.id}",
                         class: "reasoning-trace themed-disclosure",
@@ -65,18 +96,8 @@ pub fn build_action_cards(
                         open: active,
                         summary {
                             icons::build_icon {name: "psychology"}
-                            strong { {action.arguments["title"].as_str().unwrap_or("Рассуждение модели")} }
-                            span { class: "notice reasoning-state",
-                                if action.state == "running" {
-                                    "В процессе"
-                                } else if action.state == "completed" {
-                                    "Готово"
-                                } else if action.state == "failed" {
-                                    "Ошибка"
-                                } else {
-                                    "Прервано"
-                                }
-                            }
+                            strong { {action.arguments["title"].as_str().unwrap_or("Сводка мышления")} }
+                            span { class: "notice reasoning-state", {action.status_label()} }
                         }
                         if !action.output["result"].as_str().unwrap_or_default().trim().is_empty() {
                             p {
@@ -90,6 +111,7 @@ pub fn build_action_cards(
                         class: "agent-action-row",
                         details {
                             class: "agent-action",
+                            "data-tool": action.tool.clone(),
                             "data-state": action.state.clone(),
                             summary {
                                 icons::build_icon {
@@ -103,30 +125,13 @@ pub fn build_action_cards(
                                     if let Some(agent)=action.arguments["_agent"].as_str() {
                                         small {"{agent}"}
                                     }
-                                    small {
-                                        {
-                                            action
-                                                .arguments["path"]
-                                                .as_str()
-                                                .or_else(|| action.arguments["query"].as_str())
-                                                .or_else(|| action.arguments["title"].as_str())
-                                                .unwrap_or_default()
-                                        }
+                                    if action.tool != task_history::MODEL_STEP {
+                                        small { {action_subject(&action)} }
                                     }
                                 }
                                 span {
                                     class: "action-state",
-                                    if action.state == "running" {
-                                        "Выполняется"
-                                    } else if action.state == "approval" {
-                                        "Нужно разрешение"
-                                    } else if action.state == "completed" {
-                                        "Готово"
-                                    } else if action.state == "interrupted" {
-                                        "Прервано"
-                                    } else {
-                                        "Не выполнено"
-                                    }
+                                    {action.status_label()}
                                 }
                                 icons::build_icon {
                                     name: "expand_more",
@@ -147,7 +152,7 @@ pub fn build_action_cards(
                                         }
                                     }
                                 }
-                                if !action.arguments.is_null() || !action.output.is_null() {
+                                if action.tool != task_history::MODEL_STEP && (!action.arguments.is_null() || !action.output.is_null()) {
                                     details {
                                         class: "themed-disclosure action-technical",
                                         summary { "Технические детали" }

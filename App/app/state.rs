@@ -1169,25 +1169,26 @@ async fn send_one(
                                  value.requests.statuses.insert(id, RequestStatus::Applying);
                              }
                          }
-                         Some(services::agent::Event::Reasoning { id, text }) => {
-                             let mut value = state.write();
-                             let actions = value.action_history.entry(request_id).or_default();
-                             if let Some(action) = actions.iter_mut().find(|action| action.id == id) {
-                                 if let serde_json::Value::String(result) = &mut action.output["result"] {
-                                     result.push_str(&text);
-                                 }
-                             } else if !text.trim().is_empty() {
-                                 actions.push(Action {
-                                     id, tool: task_history::MODEL_REASONING.into(),
-                                     state: "running".into(), output: serde_json::json!({"result": text}),
-                                     ..Default::default()
-                                 });
+                         Some(services::agent::Event::ModelStarted { id }) => {
+                             state.write().action_history.entry(request_id).or_default().push(Action {
+                                 id, tool: task_history::MODEL_STEP.into(), state: "running".into(),
+                                 output: serde_json::json!({"result": ""}),
+                                 ..Default::default()
+                             });
+                         }
+                         Some(services::agent::Event::ModelSummary { id, text }) => {
+                             if let Some(action) = state.write().action_history.entry(request_id)
+                                 .or_default().iter_mut().find(|action| action.id == id)
+                                 && let serde_json::Value::String(summary) = &mut action.output["result"]
+                             {
+                                 summary.push_str(&text);
                              }
                          }
-                         Some(services::agent::Event::ReasoningFinished { id, state: phase }) => {
+                         Some(services::agent::Event::ModelFinished { id, state: phase, seconds }) => {
                              if let Some(action) = state.write().action_history.entry(request_id)
                                  .or_default().iter_mut().find(|action| action.id == id) {
                                  action.state = phase.into();
+                                 action.seconds = seconds;
                              }
                          }
                         Some(services::agent::Event::Deliberation {id,title,text,state:phase}) => {
@@ -1208,7 +1209,7 @@ async fn send_one(
                         Some(services::agent::Event::Approval(approval)) => {
                             let mut value = state.write();
                              if let Some(action) = value.action_history.entry(request_id).or_default().iter_mut().rev()
-                                 .find(|a| a.state == "running" && a.tool != "thinking" && a.tool != task_history::MODEL_REASONING && a.tool != task_history::TEAM_SUMMARY) {
+                                 .find(|a| a.state == "running" && a.tool != "thinking" && a.tool != task_history::MODEL_STEP && a.tool != task_history::TEAM_SUMMARY) {
                                 action.state = "approval".into();
                             }
                             value.approval = Some(approval);
@@ -1225,11 +1226,11 @@ async fn send_one(
                                 },
                             );
                         }
-                        Some(services::agent::Event::ToolFinished { id, output, seconds }) => {
+                         Some(services::agent::Event::ToolFinished { id, output, seconds, interrupted }) => {
                             if let Some(action) = state.write().action_history.entry(request_id)
                                 .or_default().iter_mut().find(|action| action.id == id)
                             {
-                                action.state = if output["ok"] == true { "completed" } else { "failed" }.into();
+                                 action.state = if interrupted { "interrupted" } else if output["ok"] == true { "completed" } else { "failed" }.into();
                                 action.output = output;
                                 action.seconds = seconds;
                             }
@@ -1368,7 +1369,9 @@ async fn send_one(
         Ok(Some(answer))
     }.await;
     let cancelled = token.is_cancelled();
-    let phase = if cancelled {
+    let phase = if reply_saved {
+        "completed"
+    } else if cancelled {
         "interrupted"
     } else if result.is_err() {
         "failed"

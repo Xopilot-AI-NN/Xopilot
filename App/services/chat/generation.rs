@@ -6,11 +6,7 @@ use super::{
 };
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
-use std::{
-    future::Future,
-    path::PathBuf,
-    sync::{Arc, Mutex},
-};
+use std::{future::Future, path::PathBuf, sync::Mutex};
 use tokio_util::sync::CancellationToken;
 
 #[path = "generation_metrics.rs"]
@@ -21,51 +17,44 @@ pub(crate) const LOCAL_CONTEXT_LIMIT: u64 =
 pub(crate) const LOCAL_REPLY_LIMIT: u64 = 1024;
 
 tokio::task_local! {
-    static REASONING: Arc<Reasoning>;
+    static SUMMARY: ReasoningSummary;
 }
 
-/// Отдельный канал только для явно размеченного вывода провайдера.
-pub(crate) struct Reasoning {
+/// Отдельный канал только для публичных сводок провайдера.
+pub(crate) struct ReasoningSummary {
     send: Box<dyn Fn(&str) + Send + Sync>,
     remaining: Mutex<usize>,
 }
 
-impl Reasoning {
+impl ReasoningSummary {
     pub(crate) async fn scope<T>(
         send: impl Fn(&str) + Send + Sync + 'static,
         future: impl Future<Output = T>,
     ) -> T {
-        REASONING
+        SUMMARY
             .scope(
-                Arc::new(Self {
+                Self {
                     send: Box::new(send),
                     remaining: Mutex::new(32 * 1024),
-                }),
+                },
                 future,
             )
             .await
     }
 
     pub(crate) fn report(text: &str) {
-        let _ = REASONING.try_with(|sink| sink.push(text));
-    }
-
-    pub(crate) fn push(&self, text: &str) {
-        if let Ok(mut remaining) = self.remaining.lock() {
-            let end = text.floor_char_boundary(
-                text.len().min(*remaining),
-            );
-            if end > 0 {
-                (self.send)(&text[..end]);
-                *remaining -= end;
+        let _ = SUMMARY.try_with(|sink| {
+            if let Ok(mut remaining) = sink.remaining.lock()
+            {
+                let end = text.floor_char_boundary(
+                    text.len().min(*remaining),
+                );
+                if end > 0 {
+                    (sink.send)(&text[..end]);
+                    *remaining -= end;
+                }
             }
-        }
-    }
-
-    fn emitted(&self) -> bool {
-        self.remaining
-            .lock()
-            .is_ok_and(|value| *value < 32 * 1024)
+        });
     }
 }
 
@@ -206,9 +195,6 @@ pub async fn reply(
                 && chosen == "gpu"
                 && result.0.is_err()
                 && !result.1
-                && !REASONING
-                    .try_with(|sink| sink.emitted())
-                    .unwrap_or(false)
                 && !token.is_cancelled()
             {
                 super::compute::set(
@@ -260,7 +246,6 @@ async fn attempt(
     let measuring = metrics::enabled();
     let estimated_input = measuring
         .then(|| metrics::estimate_input(&messages));
-    let reasoning = REASONING.try_with(Arc::clone).ok();
     let result = super::runtime::blocking(move || {
         super::litert::generate_measured(
             path,
@@ -269,7 +254,6 @@ async fn attempt(
             token,
             tx,
             LOCAL_REPLY_LIMIT as i32,
-            reasoning.as_deref(),
         )
     })
     .await;

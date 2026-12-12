@@ -588,10 +588,10 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
             await until("return !!document.querySelector('button[title=\"Остановить ответ\"]') && !document.querySelector('.composer-tools .live-toggle');", 'Во время ответа Live не заменена остановкой');
             await until("return document.querySelector('.agent-inline-label')?.textContent.includes('Жду ответ модели') && !document.querySelector('.reply-in-flight article');", 'Статус ожидания модели не виден');
             await until("return document.querySelector('.agent-inline-label')?.textContent.includes('Получаю ответ') && document.querySelector('.reply-in-flight article')?.textContent.includes('Начало ответа');", 'Первый SSE-фрагмент не обновил статус');
-            await check('Поток виден до завершения запроса', "return document.querySelector('.agent-inline-label')?.dataset.working==='true' && !document.querySelector('.reasoning-trace');");
+            await check('Поток виден до завершения запроса', "return document.querySelector('.agent-inline-label')?.dataset.working==='true' && !!document.querySelector('.agent-action[data-tool=model_step_v1][data-state=running]') && !document.querySelector('.reasoning-trace');");
             await until("return document.querySelector('.chat-work-log:not([open])') && !document.querySelector('.agent-inline-label');", 'Журнал ответа не свернулся');
             await evaluate("document.querySelector('.chat-work-log summary').click();return true;");
-            await check('Краткая история не выдумывает рассуждения', "return !document.querySelector('.reasoning-trace p')?.textContent.includes('Контекст подготовлен');");
+            await check('Журнал сохраняет настоящий вызов модели без вымышленной сводки', "return !!document.querySelector('.agent-action[data-tool=model_step_v1][data-state=completed]') && !document.querySelector('.reasoning-trace');");
             await until("return document.querySelector('.chat-header .chat-generation-metrics summary')?.textContent.includes('1 млн');", 'Лимит модели не загрузился');
             await evaluate("document.querySelector('.chat-generation-metrics summary').click();return true;");
             await wait(140);
@@ -610,7 +610,7 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
                 const details = await evaluate("return document.querySelector('.chat-metric-detail')?.innerText;");
                 throw Error(`${error.message}: ${details}`, {cause:error});
             });
-            await check('Подготовка дополнительного ответа видна в журнале', "const card=[...document.querySelectorAll('.reasoning-trace')].find(node=>node.textContent.includes('Дополнительный ответ'));return !!card && card.dataset.state==='completed' && card.textContent.includes('Дополнительные ответы не требуются');");
+            await check('Подготовка дополнительного ответа не попадает в журнал', "return [...document.querySelectorAll('.chat-work-log')].every(node=>!node.textContent.includes('Дополнительный ответ'));");
             await input('#chat-prompt', 'Новый черновик');
             await check('Черновик меняет оценку контекста, а не последний usage', "const sections=document.querySelectorAll('.chat-metric-section');return sections[1].textContent.includes('Вход: 160') && sections[0].textContent.includes('Чат и черновик: ≈');");
             await evaluate("document.querySelector('.chat-generation-metrics summary').click();return true;");

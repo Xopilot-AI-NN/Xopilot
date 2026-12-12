@@ -31,8 +31,12 @@ async function mock(system, messages, reply, response) {
     if ([held, interrupt, disconnect].includes(input)) {
         response.writeHead(200, {'Content-Type': 'text/event-stream'});
         const send = delta => response.write(`data: ${JSON.stringify({choices: [{delta}]})}\n\n`);
-        send({reasoning_content: 'Данные модели: проверяю условия. '});
-        send({reasoning: 'Сверяю ограничения.'});
+        send({reasoning_content: 'Приватный текст 1', reasoning: 'Приватный текст 2',
+            reasoning_details: [
+                {type: 'reasoning.text', text: 'Приватный текст 3'},
+                {type: 'reasoning.summary', summary: 'Проверяю условия. '},
+            ]});
+        send({reasoning_summary: 'Сверяю ограничения.'});
         if (input !== held) send({content: 'Доступный фрагмент.'});
         await new Promise(resolve => {
             releaseStream = resolve;
@@ -174,7 +178,7 @@ async function run({evaluate, wait, click, input, check, until, start, stop, req
     begin = requests.length;
     await send(held);
     await until("return document.querySelector('.reasoning-trace p')?.textContent.endsWith('Сверяю ограничения.');", 'Рассуждение не появилось в потоке');
-    await check('Рассуждение открыто отдельно от ответа во время работы', "return !!document.querySelector('.chat-work-log[open] .reasoning-trace[open]') && !document.querySelector('.reply-in-flight article');");
+    await check('Публичная сводка открыта во время работы', "return !!document.querySelector('.chat-work-log[open] .reasoning-trace[open]') && !document.querySelector('.reply-in-flight article') && !document.querySelector('.messages').textContent.includes('Приватный текст');");
     await evaluate("document.querySelector('.chat-work-log summary').click(); return true;");
     await send(note1);
     await send(note2);
@@ -185,7 +189,7 @@ async function run({evaluate, wait, click, input, check, until, start, stop, req
     assert.deepEqual(requests.slice(begin).map(request => request.messages.filter(message => message.role === 'user').map(message => message.content)),
         [[held], [held, note1, note2]]);
     await stop(); await start();
-    await check('Рассуждение пережило перезапуск, не попав в итоговый ответ', "return !document.querySelector('.chat-work-log').open && document.querySelector('.reasoning-trace p').textContent.includes('Сверяю ограничения.') && !document.querySelector('.message.assistant').textContent.includes('Сверяю ограничения.');");
+    await check('Сводка пережила перезапуск отдельно от ответа', "return !document.querySelector('.chat-work-log').open && document.querySelector('.reasoning-trace p').textContent.includes('Сверяю ограничения.') && !document.querySelector('.message.assistant').textContent.includes('Сверяю ограничения.') && !document.querySelector('.messages').textContent.includes('Приватный текст');");
     await check('Уточнения отмечены обработанными после перезапуска', "return [...document.querySelectorAll('.chat-request-status')].filter(status=>status.textContent==='Уточнение обработано').length===2;");
 
     await freshChat();

@@ -418,13 +418,16 @@ async fn research(
                     id,
                     output,
                     seconds,
+                    interrupted,
                 } => Some(Event::ToolFinished {
                     id: action_base + id,
                     output,
                     seconds,
+                    interrupted,
                 }),
-                event @ (Event::Reasoning { .. }
-                | Event::ReasoningFinished {
+                event @ (Event::ModelStarted { .. }
+                | Event::ModelSummary { .. }
+                | Event::ModelFinished {
                     ..
                 }) => Some(event),
                 _ => None,

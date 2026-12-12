@@ -97,7 +97,7 @@ pub fn save_settings(
 pub struct Control {
     pause: watch::Sender<bool>,
     inbox: Arc<Mutex<Inbox>>,
-    reasoning_ids: Arc<std::sync::atomic::AtomicUsize>,
+    model_step_ids: Arc<std::sync::atomic::AtomicUsize>,
     /// Токены специалистов команды: интерфейс может остановить одного,
     /// не обрывая остальных и координатора.
     specialists: Arc<
@@ -115,7 +115,7 @@ impl Default for Control {
         Self {
             pause: watch::channel(false).0,
             inbox: Default::default(),
-            reasoning_ids: Default::default(),
+            model_step_ids: Default::default(),
             specialists: Default::default(),
         }
     }
@@ -177,13 +177,17 @@ pub enum Event {
         notes: Vec<String>,
         ids: Vec<i64>,
     },
-    Reasoning {
+    ModelStarted {
+        id: usize,
+    },
+    ModelSummary {
         id: usize,
         text: String,
     },
-    ReasoningFinished {
+    ModelFinished {
         id: usize,
         state: &'static str,
+        seconds: f64,
     },
     ResetText,
     Text(String),
@@ -202,6 +206,7 @@ pub enum Event {
         id: usize,
         output: Value,
         seconds: f64,
+        interrupted: bool,
     },
 }
 
@@ -563,14 +568,16 @@ impl ContextData {
         request: impl std::future::Future<Output = Result<T>>,
     ) -> Result<T> {
         let id = 4_000_000
-            + self.control.reasoning_ids.fetch_add(
+            + self.control.model_step_ids.fetch_add(
                 1,
                 std::sync::atomic::Ordering::Relaxed,
             );
         let events = self.events.clone();
-        let result = generation::Reasoning::scope(
+        let started = std::time::Instant::now();
+        let _ = events.send(Event::ModelStarted { id });
+        let result = generation::ReasoningSummary::scope(
             move |text| {
-                let _ = events.send(Event::Reasoning {
+                let _ = events.send(Event::ModelSummary {
                     id,
                     text: text.into(),
                 });
@@ -585,9 +592,11 @@ impl ContextData {
         } else {
             "completed"
         };
-        let _ = self
-            .events
-            .send(Event::ReasoningFinished { id, state });
+        let _ = self.events.send(Event::ModelFinished {
+            id,
+            state,
+            seconds: started.elapsed().as_secs_f64(),
+        });
         result
     }
 }
@@ -911,6 +920,8 @@ pub async fn run(
                         )
                         .await
                     };
+                    let interrupted = result.is_err()
+                        && token.is_cancelled();
                     let output = match result {
                         Ok(value) => {
                             json!({"ok":true,"result":value})
@@ -926,6 +937,7 @@ pub async fn run(
                             seconds: began
                                 .elapsed()
                                 .as_secs_f64(),
+                            interrupted,
                         },
                     );
                     receipts
@@ -2355,7 +2367,7 @@ impl Control {
         Self {
             pause: self.pause.clone(),
             inbox: Default::default(),
-            reasoning_ids: self.reasoning_ids.clone(),
+            model_step_ids: self.model_step_ids.clone(),
             specialists: Default::default(),
         }
     }

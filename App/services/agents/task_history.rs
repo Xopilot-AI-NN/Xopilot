@@ -19,7 +19,27 @@ pub struct Action {
 }
 pub(crate) const TEAM_SUMMARY: &str = "adaptive_team_v1";
 pub(crate) const REPLY_ACTIVITY: &str = "reply_activity_v1";
-pub(crate) const MODEL_REASONING: &str = "model_reasoning";
+pub(crate) const MODEL_STEP: &str = "model_step_v1";
+
+impl Action {
+    pub(crate) fn is_work_log_entry(&self) -> bool {
+        // Старые версии сохраняли сырое reasoning и статусы ChatGPT Dot.
+        !matches!(
+            self.tool.as_str(),
+            "model_reasoning" | "reply_follow_up"
+        )
+    }
+
+    pub(crate) fn status_label(&self) -> &'static str {
+        match self.state.as_str() {
+            "running" => "Выполняется",
+            "approval" => "Нужно разрешение",
+            "completed" => "Готово",
+            "interrupted" => "Прервано",
+            _ => "Не выполнено",
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RequestStatus {
@@ -140,6 +160,7 @@ pub fn load(
             let mut actions: Vec<Action> = store.read(
                 &format!("agent_actions_v1:{}", message.id),
             )?;
+            actions.retain(Action::is_work_log_entry);
             for action in &mut actions {
                 if matches!(
                     action.state.as_str(),
@@ -199,6 +220,7 @@ pub fn title(tool: &str) -> &str {
         "search_chats" => "Поиск в истории",
         "list_recent_chats" => "Последние чаты",
         "discover_tools" => "Доступные действия",
+        MODEL_STEP => "Запрос к модели",
         _ => "Действие агента",
     }
 }

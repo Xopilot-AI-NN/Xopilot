@@ -793,38 +793,38 @@ fn decode_event(
     usage.update(&value);
     let delta = &value["choices"][0]["delta"];
     inline.capture(delta)?;
-    report_reasoning(delta);
+    report_reasoning_summary(delta);
     Ok((
         delta["content"].as_str().map(str::to_owned),
         false,
     ))
 }
 
-fn report_reasoning(message: &Value) {
-    // llama.cpp, DeepSeek и совместимые прокси могут называть одно поле по-разному.
-    if let Some(text) = message["reasoning_content"]
-        .as_str()
-        .filter(|text| !text.is_empty())
-        .or_else(|| message["reasoning"].as_str())
-    {
-        super::generation::Reasoning::report(text);
-    } else if let Some(details) =
+fn report_reasoning_summary(message: &Value) {
+    // reasoning_content, reasoning и reasoning.text могут содержать приватные рассуждения.
+    use super::generation::ReasoningSummary;
+    if let Some(details) =
         message["reasoning_details"].as_array()
     {
+        let mut has_summary = false;
         for detail in details {
-            let text = match detail["type"].as_str() {
-                Some("reasoning.text") => {
-                    detail["text"].as_str()
-                }
-                Some("reasoning.summary") => {
+            if detail["type"] == "reasoning.summary"
+                && let Some(text) =
                     detail["summary"].as_str()
-                }
-                _ => None,
-            };
-            if let Some(text) = text {
-                super::generation::Reasoning::report(text);
+                && !text.is_empty()
+            {
+                ReasoningSummary::report(text);
+                has_summary = true;
             }
         }
+        if has_summary {
+            return;
+        }
+    }
+    if let Some(text) =
+        message["reasoning_summary"].as_str()
+    {
+        ReasoningSummary::report(text);
     }
 }
 
@@ -1125,7 +1125,7 @@ pub(crate) async fn generate_chat_reply(
         usage.update(&value);
         let message = &value["choices"][0]["message"];
         inline.capture(message)?;
-        report_reasoning(message);
+        report_reasoning_summary(message);
         answer = message["content"]
             .as_str()
             .unwrap_or_default()
@@ -1204,6 +1204,37 @@ mod inline_png_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn only_public_reasoning_summaries_reach_the_work_log()
+     {
+        let (summaries, mut received) =
+            tokio::sync::mpsc::unbounded_channel();
+        super::super::generation::ReasoningSummary::scope(
+            move |text| { let _ = summaries.send(text.to_owned()); },
+            async {
+                let mut usage = Usage::default();
+                let (content, _) = decode_line(
+                    r#"data: {"choices":[{"delta":{"reasoning_content":"private","reasoning":"also private","reasoning_details":[{"type":"reasoning.text","text":"hidden"},{"type":"reasoning.summary","summary":"Проверяю "}]}}]}"#,
+                    &mut usage,
+                )
+                .unwrap();
+                assert_eq!(content, None);
+                report_reasoning_summary(&json!({"reasoning_summary": "данные."}));
+                report_reasoning_summary(&json!({"reasoning_details":[{"type":"reasoning.text","text":"private only"}]}));
+            },
+        )
+        .await;
+        assert_eq!(
+            received.recv().await.as_deref(),
+            Some("Проверяю ")
+        );
+        assert_eq!(
+            received.recv().await.as_deref(),
+            Some("данные.")
+        );
+        assert_eq!(received.recv().await, None);
+    }
 
     fn test_store() -> Store {
         Store::new(
