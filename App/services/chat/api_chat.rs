@@ -759,7 +759,12 @@ fn decode_line(
     line: &str,
     usage: &mut Usage,
 ) -> Result<(Option<String>, bool)> {
-    decode_event(line, usage, &mut InlineImage::default())
+    decode_event(
+        line,
+        usage,
+        &mut InlineImage::default(),
+        &mut None,
+    )
 }
 
 /// Разбирает SSE-событие, отличая текст, завершение и ошибку провайдера.
@@ -767,6 +772,7 @@ fn decode_event(
     line: &str,
     usage: &mut Usage,
     inline: &mut InlineImage,
+    gemini: &mut Option<GeminiThoughts>,
 ) -> Result<(Option<String>, bool)> {
     let Some(data) = line.strip_prefix("data:") else {
         return Ok((None, false));
@@ -793,11 +799,105 @@ fn decode_event(
     usage.update(&value);
     let delta = &value["choices"][0]["delta"];
     inline.capture(delta)?;
-    report_reasoning_summary(delta);
     Ok((
-        delta["content"].as_str().map(str::to_owned),
+        reply_content(delta, gemini).map(str::to_owned),
         false,
     ))
+}
+
+fn reply_content<'a>(
+    message: &'a Value,
+    gemini: &mut Option<GeminiThoughts>,
+) -> Option<&'a str> {
+    if let Some(thoughts) = gemini
+        && let Some(text) = message["content"].as_str()
+    {
+        let flagged = message["extra_content"]["google"]["thought"]
+            == true;
+        if flagged {
+            return thoughts.summary(text);
+        }
+        if thoughts.wrapped && !text.is_empty() {
+            thoughts.wrapped = false;
+            let answer = text
+                .strip_prefix("</thought>")
+                .unwrap_or(text);
+            return (!answer.is_empty()).then_some(answer);
+        }
+    }
+    report_reasoning_summary(message);
+    message["content"].as_str()
+}
+
+#[derive(Default)]
+struct GeminiThoughts {
+    wrapped: bool,
+}
+
+impl GeminiThoughts {
+    fn summary<'a>(
+        &mut self,
+        text: &'a str,
+    ) -> Option<&'a str> {
+        let text = if let Some(body) =
+            text.strip_prefix("<thought>")
+        {
+            self.wrapped = true;
+            body
+        } else {
+            text
+        };
+        // JSON-ответ может объединять сводку и ответ в одной части.
+        if let Some((summary, answer)) =
+            text.split_once("</thought>")
+        {
+            super::generation::ReasoningSummary::report(
+                summary,
+            );
+            self.wrapped = false;
+            return (!answer.is_empty()).then_some(answer);
+        }
+        super::generation::ReasoningSummary::report(text);
+        None
+    }
+}
+
+fn request_gemini_summaries(
+    url: &reqwest::Url,
+    body: &mut Value,
+) -> Option<GeminiThoughts> {
+    let model = body["model"].as_str().unwrap_or_default();
+    let model =
+        model.strip_prefix("models/").unwrap_or(model);
+    let supports_thinking = [
+        "gemini-2.5-",
+        "gemini-3-",
+        "gemini-3.",
+        "gemini-4-",
+        "gemini-4.",
+    ]
+    .iter()
+    .any(|prefix| model.starts_with(prefix))
+        || matches!(
+            model,
+            "gemini-flash-latest"
+                | "gemini-flash-lite-latest"
+                | "gemini-pro-latest"
+        );
+    let specialized =
+        ["-image", "-tts", "-native-audio", "-live"]
+            .iter()
+            .any(|suffix| model.contains(suffix));
+    if url.scheme() != "https"
+        || !is_google_ai_studio(url)
+        || !supports_thinking
+        || specialized
+    {
+        return None;
+    }
+    // Задаём только выдачу сводки. Глубина/бюджет остаются настройками модели Google.
+    body["extra_body"] = json!({"google":{"thinking_config":{"include_thoughts":true}}});
+    Some(GeminiThoughts::default())
 }
 
 fn report_reasoning_summary(message: &Value) {
@@ -1087,6 +1187,13 @@ async fn receive_chat_reply(
         body["stream_options"] =
             json!({"include_usage": true});
     }
+    let gemini = if !follow_ups
+        && super::generation::ReasoningSummary::enabled()
+    {
+        request_gemini_summaries(&url, &mut body)
+    } else {
+        None
+    };
     let mut request = client.post(url).json(&body);
     drop(body);
     if !config.key.is_empty() {
@@ -1116,95 +1223,22 @@ async fn receive_chat_reply(
         "API вернул HTTP {}. Проверьте модель, адрес и доступ к провайдеру.",
         status.as_u16()
     );
-    let is_json = response
-        .headers()
-        .get(reqwest::header::CONTENT_TYPE)
-        .and_then(|h| h.to_str().ok())
-        .is_some_and(|s| s.contains("application/json"));
-    let mut stream = response.bytes_stream();
-    let mut decoder = EventDecoder::default();
-    let mut answer = String::new();
-    let mut json_body = Vec::new();
     let mut usage = Usage::default();
-    let mut inline = InlineImage {
-        allow: matches!(
+    let ChatReply {
+        text: answer,
+        image,
+    } = read_chat_response(
+        response,
+        &cancelled,
+        updates,
+        matches!(
             kind,
             ReplyKind::Chat { allow_inline: true }
         ),
-        encoded: None,
-    };
-    let tail = 'stream: loop {
-        let chunk = tokio::select! {
-            _ = cancelled.cancelled() => bail!("Запрос отменён"),
-            result = tokio::time::timeout(Duration::from_secs(120), stream.next()) => result.context("API не ответил за 120 секунд")?,
-        };
-        let Some(chunk) = chunk else {
-            break decoder.finish()?;
-        };
-        let chunk =
-            chunk.context("Соединение с API прервано")?;
-        if is_json {
-            ensure!(
-                json_body.len() + chunk.len()
-                    <= 8 * 1024 * 1024,
-                "Ответ API превышает 8 МиБ"
-            );
-            json_body.extend_from_slice(&chunk);
-            continue;
-        }
-        for line in decoder.push(&chunk)? {
-            let (text, done) = decode_event(
-                &line,
-                &mut usage,
-                &mut inline,
-            )?;
-            if let Some(text) = text {
-                answer.push_str(&text);
-                let _ = updates.send(text);
-            }
-            ensure!(
-                answer.len() <= 8 * 1024 * 1024,
-                "Ответ API превышает 8 МиБ"
-            );
-            if done {
-                break 'stream Vec::new();
-            }
-        }
-    };
-    if is_json {
-        let value: Value =
-            serde_json::from_slice(&json_body)?;
-        usage.update(&value);
-        let message = &value["choices"][0]["message"];
-        inline.capture(message)?;
-        report_reasoning_summary(message);
-        answer = message["content"]
-            .as_str()
-            .unwrap_or_default()
-            .into();
-        let _ = updates.send(answer.clone());
-    } else {
-        // После [DONE] не разбираем данные, уже буферизованные за маркером.
-        for line in tail {
-            if let (Some(text), _) = decode_event(
-                &line,
-                &mut usage,
-                &mut inline,
-            )? {
-                answer.push_str(&text);
-                let _ = updates.send(text);
-            }
-        }
-        ensure!(
-            usage.finished,
-            "Поток API завершился до конца ответа"
-        );
-    }
-    let image = inline.finish(&cancelled).await?;
-    ensure!(
-        !answer.trim().is_empty() || image.is_some(),
-        "Модель вернула пустой ответ"
-    );
+        &mut usage,
+        gemini,
+    )
+    .await?;
     if let Some(estimate) = estimate {
         let context = usage.prompt.map_or(
             ContextTokens::EstimatedText(estimate),
@@ -1249,6 +1283,105 @@ async fn receive_chat_reply(
     })
 }
 
+async fn read_chat_response(
+    response: reqwest::Response,
+    cancelled: &CancellationToken,
+    updates: tokio::sync::mpsc::UnboundedSender<String>,
+    allow_inline: bool,
+    usage: &mut Usage,
+    mut gemini: Option<GeminiThoughts>,
+) -> Result<ChatReply> {
+    let is_json = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|h| h.to_str().ok())
+        .is_some_and(|s| s.contains("application/json"));
+    let mut stream = response.bytes_stream();
+    let mut decoder = EventDecoder::default();
+    let mut answer = String::new();
+    let mut json_body = Vec::new();
+    let mut inline = InlineImage {
+        allow: allow_inline,
+        encoded: None,
+    };
+    let tail = 'stream: loop {
+        let chunk = tokio::select! {
+            _ = cancelled.cancelled() => bail!("Запрос отменён"),
+            result = tokio::time::timeout(Duration::from_secs(120), stream.next()) => result.context("API не ответил за 120 секунд")?,
+        };
+        let Some(chunk) = chunk else {
+            break decoder.finish()?;
+        };
+        let chunk =
+            chunk.context("Соединение с API прервано")?;
+        if is_json {
+            ensure!(
+                json_body.len() + chunk.len()
+                    <= 8 * 1024 * 1024,
+                "Ответ API превышает 8 МиБ"
+            );
+            json_body.extend_from_slice(&chunk);
+            continue;
+        }
+        for line in decoder.push(&chunk)? {
+            let (text, done) = decode_event(
+                &line,
+                usage,
+                &mut inline,
+                &mut gemini,
+            )?;
+            if let Some(text) = text {
+                answer.push_str(&text);
+                let _ = updates.send(text);
+            }
+            ensure!(
+                answer.len() <= 8 * 1024 * 1024,
+                "Ответ API превышает 8 МиБ"
+            );
+            if done {
+                break 'stream Vec::new();
+            }
+        }
+    };
+    if is_json {
+        let value: Value =
+            serde_json::from_slice(&json_body)?;
+        usage.update(&value);
+        let message = &value["choices"][0]["message"];
+        inline.capture(message)?;
+        answer = reply_content(message, &mut gemini)
+            .unwrap_or_default()
+            .into();
+        let _ = updates.send(answer.clone());
+    } else {
+        // После [DONE] не разбираем данные, уже буферизованные за маркером.
+        for line in tail {
+            if let (Some(text), _) = decode_event(
+                &line,
+                usage,
+                &mut inline,
+                &mut gemini,
+            )? {
+                answer.push_str(&text);
+                let _ = updates.send(text);
+            }
+        }
+        ensure!(
+            usage.finished,
+            "Поток API завершился до конца ответа"
+        );
+    }
+    let image = inline.finish(cancelled).await?;
+    ensure!(
+        !answer.trim().is_empty() || image.is_some(),
+        "Модель вернула пустой ответ"
+    );
+    Ok(ChatReply {
+        text: answer,
+        image,
+    })
+}
+
 #[cfg(test)]
 #[path = "inline_png_tests.rs"]
 mod inline_png_tests;
@@ -1256,6 +1389,172 @@ mod inline_png_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gemini_summary_request_targets_only_supported_google_chat()
+     {
+        let google = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
+        for (endpoint, model, expected) in [
+            (google, "gemini-2.5-flash", true),
+            (google, "gemini-3.1-pro-preview", true),
+            (google, "gemini-4-neon", true),
+            (google, "gemini-2.5-flash-image", false),
+            (google, "gemini-2.0-flash", false),
+            (
+                "https://example.com/v1/chat/completions",
+                "gemini-3.1-pro-preview",
+                false,
+            ),
+        ] {
+            let mut body =
+                json!({"model": model, "stream": true});
+            let enabled = request_gemini_summaries(
+                &endpoint.parse().unwrap(),
+                &mut body,
+            );
+            assert_eq!(enabled.is_some(), expected);
+            if expected {
+                assert_eq!(
+                    body["extra_body"]["google"]["thinking_config"],
+                    json!({"include_thoughts":true})
+                );
+            } else {
+                assert!(body.get("extra_body").is_none());
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn gemini_sse_delivers_summaries_before_the_final_answer()
+    -> Result<()> {
+        use super::super::generation::ReasoningSummary;
+        use tokio::{
+            io::{AsyncReadExt, AsyncWriteExt},
+            sync::{mpsc, oneshot},
+        };
+
+        let listener =
+            tokio::net::TcpListener::bind("127.0.0.1:0")
+                .await?;
+        let address = listener.local_addr()?;
+        let (release_answer, wait) = oneshot::channel();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await?;
+            socket.read(&mut [0u8; 2048]).await?;
+            let summary = concat!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n",
+                "data: {\"choices\":[{\"delta\":{\"content\":\"<thought>Проверяю \",\"extra_content\":{\"google\":{\"thought\":true}}}}]}\n\n",
+                "data: {\"choices\":[{\"delta\":{\"content\":\"условия.\",\"extra_content\":{\"google\":{\"thought\":true}}}}]}\n\n",
+            );
+            socket.write_all(summary.as_bytes()).await?;
+            wait.await?;
+            socket.write_all(concat!(
+                "data: {\"choices\":[{\"delta\":{\"content\":\"</thought>Ответ.\"}}]}\n\n",
+                "data: {\"choices\":[{\"delta\":{\"extra_content\":{\"google\":{\"thought_signature\":\"opaque\"}}},\"finish_reason\":\"stop\"}]}\n\n",
+                "data: [DONE]\n\n",
+            ).as_bytes()).await?;
+            Ok::<_, anyhow::Error>(())
+        });
+        let (summaries, mut summary_rx) =
+            mpsc::unbounded_channel();
+        let (updates, mut answer_rx) =
+            mpsc::unbounded_channel();
+        let reader = tokio::spawn(async move {
+            let response =
+                reqwest::get(format!("http://{address}"))
+                    .await?;
+            ReasoningSummary::scope(
+                move |text| {
+                    let _ =
+                        summaries.send(text.to_string());
+                },
+                read_chat_response(
+                    response,
+                    &CancellationToken::new(),
+                    updates,
+                    false,
+                    &mut Usage::default(),
+                    Some(GeminiThoughts::default()),
+                ),
+            )
+            .await
+        });
+        tokio::time::timeout(
+            Duration::from_secs(3),
+            async {
+                assert_eq!(
+                    summary_rx.recv().await.as_deref(),
+                    Some("Проверяю ")
+                );
+                assert_eq!(
+                    summary_rx.recv().await.as_deref(),
+                    Some("условия.")
+                );
+                assert!(answer_rx.try_recv().is_err());
+            },
+        )
+        .await?;
+        release_answer.send(()).map_err(|_| {
+            anyhow::anyhow!("Стенд закрыл соединение")
+        })?;
+        assert_eq!(reader.await??.text, "Ответ.");
+        assert_eq!(
+            answer_rx.recv().await.as_deref(),
+            Some("Ответ.")
+        );
+        assert_eq!(summary_rx.recv().await, None);
+        server.await??;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn gemini_json_keeps_unmarked_answer_and_ignores_signatures()
+    -> Result<()> {
+        use super::super::generation::ReasoningSummary;
+        for (body, expected_summary, expected_answer) in [
+            (
+                r#"{"choices":[{"message":{"content":"<thought>Сводка.</thought>Ответ.","extra_content":{"google":{"thought":true,"thought_signature":"opaque"}}}}]}"#,
+                Some("Сводка."),
+                "Ответ.",
+            ),
+            (
+                r#"{"choices":[{"message":{"content":"<thought>пример XML</thought>","extra_content":{"google":{"thought_signature":"opaque"}}}}]}"#,
+                None,
+                "<thought>пример XML</thought>",
+            ),
+        ] {
+            let address =
+                spawn_reply(200, "application/json", body)
+                    .await;
+            let response =
+                reqwest::get(format!("http://{address}"))
+                    .await?;
+            let (summaries, mut summary_rx) =
+                tokio::sync::mpsc::unbounded_channel();
+            let reply = ReasoningSummary::scope(
+                move |text| {
+                    let _ =
+                        summaries.send(text.to_string());
+                },
+                read_chat_response(
+                    response,
+                    &CancellationToken::new(),
+                    tokio::sync::mpsc::unbounded_channel()
+                        .0,
+                    false,
+                    &mut Usage::default(),
+                    Some(GeminiThoughts::default()),
+                ),
+            )
+            .await?;
+            assert_eq!(reply.text, expected_answer);
+            assert_eq!(
+                summary_rx.recv().await.as_deref(),
+                expected_summary
+            );
+        }
+        Ok(())
+    }
 
     #[tokio::test]
     async fn only_public_reasoning_summaries_reach_the_work_log()

@@ -27,6 +27,10 @@ pub(crate) struct ReasoningSummary {
 }
 
 impl ReasoningSummary {
+    pub(crate) fn enabled() -> bool {
+        SUMMARY.try_with(|_| ()).is_ok()
+    }
+
     pub(crate) async fn scope<T>(
         send: impl Fn(&str) + Send + Sync + 'static,
         future: impl Future<Output = T>,
