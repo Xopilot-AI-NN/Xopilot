@@ -189,6 +189,16 @@ fn inaccessible_reply_ids_and_non_protocol_outputs_are_rejected()
         .unwrap(),
         None
     );
+    assert_eq!(
+        reply_series::decide(
+            "Вот решение:\n```json\n{\"decision\":\"send\",\"text\":\"Ответ\",\"covered\":[5]}\n```",
+            None,
+            &[5]
+        )
+        .unwrap()
+        .map(|follow_up| follow_up.text),
+        Some("Ответ".into())
+    );
 }
 
 #[test]

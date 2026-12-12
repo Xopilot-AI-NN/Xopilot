@@ -4,7 +4,7 @@ use super::{
     attachments::build_attachment_message_parts,
     db::{Store, read_json},
     generation::metrics::{
-        self, ContextTokens, Metrics, Rate,
+        self, ContextTokens, Metrics, OutputTokens, Rate,
     },
 };
 use advanced_xopilot::db::{Database, StoredMessage};
@@ -31,6 +31,7 @@ pub struct SavedApiModel {
     pub url: String,
     pub model: String,
     pub selected: bool,
+    pub http_private: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -85,7 +86,9 @@ impl PresetSettings {
                 if let Some(raw) = &legacy {
                     let config: ApiConfig = serde_json::from_str(raw)
                         .with_context(|| format!("Повреждена настройка {KEY}"))?;
-                    if let Ok(config) = config.validate() {
+                    if let Ok(config) =
+                        config.validate_stored()
+                    {
                         presets.save(config);
                     }
                 }
@@ -149,11 +152,91 @@ pub struct ApiConfig {
     pub url: String,
     pub model: String,
     pub key: String,
+    /// Явное доверие пользователя к незашифрованному HTTP в частной сети.
+    /// Проверяется при каждом обращении: сброс флага запрещает использование,
+    /// но позволяет хранить и редактировать модель до повторного решения.
+    pub http_private: bool,
+}
+
+/// Класс адреса. Имя хоста (включая mDNS) не считается частным без HTTPS:
+/// разрешение имён меняется, поэтому для локальной сети нужно указывать IP.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HostClass {
+    Local,
+    Private,
+    Public,
+}
+
+fn host_class(host: &str) -> HostClass {
+    let normalized = host
+        .strip_prefix('[')
+        .and_then(|host| host.strip_suffix(']'))
+        .unwrap_or(host);
+    let lower = normalized.to_ascii_lowercase();
+    if lower == "localhost" || lower.ends_with(".localhost")
+    {
+        return HostClass::Local;
+    }
+    let Ok(address) =
+        normalized.parse::<std::net::IpAddr>()
+    else {
+        return HostClass::Public;
+    };
+    match address {
+        std::net::IpAddr::V4(ip) => {
+            if ip.is_loopback() {
+                HostClass::Local
+            } else if ip.is_private() || ip.is_link_local()
+            {
+                HostClass::Private
+            } else {
+                HostClass::Public
+            }
+        }
+        std::net::IpAddr::V6(ip) => {
+            if ip.is_loopback() {
+                HostClass::Local
+            } else {
+                let [first, ..] = ip.segments();
+                // fc00::/7 — уникальные локальные адреса, fe80::/10 — link-local.
+                if first & 0xfe00 == 0xfc00
+                    || first & 0xffc0 == 0xfe80
+                {
+                    HostClass::Private
+                } else {
+                    HostClass::Public
+                }
+            }
+        }
+    }
+}
+
+/// Подсказка интерфейса: HTTP к частной сети требует отдельного решения.
+pub fn private_http_hint(url: &str) -> bool {
+    reqwest::Url::parse(url.trim()).is_ok_and(|url| {
+        url.scheme() == "http"
+            && url.host_str().is_some_and(|host| {
+                host_class(host) == HostClass::Private
+            })
+    })
 }
 
 impl ApiConfig {
-    /// Проверяет обязательные параметры до сохранения или сетевого обращения.
+    /// Проверяет обязательные параметры до сетевого обращения.
     pub fn validate(&self) -> Result<Self> {
+        self.validate_mode(true)
+    }
+
+    /// Хранение допускает HTTP частной сети без доверия: такую модель нельзя
+    /// использовать, но можно сохранить и позже подтвердить или отозвать доверие.
+    pub(crate) fn validate_stored(&self) -> Result<Self> {
+        self.validate_mode(false)
+    }
+
+    fn validate_mode(
+        &self,
+        require_trust: bool,
+    ) -> Result<Self> {
         let url = reqwest::Url::parse(self.url.trim())
             .context(
                 "Введите URL API: https://example.com/v1",
@@ -165,17 +248,20 @@ impl ApiConfig {
                 && url.fragment().is_none(),
             "URL не должен содержать пароль или параметры"
         );
-        let local = matches!(
-            url.host_str(),
-            Some(
-                "localhost" | "127.0.0.1" | "[::1]" | "::1"
-            )
-        );
-        ensure!(
-            url.scheme() == "https"
-                || (url.scheme() == "http" && local),
-            "Удалённому API нужен HTTPS; HTTP разрешён для localhost"
-        );
+        let class = url
+            .host_str()
+            .map(host_class)
+            .unwrap_or(HostClass::Public);
+        match (url.scheme(), class) {
+            ("https", _) | ("http", HostClass::Local) => {}
+            ("http", HostClass::Private) => ensure!(
+                !require_trust || self.http_private,
+                "HTTP для адреса в частной сети разрешён только после явного доверия: включите «Доверять HTTP в частной сети» или используйте HTTPS"
+            ),
+            _ => bail!(
+                "Удалённому API нужен HTTPS; HTTP разрешён для localhost и частной сети с явным доверием"
+            ),
+        }
         ensure!(
             url.host_str().is_some()
                 && !self.model.trim().is_empty(),
@@ -185,6 +271,9 @@ impl ApiConfig {
             url: url.as_str().trim_end_matches('/').into(),
             model: self.model.trim().into(),
             key: self.key.trim().into(),
+            http_private: self.http_private
+                && url.scheme() == "http"
+                && class == HostClass::Private,
         })
     }
 }
@@ -234,7 +323,7 @@ pub fn save_configuration(
     store: &Store,
     config: &ApiConfig,
 ) -> Result<()> {
-    let config = config.validate()?;
+    let config = config.validate_stored()?;
     store.with(|db| {
         let mut settings = PresetSettings::load(db)?;
         settings.presets.save(config);
@@ -261,6 +350,7 @@ pub fn saved_models(
                     && settings
                         .presets
                         .is_current(&preset.id),
+                http_private: preset.config.http_private,
             })
             .collect::<Vec<_>>();
         // Наличие реестра завершает миграцию даже после удаления последней модели.
@@ -275,14 +365,36 @@ pub fn select_saved_model(
     store: &Store,
     id: &str,
 ) -> Result<String> {
+    select_preset(store, id, None)
+}
+
+/// Доверие и выбор сохраняются вместе, только для показанного пользователю адреса.
+pub fn trust_and_select_saved_model(
+    store: &Store,
+    id: &str,
+    confirmed_url: &str,
+) -> Result<String> {
+    select_preset(store, id, Some(confirmed_url))
+}
+
+fn select_preset(
+    store: &Store,
+    id: &str,
+    confirmed_url: Option<&str>,
+) -> Result<String> {
     store.with(|db| {
         let mut settings = PresetSettings::load(db)?;
         let preset = settings
             .presets
             .models
-            .iter()
+            .iter_mut()
             .find(|preset| preset.id == id)
             .context("Сохранённая модель API не найдена")?;
+        if let Some(url) = confirmed_url {
+            ensure!(preset.config.url == url, "Адрес API изменился. Откройте список моделей и подтвердите новый адрес");
+            ensure!(private_http_hint(url), "Подтверждение доступно только для HTTP в частной сети");
+            preset.config.http_private = true;
+        }
         let model = preset.config.validate()?.model;
         settings.presets.current = Some(preset.id.clone());
         settings.persist(db, true)?;
@@ -296,7 +408,7 @@ pub fn update_saved_model(
     id: &str,
     config: &ApiConfig,
 ) -> Result<Option<String>> {
-    let mut config = config.validate()?;
+    let mut config = config.validate_stored()?;
     store.with(|db| {
         let mut settings = PresetSettings::load(db)?;
         ensure!(
@@ -496,6 +608,7 @@ struct Usage {
     completion: Option<u64>,
     context_length: Option<u64>,
     tokens_per_second: Option<f64>,
+    prompt_per_second: Option<f64>,
 }
 
 impl Usage {
@@ -523,6 +636,14 @@ impl Usage {
                     rate.is_finite() && *rate > 0.0
                 })
                 .or(self.tokens_per_second);
+        // llama-server reports prompt processing speed separately from generation.
+        self.prompt_per_second =
+            value["timings"]["prompt_per_second"]
+                .as_f64()
+                .filter(|rate| {
+                    rate.is_finite() && *rate > 0.0
+                })
+                .or(self.prompt_per_second);
     }
 }
 
@@ -762,7 +883,7 @@ async fn send_request(
             biased;
             _ = cancelled.cancelled() => bail!("Запрос отменён"),
             response = client.execute(request.try_clone().context("Не удалось подготовить запрос API")?) =>
-                response.context("Не удалось подключиться к API")?,
+                response.map_err(|error| anyhow::anyhow!("Не удалось подключиться к API: {}", connect_reason(&error)))?,
         };
         if !retry_google_503
             || response.status()
@@ -799,6 +920,101 @@ pub async fn generate_reply(
     )
     .await?
     .text)
+}
+
+/// Диагностика подключения: URL, сервер, авторизация и совместимый список моделей.
+/// Реальный чат не выполняется, поэтому проверка не расходует токены модели.
+pub async fn check_connection(
+    config: &ApiConfig,
+) -> Result<Vec<String>> {
+    let config = config.validate()?;
+    let client = super::http_client::builder()?
+        .connect_timeout(Duration::from_secs(5))
+        .timeout(Duration::from_secs(15))
+        .redirect(reqwest::redirect::Policy::limited(2))
+        .build()?;
+    let url = reqwest::Url::parse(&format!(
+        "{}/models",
+        config.url.trim_end_matches('/')
+    ))?;
+    let mut request = client.get(url);
+    if !config.key.is_empty() {
+        request = request.bearer_auth(&config.key);
+    }
+    let response =
+        request.send().await.map_err(|error| {
+            anyhow::anyhow!(connect_reason(&error))
+        })?;
+    let status = response.status();
+    let body = response
+        .bytes()
+        .await
+        .context("Не удалось прочитать ответ сервера")?;
+    ensure!(
+        body.len() <= 2 * 1024 * 1024,
+        "Сервер вернул слишком большой ответ"
+    );
+    match status {
+        status if status.is_success() => {}
+        reqwest::StatusCode::UNAUTHORIZED
+        | reqwest::StatusCode::FORBIDDEN => bail!(
+            "Ключ не принят (HTTP {}): проверьте API-ключ",
+            status.as_u16()
+        ),
+        reqwest::StatusCode::NOT_FOUND => bail!(
+            "Путь /models не найден (HTTP 404): проверьте адрес — обычно он заканчивается на /v1"
+        ),
+        status => bail!(
+            "Сервер ответил HTTP {}: сервис модели недоступен или перегружен",
+            status.as_u16()
+        ),
+    }
+    let value: serde_json::Value =
+        serde_json::from_slice(&body).with_context(|| {
+            format!(
+                "Сервер ответил HTTP {}, но тело не является JSON: вероятно, это не OpenAI-совместимый API",
+                status.as_u16()
+            )
+        })?;
+    let models = value["data"]
+        .as_array()
+        .context(
+            "В ответе нет списка моделей: API не похож на OpenAI /v1/models",
+        )?
+        .iter()
+        .filter_map(|model| model["id"].as_str().map(str::to_owned))
+        .take(64)
+        .collect::<Vec<_>>();
+    ensure!(
+        !models.is_empty(),
+        "Сервер вернул пустой список моделей (HTTP {})",
+        status.as_u16()
+    );
+    Ok(models)
+}
+
+/// Различает тайм-аут, отказ соединения, недоступный адрес и остальные сетевые ошибки.
+fn connect_reason(error: &reqwest::Error) -> String {
+    if error.is_timeout() {
+        return "Сервер не ответил за отведённое время. Проверьте адрес, порт и firewall".into();
+    }
+    if error.is_connect() {
+        let mut source = std::error::Error::source(error);
+        while let Some(error) = source {
+            if let Some(io) =
+                error.downcast_ref::<std::io::Error>()
+            {
+                return match io.raw_os_error() {
+                    Some(libc::ECONNREFUSED) => "Соединение отклонено: сервер не запущен или указан неверный порт".into(),
+                    Some(libc::EHOSTUNREACH) | Some(libc::ENETUNREACH) => "Адрес недоступен с этого устройства".into(),
+                    _ => "Не удалось установить соединение с сервером: проверьте адрес и порт".into(),
+                };
+            }
+            source = error.source();
+        }
+        return "Не удалось установить соединение с сервером: проверьте адрес и порт".into();
+    }
+    format!("Сетевая ошибка: {error}")
 }
 
 pub(crate) async fn generate_chat_reply(
@@ -952,10 +1168,27 @@ pub(crate) async fn generate_chat_reply(
                     started.elapsed(),
                 )
             });
+        let output = usage
+            .completion
+            .map(|tokens| OutputTokens {
+                tokens,
+                exact: true,
+            })
+            .or_else(|| {
+                let tokens =
+                    metrics::estimate_text(&answer);
+                (tokens > 0).then_some(OutputTokens {
+                    tokens,
+                    exact: false,
+                })
+            });
         metrics::record(Metrics {
             context,
             limit: usage.context_length,
             rate,
+            output,
+            elapsed: Some(started.elapsed()),
+            input_rate: usage.prompt_per_second,
         });
     }
     Ok(ChatReply {
@@ -988,6 +1221,7 @@ mod tests {
             url: url.into(),
             model: model.into(),
             key: key.into(),
+            http_private: false,
         }
     }
 
@@ -1109,6 +1343,7 @@ mod tests {
                 url: "https://one.example/v1".into(),
                 model: "shared".into(),
                 selected: false,
+                http_private: false,
             }
         );
         assert_ne!(models[1].id, first_id);
@@ -1297,7 +1532,8 @@ mod tests {
                 ApiConfig {
                     url: url.into(),
                     model: "m".into(),
-                    key: String::new()
+                    key: String::new(),
+                    http_private: false
                 }
                 .validate()
                 .is_err()
@@ -1307,12 +1543,291 @@ mod tests {
             ApiConfig {
                 url: "http://localhost:8080/v1".into(),
                 model: "m".into(),
-                key: String::new()
+                key: String::new(),
+                http_private: false
             }
             .validate()
             .is_ok()
         );
     }
+
+    /// Частная сеть: HTTP только после явного доверия; публичный HTTP и имена
+    /// хостов запрещены даже с флагом.
+    #[test]
+    fn http_requires_explicit_trust_outside_loopback() {
+        let ok = |url: &str, trust: bool| {
+            ApiConfig {
+                url: url.into(),
+                model: "m".into(),
+                key: String::new(),
+                http_private: trust,
+            }
+            .validate()
+        };
+        assert!(
+            ok("https://example.com/v1", false).is_ok()
+        );
+        for url in [
+            "http://localhost:8080/v1",
+            "http://127.0.0.1:8080/v1",
+            "http://[::1]:8080/v1",
+        ] {
+            assert!(ok(url, false).is_ok(), "{url}");
+        }
+        for url in [
+            "http://10.42.0.2:8080/v1",
+            "http://192.168.1.5:8080/v1",
+            "http://172.16.0.9/v1",
+            "http://172.31.255.1/v1",
+            "http://169.254.3.2/v1",
+            "http://[fd00::1]:8080/v1",
+        ] {
+            assert!(ok(url, false).is_err(), "{url}");
+            let validated = ok(url, true).unwrap();
+            assert_eq!(
+                validated.url,
+                url.trim_end_matches('/')
+            );
+            assert!(validated.http_private, "{url}");
+        }
+        assert!(ok("http://8.8.8.8/v1", true).is_err());
+        assert!(
+            ok("http://server.local:8080/v1", true)
+                .is_err()
+        );
+        let https = ApiConfig {
+            url: "https://example.com/v1".into(),
+            model: "m".into(),
+            key: String::new(),
+            http_private: true,
+        };
+        assert!(!https.validate().unwrap().http_private);
+        assert!(private_http_hint(
+            "http://10.42.0.2:8080/v1"
+        ));
+        assert!(!private_http_hint(
+            "http://127.0.0.1:8080/v1"
+        ));
+        assert!(!private_http_hint(
+            "https://example.com/v1"
+        ));
+    }
+
+    /// Недоверенная модель хранится, но не используется; доверие отзывается сбросом флага.
+    #[test]
+    fn stored_private_http_stays_usable_only_after_trust() {
+        let store = test_store();
+        let untrusted = ApiConfig {
+            url: "http://10.42.0.2:8080/v1".into(),
+            model: "lan".into(),
+            key: String::new(),
+            http_private: false,
+        };
+        save_configuration(&store, &untrusted).unwrap();
+        let error = selected_configuration(&store)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("явного доверия"),
+            "{error}"
+        );
+        let trusted = ApiConfig {
+            http_private: true,
+            ..untrusted
+        };
+        save_configuration(&store, &trusted).unwrap();
+        let selected =
+            selected_configuration(&store).unwrap();
+        assert_eq!(
+            selected.url,
+            "http://10.42.0.2:8080/v1"
+        );
+        assert!(selected.http_private);
+        assert!(
+            saved_models(&store).unwrap()[0].http_private
+        );
+    }
+    #[test]
+    fn quick_http_confirmation_only_trusts_the_displayed_preset()
+     {
+        let store = test_store();
+        let local = config(
+            "http://10.42.0.1:8080/v1",
+            "lan",
+            "lan-key",
+        );
+        let cloud = config(
+            "https://example.com/v1",
+            "cloud",
+            "cloud-key",
+        );
+        save_configuration(&store, &local).unwrap();
+        save_configuration(&store, &cloud).unwrap();
+        let models = saved_models(&store).unwrap();
+        let id = &models[0].id;
+        assert!(select_saved_model(&store, id).is_err());
+        assert!(
+            trust_and_select_saved_model(
+                &store,
+                id,
+                "http://10.42.0.2:8080/v1"
+            )
+            .is_err()
+        );
+        assert!(
+            trust_and_select_saved_model(
+                &store,
+                &models[1].id,
+                &cloud.url
+            )
+            .is_err()
+        );
+        assert_eq!(
+            selected_configuration(&store).unwrap(),
+            cloud
+        );
+        assert_eq!(saved_models(&store).unwrap(), models);
+        assert_eq!(
+            trust_and_select_saved_model(
+                &store, id, &local.url
+            )
+            .unwrap(),
+            "lan"
+        );
+        let mut trusted = local;
+        trusted.http_private = true;
+        assert_eq!(
+            selected_configuration(&store).unwrap(),
+            trusted
+        );
+        let models = saved_models(&store).unwrap();
+        assert!(models[0].http_private);
+        assert!(!models[1].http_private);
+        select_saved_model(&store, &models[1].id).unwrap();
+        assert_eq!(
+            select_saved_model(&store, id).unwrap(),
+            "lan"
+        );
+    }
+
+    /// Мини-сервер для диагностики: один запрос, фиксированный ответ.
+    async fn spawn_reply(
+        status: u16,
+        content_type: &'static str,
+        body: &'static str,
+    ) -> std::net::SocketAddr {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener =
+            tokio::net::TcpListener::bind("127.0.0.1:0")
+                .await
+                .unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut stream, _) =
+                listener.accept().await.unwrap();
+            let mut buffer = [0u8; 4096];
+            let _ = stream.read(&mut buffer).await;
+            let response = format!(
+                "HTTP/1.1 {status} T\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ =
+                stream.write_all(response.as_bytes()).await;
+        });
+        address
+    }
+
+    #[tokio::test]
+    async fn check_connection_reports_models_auth_and_incompatible_api()
+     {
+        let address = spawn_reply(
+            200,
+            "application/json",
+            r#"{"data":[{"id":"qwen"},{"id":"llama"}]}"#,
+        )
+        .await;
+        let models = check_connection(&config(
+            &format!("http://{address}/v1"),
+            "qwen",
+            "",
+        ))
+        .await
+        .unwrap();
+        assert_eq!(models, ["qwen", "llama"]);
+
+        let address = spawn_reply(
+            401,
+            "application/json",
+            r#"{"error":"bad key"}"#,
+        )
+        .await;
+        let error = check_connection(&config(
+            &format!("http://{address}/v1"),
+            "m",
+            "",
+        ))
+        .await
+        .unwrap_err()
+        .to_string();
+        assert!(
+            error.contains("Ключ не принят"),
+            "{error}"
+        );
+
+        let address = spawn_reply(
+            200,
+            "text/html",
+            "<html>hi</html>",
+        )
+        .await;
+        let error = check_connection(&config(
+            &format!("http://{address}/v1"),
+            "m",
+            "",
+        ))
+        .await
+        .unwrap_err()
+        .to_string();
+        assert!(
+            error.contains("не является JSON"),
+            "{error}"
+        );
+    }
+
+    #[tokio::test]
+    async fn check_connection_reports_refused_connection() {
+        let listener =
+            tokio::net::TcpListener::bind("127.0.0.1:0")
+                .await
+                .unwrap();
+        let address = listener.local_addr().unwrap();
+        drop(listener);
+        let error = check_connection(&config(
+            &format!("http://{address}/v1"),
+            "m",
+            "",
+        ))
+        .await
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("отклонено"), "{error}");
+    }
+
+    /// Публичный HTTP не проверяется сетью: отклоняется валидацией.
+    #[tokio::test]
+    async fn check_connection_never_contacts_a_disallowed_host()
+     {
+        let error = check_connection(&config(
+            "http://8.8.8.8/v1",
+            "m",
+            "",
+        ))
+        .await
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("HTTPS"), "{error}");
+    }
+
     #[test]
     fn retry_is_scoped_to_google_and_respects_retry_after()
     {

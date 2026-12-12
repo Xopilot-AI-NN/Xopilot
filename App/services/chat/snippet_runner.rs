@@ -1,16 +1,25 @@
+// Описание: Адаптеры языков и совместимость карточек чата с Runtime.
+use super::execution::{Chunk, Termination};
 use anyhow::{Result, bail};
+use tokio::sync::mpsc::UnboundedSender;
 use tokio_util::sync::CancellationToken;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Language {
     Rhai,
     Rust,
+    Python,
+    JavaScript,
+    TypeScript,
 }
 impl Language {
     pub fn from_label(label: &str) -> Option<Self> {
         match label {
             "rhai" => Some(Self::Rhai),
             "rust" | "rs" => Some(Self::Rust),
+            "python" | "py" => Some(Self::Python),
+            "javascript" | "js" => Some(Self::JavaScript),
+            "typescript" | "ts" => Some(Self::TypeScript),
             _ => None,
         }
     }
@@ -29,6 +38,14 @@ pub struct Output {
     pub status: Status,
     pub text: String,
     pub line: Option<usize>,
+    pub termination: Termination,
+}
+
+pub struct Request {
+    pub language: Language,
+    pub code: String,
+    pub args: Vec<String>,
+    pub stdin: Vec<u8>,
 }
 
 pub async fn available(language: Language) -> Result<()> {
@@ -50,13 +67,32 @@ pub async fn run(
     code: String,
     token: CancellationToken,
 ) -> Result<Output> {
+    run_streaming(
+        Request {
+            language,
+            code,
+            args: Vec::new(),
+            stdin: Vec::new(),
+        },
+        token,
+        None,
+    )
+    .await
+}
+
+/// Присылает ограниченные байтовые фрагменты stdout/stderr до завершения процесса.
+pub async fn run_streaming(
+    request: Request,
+    token: CancellationToken,
+    events: Option<UnboundedSender<Chunk>>,
+) -> Result<Output> {
     #[cfg(target_os = "linux")]
     {
-        linux::run(language, code, token).await
+        linux::run(request, &token, events.as_ref()).await
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = (language, code, token);
+        let _ = (request, token, events);
         bail!(
             "Изолированный запуск доступен только на Linux"
         )
@@ -68,6 +104,13 @@ pub use linux::worker_entry;
 
 #[cfg(target_os = "linux")]
 mod linux {
+    use super::super::execution::{
+        OUTPUT_LIMIT, ResultData, execute,
+        sandbox::{
+            bind, bind_system_runtime, sandbox,
+            system_library,
+        },
+    };
     use super::*;
     use anyhow::{Context, ensure};
     use std::{
@@ -80,51 +123,22 @@ mod linux {
         time::Duration,
     };
     use tokio::{
-        io::{AsyncReadExt, BufReader},
         process::Command,
+        sync::{OnceCell, Semaphore, SemaphorePermit},
     };
 
-    const BWRAP: &str = "/usr/bin/bwrap";
     const WORKER: &str = "--xopilot-snippet-worker";
-    const OUTPUT_LIMIT: usize = 32 * 1024;
-    const MB: u64 = 1024 * 1024;
+    const INPUT_LIMIT: usize = 64 * 1024;
+    static SLOTS: Semaphore = Semaphore::const_new(2);
 
-    fn limits(
-        memory: u64,
-        cpu: u64,
-    ) -> std::io::Result<()> {
-        for (resource, bound) in [
-            (libc::RLIMIT_AS, memory * MB),
-            (libc::RLIMIT_CPU, cpu),
-            (libc::RLIMIT_FSIZE, 16 * MB),
-            (libc::RLIMIT_CORE, 0),
-            (libc::RLIMIT_NOFILE, 64),
-        ] {
-            let limit = libc::rlimit {
-                rlim_cur: bound,
-                rlim_max: bound,
-            };
-            if unsafe { libc::setrlimit(resource, &limit) }
-                != 0
-            {
-                return Err(std::io::Error::last_os_error());
-            }
+    async fn slot(
+        token: &CancellationToken,
+    ) -> Option<SemaphorePermit<'static>> {
+        tokio::select! {
+            biased;
+            _ = token.cancelled() => None,
+            permit = SLOTS.acquire() => permit.ok(),
         }
-        Ok(())
-    }
-
-    fn bind(
-        command: &mut Command,
-        source: &Path,
-        target: &Path,
-    ) {
-        command.arg("--ro-bind").arg(source).arg(target);
-    }
-
-    fn root(path: &Path) -> bool {
-        ["/usr/lib", "/usr/lib64", "/lib", "/lib64"]
-            .iter()
-            .any(|dir| path.starts_with(dir))
     }
 
     async fn libraries(
@@ -157,8 +171,10 @@ mod linux {
             {
                 let alias = Path::new(alias.trim());
                 if alias.is_absolute()
-                    && root(alias)
-                    && root(&alias.canonicalize()?)
+                    && system_library(alias)
+                    && system_library(
+                        &alias.canonicalize()?,
+                    )
                 {
                     paths.insert(alias.to_owned());
                 }
@@ -178,7 +194,8 @@ mod linux {
             let resolved = path.canonicalize()?;
 
             ensure!(
-                root(&path) && root(&resolved),
+                system_library(&path)
+                    && system_library(&resolved),
                 "Песочница: библиотека находится вне системного каталога"
             );
             paths.insert(path);
@@ -188,69 +205,6 @@ mod linux {
             "Песочница не нашла системных библиотек"
         );
         Ok(paths)
-    }
-
-    fn sandbox(
-        memory: u64,
-        seconds: u64,
-    ) -> Result<Command> {
-        sandbox_at(Path::new(BWRAP), memory, seconds)
-    }
-
-    fn sandbox_at(
-        path: &Path,
-        memory: u64,
-        seconds: u64,
-    ) -> Result<Command> {
-        ensure!(
-            path.is_file(),
-            "Для запуска нужен Bubblewrap (/usr/bin/bwrap)"
-        );
-        let mut command = Command::new(path);
-        command
-            .args([
-                "--unshare-all",
-                "--unshare-user",
-                "--disable-userns",
-                "--assert-userns-disabled",
-                "--cap-drop",
-                "ALL",
-                "--new-session",
-                "--die-with-parent",
-                "--clearenv",
-                "--setenv",
-                "TMPDIR",
-                "/tmp",
-                "--size",
-                "16777216",
-                "--tmpfs",
-                "/tmp",
-                "--chdir",
-                "/tmp",
-            ])
-            .env_clear()
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
-        // Из приложения передаются только стандартные потоки; остальное закрывается на exec.
-        unsafe {
-            command.pre_exec(move || {
-                if libc::syscall(
-                    libc::SYS_close_range,
-                    3u32,
-                    u32::MAX,
-                    4u32,
-                ) != 0
-                {
-                    return Err(
-                        std::io::Error::last_os_error(),
-                    );
-                }
-                limits(memory, seconds)
-            });
-        }
-        Ok(command)
     }
 
     async fn worker(command: &mut Command) -> Result<()> {
@@ -265,110 +219,6 @@ mod linux {
             Path::new("/xopilot-worker"),
         );
         Ok(())
-    }
-
-    async fn execute(
-        mut command: Command,
-        token: &CancellationToken,
-        duration: Duration,
-    ) -> Result<Output> {
-        if token.is_cancelled() {
-            return Ok(Output {
-                status: Status::Stopped,
-                text: String::new(),
-                line: None,
-            });
-        }
-        let mut child = command.spawn().context(
-            "Не удалось запустить изолированный процесс",
-        )?;
-        let mut out = BufReader::new(
-            child.stdout.take().context("Нет stdout")?,
-        );
-        let mut err = BufReader::new(
-            child.stderr.take().context("Нет stderr")?,
-        );
-        let (mut text, mut errors) =
-            (Vec::<u8>::new(), Vec::<u8>::new());
-        let timer = tokio::time::sleep(duration);
-        tokio::pin!(timer);
-        let (mut out_closed, mut err_closed) =
-            (false, false);
-        let (mut bytes, mut err_bytes) =
-            ([0u8; 2048], [0u8; 2048]);
-        let status = loop {
-            tokio::select! {
-                biased;
-                _ = token.cancelled() => break Status::Stopped,
-                _ = &mut timer => break Status::Limit,
-                result = out.read(&mut bytes), if !out_closed => {
-                    let n = result?; out_closed = n == 0;
-                    if n > 0 { text.extend_from_slice(&bytes[..n]); }
-                }
-                result = err.read(&mut err_bytes), if !err_closed => {
-                    let n = result?; err_closed = n == 0;
-                    if n > 0 { errors.extend_from_slice(&err_bytes[..n]); }
-                }
-                result = child.wait(), if out_closed && err_closed => {
-                    let result = result?;
-                    use std::os::unix::process::ExitStatusExt;
-                    break if result.success() { Status::Done }
-                        else if matches!(result.signal(), Some(libc::SIGXCPU | libc::SIGXFSZ | libc::SIGKILL)) || matches!(result.code(), Some(125 | 137 | 152 | 153)) { Status::Limit }
-                        else { Status::Error };
-                }
-            }
-            if text.len() + errors.len() > OUTPUT_LIMIT {
-                break Status::Limit;
-            }
-        };
-        if matches!(status, Status::Stopped | Status::Limit)
-        {
-            let _ = child.start_kill();
-            let _ = child.wait().await;
-        }
-        let mut line = None;
-        let mut error_text = String::new();
-        for row in String::from_utf8_lossy(&errors).lines()
-        {
-            if let Some(position) =
-                row.strip_prefix("XOPILOT_LINE:")
-            {
-                line = position.parse().ok();
-                continue;
-            }
-            if let Ok(value) = serde_json::from_str::<
-                serde_json::Value,
-            >(row)
-            {
-                line = line.or_else(|| {
-                    value["spans"].as_array()?.iter().find(
-                        |span| {
-                            span["is_primary"] == true
-                                && span["file_name"]
-                                    == "/input"
-                        },
-                    )?["line_start"]
-                        .as_u64()
-                        .map(|n| n as usize)
-                });
-                if let Some(rendered) =
-                    value["rendered"].as_str()
-                {
-                    error_text.push_str(rendered);
-                    continue;
-                }
-            }
-            error_text.push_str(row);
-            error_text.push('\n');
-        }
-        text.extend_from_slice(error_text.as_bytes());
-        text.truncate(OUTPUT_LIMIT);
-        Ok(Output {
-            status,
-            text: String::from_utf8_lossy(&text)
-                .into_owned(),
-            line,
-        })
     }
 
     struct RustTools {
@@ -414,7 +264,7 @@ mod linux {
             })
         }
 
-        async fn compile_command(
+        fn compile_command(
             &self,
             source: &Path,
             output: &Path,
@@ -515,7 +365,7 @@ mod linux {
                 } else {
                     "/lib/ld-linux-aarch64.so.1"
                 };
-            command.args(["--", "/toolchain/bin/rustc", "/input", "--crate-name", "snippet", "--edition=2024", "--error-format=json", "--sysroot=/toolchain", "-o", "/output/program", "-Cdebuginfo=0", "-Clinker-flavor=ld.lld", "-Cpanic=abort"])
+            command.args(["--remount-ro", "/", "--", "/toolchain/bin/rustc", "/input", "--crate-name", "snippet", "--edition=2024", "--error-format=json", "--sysroot=/toolchain", "-o", "/output/program", "-Cdebuginfo=0", "-Clinker-flavor=ld.lld", "-Cpanic=abort"])
                 .arg(format!("-Clinker=/toolchain/lib/rustlib/{}/bin/rust-lld", self.triple))
                 .arg(format!("-Clink-arg=-L{}", self.glibc.display()))
                 .arg(format!("-Clink-arg=--dynamic-linker={loader}"));
@@ -532,32 +382,43 @@ mod linux {
     pub async fn available(
         language: Language,
     ) -> Result<()> {
-        use tokio::sync::OnceCell;
-        static RHAI: OnceCell<
-            std::result::Result<(), String>,
-        > = OnceCell::const_new();
-        static RUST: OnceCell<
-            std::result::Result<(), String>,
-        > = OnceCell::const_new();
-        let entry = if language == Language::Rhai {
-            &RHAI
-        } else {
-            &RUST
-        };
-        let status = entry
-            .get_or_init(|| async {
-                probe(language)
-                    .await
-                    .map_err(|error| error.to_string())
-            })
-            .await;
-        status.clone().map_err(anyhow::Error::msg)
+        static SANDBOX: OnceCell<()> =
+            OnceCell::const_new();
+        static LANGUAGES: [OnceCell<()>; 5] =
+            [const { OnceCell::const_new() }; 5];
+        SANDBOX.get_or_try_init(probe).await?;
+        let entry = &LANGUAGES[match language {
+            Language::Rhai => 0,
+            Language::Rust => 1,
+            Language::Python => 2,
+            Language::JavaScript => 3,
+            Language::TypeScript => 4,
+        }];
+        entry.get_or_try_init(|| async {
+            let code = match language {
+                Language::Rhai => return Ok(()),
+                Language::Rust => "fn main() {}",
+                Language::Python => "assert 2 + 2 == 4",
+                Language::JavaScript => "if (2 + 2 !== 4) throw Error();",
+                Language::TypeScript => "const answer: number = 4; if (answer !== 4) throw Error();",
+            };
+            let output = super::run(language, code.into(), CancellationToken::new()).await?;
+            ensure!(output.status == Status::Done,
+                "{language:?}: проверка исполнителя в песочнице не прошла: {}",
+                output.text.chars().take(400).collect::<String>());
+            Ok::<_, anyhow::Error>(())
+        }).await?;
+        Ok(())
     }
 
-    async fn probe(language: Language) -> Result<()> {
+    async fn probe() -> Result<()> {
+        let token = CancellationToken::new();
+        let _slot = slot(&token).await;
         let mut command = sandbox(768, 2)?;
         worker(&mut command).await?;
         command.args([
+            "--remount-ro",
+            "/",
             "--",
             "/xopilot-worker",
             WORKER,
@@ -565,83 +426,207 @@ mod linux {
         ]);
         let outcome = execute(
             command,
-            &CancellationToken::new(),
+            &[],
+            None,
+            &token,
             Duration::from_secs(3),
         )
         .await?;
         ensure!(
-            outcome.status == Status::Done
-                && outcome.text == "XOPILOT_SANDBOX_OK\n",
+            outcome.end == Termination::Exited(0)
+                && outcome.stdout
+                    == b"XOPILOT_SANDBOX_OK\n",
             "Песочница Bubblewrap недоступна на этой системе: {}",
-            outcome
-                .text
+            String::from_utf8_lossy(&outcome.stderr)
                 .trim()
                 .chars()
                 .take(240)
                 .collect::<String>()
         );
-        if language == Language::Rust {
-            let output = run(
-                Language::Rust,
-                "fn main() {}".into(),
-                CancellationToken::new(),
-            )
-            .await?;
-            ensure!(
-                output.status == Status::Done,
-                "Rust недоступен: изолированная проверка компилятора не прошла: {}",
-                output
-                    .text
-                    .chars()
-                    .take(400)
-                    .collect::<String>()
-            );
-        }
         Ok(())
     }
 
+    #[derive(Clone, Copy)]
+    enum Diagnostics {
+        None,
+        Rhai,
+        Rust,
+    }
+
+    fn present(
+        result: ResultData,
+        diagnostics: Diagnostics,
+    ) -> Output {
+        let status = match result.end {
+            Termination::Exited(0) => Status::Done,
+            Termination::Cancelled => Status::Stopped,
+            Termination::TimedOut
+            | Termination::OutputLimit => Status::Limit,
+            Termination::Signaled(
+                libc::SIGXCPU
+                | libc::SIGXFSZ
+                | libc::SIGKILL,
+            )
+            | Termination::Exited(137 | 152 | 153) => {
+                Status::Limit
+            }
+            Termination::Exited(125)
+                if matches!(
+                    diagnostics,
+                    Diagnostics::Rhai
+                ) =>
+            {
+                Status::Limit
+            }
+            _ => Status::Error,
+        };
+        let mut line = None;
+        let mut errors = String::new();
+        for row in String::from_utf8_lossy(&result.stderr)
+            .split_inclusive('\n')
+        {
+            if matches!(diagnostics, Diagnostics::Rhai)
+                && let Some(position) =
+                    row.strip_prefix("XOPILOT_LINE:")
+            {
+                line = position.trim_end().parse().ok();
+                continue;
+            }
+            if matches!(diagnostics, Diagnostics::Rust)
+                && let Ok(value) = serde_json::from_str::<
+                    serde_json::Value,
+                >(row)
+            {
+                line = line.or_else(|| {
+                    value["spans"].as_array()?.iter().find(
+                        |span| {
+                            span["is_primary"] == true
+                                && span["file_name"]
+                                    == "/input"
+                        },
+                    )?["line_start"]
+                        .as_u64()
+                        .map(|n| n as usize)
+                });
+                if let Some(rendered) =
+                    value["rendered"].as_str()
+                {
+                    errors.push_str(rendered);
+                    continue;
+                }
+            }
+            errors.push_str(row);
+        }
+        let mut text =
+            String::from_utf8_lossy(&result.stdout)
+                .into_owned();
+        text.push_str(&errors);
+        text.truncate(
+            text.floor_char_boundary(OUTPUT_LIMIT),
+        );
+        Output {
+            status,
+            text,
+            line,
+            termination: result.end,
+        }
+    }
+
+    fn system_interpreter(path: &Path) -> Result<PathBuf> {
+        let runtime = path.canonicalize().with_context(|| format!(
+            "Исполнитель {} не установлен. Установите системный пакет Python или Node.js (в зависимости от языка).",
+            path.display()
+        ))?;
+        ensure!(
+            runtime.starts_with("/usr/bin")
+                && runtime.is_file()
+                && runtime.metadata()?.permissions().mode()
+                    & 0o111
+                    != 0,
+            "Исполнитель должен быть системным исполняемым файлом в /usr/bin"
+        );
+        Ok(runtime)
+    }
+
     pub async fn run(
-        language: Language,
-        code: String,
-        token: CancellationToken,
+        request: Request,
+        token: &CancellationToken,
+        events: Option<&UnboundedSender<Chunk>>,
     ) -> Result<Output> {
+        let Request {
+            language,
+            code,
+            args,
+            stdin,
+        } = request;
         ensure!(code.len() <= super::super::code_blocks::MAX_CODE_BYTES, "Код превышает 128 КиБ");
+        ensure!(
+            stdin.len() <= INPUT_LIMIT,
+            "Стандартный ввод превышает 64 КиБ"
+        );
+        ensure!(
+            args.len() <= 63
+                && args.iter().all(|arg| arg.len() <= 1024
+                    && !arg.contains('\0')),
+            "Нужно не более 63 аргументов до 1 КиБ без нулевых байтов"
+        );
+        let Some(_slot) = slot(token).await else {
+            return Ok(Output {
+                status: Status::Stopped,
+                text: String::new(),
+                line: None,
+                termination: Termination::Cancelled,
+            });
+        };
         let temp = tempfile::tempdir()?;
         let source = temp.path().join("source");
-        std::fs::write(&source, code)?;
-        let mut command = sandbox(768, 3)?;
-        worker(&mut command).await?;
-        match language {
+        tokio::fs::write(&source, code).await?;
+        // V8 резервирует больше виртуальной памяти, чем Python или отдельный Rust-сниппет.
+        let memory = match language {
+            Language::JavaScript | Language::TypeScript => {
+                3072
+            }
+            _ => 768,
+        };
+        let mut command = sandbox(memory, 3)?;
+        let diagnostics = match language {
             Language::Rhai => {
+                worker(&mut command).await?;
                 bind(
                     &mut command,
                     &source,
                     Path::new("/input"),
                 );
                 command.args([
+                    "--remount-ro",
+                    "/",
                     "--",
                     "/xopilot-worker",
                     WORKER,
                     "rhai",
                 ]);
+                Diagnostics::Rhai
             }
             Language::Rust => {
                 let tools = RustTools::find()?;
+                let build = temp.path().join("build");
+                tokio::fs::create_dir(&build).await?;
                 let output = execute(
                     tools
-                        .compile_command(
-                            &source,
-                            temp.path(),
-                        )
-                        .await?,
-                    &token,
+                        .compile_command(&source, &build)?,
+                    &[],
+                    events,
+                    token,
                     Duration::from_secs(15),
                 )
                 .await?;
-                if output.status != Status::Done {
-                    return Ok(output);
+                if output.end != Termination::Exited(0) {
+                    return Ok(present(
+                        output,
+                        Diagnostics::Rust,
+                    ));
                 }
-                let binary = temp.path().join("program");
+                let binary = build.join("program");
                 let metadata = binary.symlink_metadata()?;
                 ensure!(
                     metadata.is_file()
@@ -650,34 +635,107 @@ mod linux {
                             != 0,
                     "Компилятор не создал программу"
                 );
+                worker(&mut command).await?;
                 bind(
                     &mut command,
                     &binary,
                     Path::new("/program"),
                 );
                 command.args([
+                    "--remount-ro",
+                    "/",
                     "--",
                     "/xopilot-worker",
                     WORKER,
                     "native",
                 ]);
+                Diagnostics::None
             }
-        }
-        execute(command, &token, Duration::from_secs(4))
-            .await
+            Language::Python => {
+                let python = Path::new("/usr/bin/python3");
+                let binary = system_interpreter(python)
+                    .context("Python недоступен")?;
+                bind_system_runtime(&mut command)?;
+                bind(
+                    &mut command,
+                    &std::env::current_exe()?
+                        .canonicalize()?,
+                    Path::new("/xopilot-worker"),
+                );
+                bind(&mut command, &binary, python);
+                bind(
+                    &mut command,
+                    &source,
+                    Path::new("/input.py"),
+                );
+                command.args([
+                    "--remount-ro",
+                    "/",
+                    "--",
+                    "/xopilot-worker",
+                    WORKER,
+                    "python",
+                ]);
+                Diagnostics::None
+            }
+            Language::JavaScript | Language::TypeScript => {
+                let node = Path::new("/usr/bin/node");
+                let binary = system_interpreter(node).context("Нужен системный Node.js с поддержкой permission model и запуска TypeScript (22.18+)")?;
+                bind_system_runtime(&mut command)?;
+                bind(&mut command, &binary, node);
+                let entry =
+                    if language == Language::TypeScript {
+                        "/input.ts"
+                    } else {
+                        "/input.js"
+                    };
+                bind(
+                    &mut command,
+                    &source,
+                    Path::new(entry),
+                );
+                command
+                    .args([
+                        "--remount-ro",
+                        "/",
+                        "--",
+                        "/usr/bin/node",
+                        "--permission",
+                        "--v8-pool-size=2",
+                        "--max-old-space-size=128",
+                    ])
+                    .arg(format!("--allow-fs-read={entry}"))
+                    .args(["--", entry]);
+                Diagnostics::None
+            }
+        };
+        command.args(args);
+        let output = execute(
+            command,
+            &stdin,
+            events,
+            token,
+            Duration::from_secs(4),
+        )
+        .await?;
+        Ok(present(output, diagnostics))
     }
 
     #[cfg(test)]
     #[test]
-    fn no_bubblewrap_means_no_execution_command() {
+    fn missing_system_interpreter_is_reported() {
         let dir = tempfile::tempdir().unwrap();
+        let interpreter =
+            dir.path().join("absent-interpreter");
+        let error =
+            system_interpreter(&interpreter).unwrap_err();
         assert!(
-            sandbox_at(
-                &dir.path().join("absent-bwrap"),
-                768,
-                2
-            )
-            .is_err()
+            error.to_string().contains("не установлен")
+        );
+        assert!(
+            error
+                .to_string()
+                .contains("absent-interpreter")
         );
     }
 
@@ -715,9 +773,30 @@ mod linux {
                         .set_max_map_size(1024)
                         .set_max_call_levels(32)
                         .set_max_expr_depths(64, 32);
+                    use std::io::Read;
+                    let mut stdin = String::new();
+                    std::io::stdin().take(INPUT_LIMIT as u64 + 1).read_to_string(&mut stdin)
+                        .context("Rhai ожидает текстовый UTF-8 во входном потоке")?;
+                    ensure!(
+                        stdin.len() <= INPUT_LIMIT,
+                        "Стандартный ввод превышает 64 КиБ"
+                    );
+                    let argv: rhai::Array = args
+                        .map(|arg| {
+                            rhai::Dynamic::from(
+                                arg.to_string_lossy()
+                                    .into_owned(),
+                            )
+                        })
+                        .collect();
+                    let mut scope = rhai::Scope::new();
+                    scope
+                        .push_constant("argv", argv)
+                        .push_constant("stdin", stdin);
                     match engine
-                        .eval::<rhai::Dynamic>(&code)
-                    {
+                        .eval_with_scope::<rhai::Dynamic>(
+                            &mut scope, &code,
+                        ) {
                         Ok(value) => {
                             if !value.is_unit() {
                                 println!("{value}");
@@ -737,7 +816,7 @@ mod linux {
                         }
                     }
                 }
-                Some("native") => {
+                Some(mode @ ("native" | "python")) => {
                     let limit = libc::rlimit {
                         rlim_cur: 0,
                         rlim_max: 0,
@@ -755,11 +834,28 @@ mod linux {
                         unsafe { libc::geteuid() } != 0,
                         "Нативный код нельзя запускать от root"
                     );
-                    let error = std::process::Command::new(
-                        "/program",
-                    )
-                    .env_clear()
-                    .exec();
+                    let mut program = if mode == "native" {
+                        std::process::Command::new(
+                            "/program",
+                        )
+                    } else {
+                        let mut python =
+                            std::process::Command::new(
+                                "/usr/bin/python3",
+                            );
+                        python.args([
+                            "-I",
+                            "-S",
+                            "-B",
+                            "-u",
+                            "/input.py",
+                        ]);
+                        python
+                    };
+                    let error = program
+                        .env_clear()
+                        .args(args)
+                        .exec();
                     Err(error.into())
                 }
                 _ => bail!("Неизвестный режим исполнения"),

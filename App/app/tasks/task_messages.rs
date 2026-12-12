@@ -38,6 +38,7 @@ pub fn build_task_messages() -> Element {
             span {
                 class: "agent-inline-label",
                 role: "status",
+                "data-working": !paused,
                 icons::build_icon { name: "auto_awesome" }
                 "{status}"
             }
@@ -53,7 +54,7 @@ pub fn build_task_messages() -> Element {
                             "Продолжаю задачу".into()
                         };
                     },
-                    if value.agent_control.as_ref().is_some_and(|control| control.paused()) {
+                    if paused {
                         "Продолжить"
                     } else {
                         "Пауза"

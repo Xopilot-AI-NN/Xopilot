@@ -41,6 +41,12 @@ pub fn preload() {
 fn load() -> Result<Prepared> {
     let began = std::time::Instant::now();
     let store = Store::open()?;
+    #[cfg(target_os = "linux")]
+    if let Err(error) =
+        super::managed_execution::recover(&store)
+    {
+        tracing::warn!(%error, "Не удалось восстановить историю запусков");
+    }
     super::profile::ensure_local(&store)?;
     let snapshot =
         store.with(|db| chat_store::load(db, None))?;

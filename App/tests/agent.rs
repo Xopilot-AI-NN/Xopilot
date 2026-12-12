@@ -174,6 +174,7 @@ async fn scenario(
             url: format!("http://{address}/v1"),
             model: "agent-test".into(),
             key: String::new(),
+            http_private: false,
         }),
         vec![
             json!({"role":"system","content":"Помощник"}),
@@ -218,50 +219,6 @@ async fn premature_success_is_repaired_before_final_answer()
 {
     scenario(true, true).await.unwrap();
 }
-/// Проверяет отмену команды и дочерних процессов до общего таймаута.
-#[tokio::test]
-async fn command_is_cancelled_without_waiting_for_timeout()
-{
-    let root = tempfile::tempdir().unwrap();
-    let token = CancellationToken::new();
-    let cancellation = token.clone();
-    let path = root.path().to_owned();
-    let task = tokio::spawn(async move {
-        agent::command(
-            path,
-            vec![
-                "sh".into(),
-                "-c".into(),
-                "printf started > started.txt; sleep 30"
-                    .into(),
-            ],
-            token,
-        )
-        .await
-    });
-    for _ in 0..100 {
-        if root.path().join("started.txt").exists() {
-            break;
-        }
-        tokio::time::sleep(
-            std::time::Duration::from_millis(10),
-        )
-        .await;
-    }
-    assert!(root.path().join("started.txt").exists());
-    cancellation.cancel();
-    assert!(
-        tokio::time::timeout(
-            std::time::Duration::from_secs(2),
-            task
-        )
-        .await
-        .unwrap()
-        .unwrap()
-        .is_err()
-    );
-}
-
 /// Проверяет выход из повторных чтений к итогу без инструментов.
 #[tokio::test]
 async fn repeated_read_switches_to_summary_without_an_endless_tool_loop()
@@ -370,6 +327,7 @@ async fn repeated_read_switches_to_summary_without_an_endless_tool_loop()
             url: format!("http://{address}/v1"),
             model: "test".into(),
             key: String::new(),
+            http_private: false,
         }),
         vec![
             json!({"role":"system","content":"Helper"}),

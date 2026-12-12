@@ -24,6 +24,7 @@ fn Fixture(
                     url,
                     model: selected_model.clone(),
                     key: "test-key".into(),
+                    http_private: false,
                 },
             )
             .unwrap();
@@ -127,6 +128,7 @@ fn a_stale_compatible_button_cannot_send_to_another_host_or_to_openai()
             url: "https://api.openai.com/v1".into(),
             model: "gpt-image-1".into(),
             key: "official-key".into(),
+            http_private: false,
         },
     )
     .unwrap();

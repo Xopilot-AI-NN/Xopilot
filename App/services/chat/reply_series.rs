@@ -142,6 +142,17 @@ pub fn decide(
     let output = output
         .strip_prefix("```json")
         .and_then(|text| text.strip_suffix("```"))
+        .unwrap_or(output)
+        .trim();
+    // Локальные модели иногда добавляют пояснение вокруг JSON. Берём сам объект.
+    let output = output
+        .find('{')
+        .and_then(|start| {
+            output
+                .rfind('}')
+                .filter(|end| *end > start)
+                .map(|end| &output[start..=end])
+        })
         .unwrap_or(output);
     let chosen =
         match serde_json::from_str::<Decision>(output)? {

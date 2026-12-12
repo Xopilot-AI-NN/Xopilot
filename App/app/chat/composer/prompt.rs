@@ -1,19 +1,14 @@
 // Файл: App/app/chat/composer/prompt.rs
 // Описание: Две строки: поле ввода и компактные инструменты.
-use super::buttons::{add_material, send};
+use super::{
+    buttons::{add_material, send},
+    image_prompt,
+};
 use crate::app::{
     shared::icons,
     state::{self, AppState, Screen},
 };
 use dioxus::prelude::*;
-
-#[path = "image_prompt.rs"]
-mod image_prompt;
-
-#[path = "metrics.rs"]
-mod metrics;
-#[path = "pc_panel.rs"]
-mod pc_panel;
 
 /// Сохраняет набираемый текст и собирает компактные инструменты чата.
 #[component]
@@ -33,7 +28,7 @@ pub fn build_prompt() -> Element {
             if state.read().screen == Screen::Chat {
                 crate::app::shared::activity_dock::build_activity_dock {}
             }
-            pc_panel::PcPanel {}
+
             div {
                 class: "composer",
                 if let Some(id) = draft.reply_to {
@@ -104,8 +99,6 @@ pub fn build_prompt() -> Element {
                             "OpenAI Images · только описание, без истории и вложений."
                         }
                     }
-                } else {
-                    metrics::ComposerMetrics {}
                 }
                 div {
                     class: "composer-tools",
@@ -119,6 +112,7 @@ pub fn build_prompt() -> Element {
                     super::model_picker::build_model_picker {}
                     if !images {
                         super::agent_controls::build_agent_controls {}
+                        super::agent_controls::ThinkingControls {}
                     }
                     span {
                         class: "spacer",
@@ -148,6 +142,7 @@ pub fn build_prompt() -> Element {
                         }
                     }
                 }
+
             }
 
         }

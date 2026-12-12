@@ -2,7 +2,7 @@
 use crate::{
     app::{
         shared::icons,
-        state::{self, AppState, Screen},
+        state::{self, AppState, Screen, TeamState},
     },
     services::task_history::{self, Action},
 };
@@ -14,6 +14,7 @@ pub fn build_action_cards(
     active: bool,
 ) -> Element {
     let mut state = use_context::<Signal<AppState>>();
+    let team = TeamState::from_actions(&actions);
     let title = actions
         .iter()
         .rev()
@@ -41,12 +42,15 @@ pub fn build_action_cards(
             if active {
                 super::task_messages::build_task_messages {}
             }
+            if let Some(team) = team {
+                super::team_card::build_team_card { team }
+            }
             div {
             class: "agent-actions",
             role: "log",
             "aria-live": "off",
             "aria-label": "Журнал ответа",
-            for action in actions {
+            for action in actions.into_iter().filter(|action| action.tool != task_history::TEAM_SUMMARY) {
                 if action.tool == task_history::REPLY_ACTIVITY {
                     if let Some(result) = action.output["result"].as_str() {
                         p { key: "{action.id}", class: "notice",

@@ -155,6 +155,11 @@ pub fn build_window() -> Element {
     let approval = value.approval.clone();
     let approval_open = approval.is_some();
     let outside_chat = value.screen != state::Screen::Chat;
+    #[cfg(target_os = "linux")]
+    let workspace = value
+        .workspace
+        .clone()
+        .filter(|project| !project.folder.is_empty());
     drop(value);
     use_effect(use_reactive(
         (&ready, &has_store),
@@ -204,6 +209,17 @@ pub fn build_window() -> Element {
         not(target_os = "android")
     )))]
     let pet = rsx! {};
+    #[cfg(target_os = "linux")]
+    let main_content = rsx! {
+        super::workspace::workbench::WorkspaceFrame {
+            workspace,
+            chat::chat::build_chat {}
+            {pet}
+        }
+    };
+    #[cfg(not(target_os = "linux"))]
+    let main_content =
+        rsx! { chat::chat::build_chat {} {pet} };
     rsx! {
         document::Title {
             "Xopilot"
@@ -265,9 +281,7 @@ pub fn build_window() -> Element {
                     }
                     main {
                         class: "main",
-                        chat::chat::build_chat {
-                        }
-                        {pet}
+                        {main_content}
                     }
                     menu::menu::build_menu_overlay {
                     }

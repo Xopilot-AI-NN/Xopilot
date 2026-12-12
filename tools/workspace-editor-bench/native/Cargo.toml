@@ -1,0 +1,13 @@
+[package]
+name = "workspace-editor-bench-webkit"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Isolated opt-in helper; no dependency on the app or its local state.
+[workspace]
+
+[dependencies]
+gtk = "=0.18.2"
+javascriptcore-rs = "=1.1.2"
+webkit2gtk = { version = "=2.0.1", features = ["v2_36"] }

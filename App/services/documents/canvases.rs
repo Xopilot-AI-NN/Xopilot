@@ -44,13 +44,18 @@ pub fn site_url(input: &str) -> Result<reqwest::Url> {
     let input = input.trim();
     ensure!(
         !input.chars().any(|c| c.is_control() || c == '\\')
-            && input.get(..8).is_some_and(|s| s.eq_ignore_ascii_case("https://")),
+            && input.get(..8).is_some_and(
+                |s| s.eq_ignore_ascii_case("https://")
+            ),
         "Введите полный HTTPS-адрес сайта"
     );
-    let url = reqwest::Url::parse(input)
-        .map_err(|_| anyhow::anyhow!("Некорректный HTTPS-адрес"))?;
+    let url = reqwest::Url::parse(input).map_err(|_| {
+        anyhow::anyhow!("Некорректный HTTPS-адрес")
+    })?;
     ensure!(
-        url.has_host() && url.username().is_empty() && url.password().is_none(),
+        url.has_host()
+            && url.username().is_empty()
+            && url.password().is_none(),
         "Укажите HTTPS-адрес без логина и пароля"
     );
     Ok(url)
@@ -70,7 +75,9 @@ pub fn save_document(
             .contains(&document.kind.as_str()),
         "Неизвестный вид Canvas"
     );
-    if document.kind == "site" && !document.content.trim().is_empty() {
+    if document.kind == "site"
+        && !document.content.trim().is_empty()
+    {
         site_url(&document.content)?;
     }
     store.with(|db| {

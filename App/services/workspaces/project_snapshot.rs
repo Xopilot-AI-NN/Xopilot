@@ -1,0 +1,1100 @@
+//! Linux-снимок явно выбранных файлов. Отчёт из песочницы недоверенный;
+//! этот модуль ничего не применяет к проекту.
+#![cfg(target_os = "linux")]
+
+use anyhow::{Context, Result, ensure};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{HashMap, HashSet},
+    ffi::{CStr, CString},
+    fs::{self, File, OpenOptions},
+    io::{self, Read, Write},
+    mem::{MaybeUninit, size_of},
+    os::{
+        fd::{AsRawFd, FromRawFd, RawFd},
+        unix::{
+            ffi::OsStrExt,
+            fs::{OpenOptionsExt, PermissionsExt},
+        },
+    },
+    path::Path,
+};
+
+const MAX_FILE: usize = 1024 * 1024;
+const MAX_TOTAL: usize = 8 * MAX_FILE;
+const MAX_FILES: usize = 256;
+const NO_LINKS: u64 =
+    libc::RESOLVE_NO_SYMLINKS | libc::RESOLVE_NO_MAGICLINKS;
+const PROJECT_RESOLVE: u64 = NO_LINKS
+    | libc::RESOLVE_BENEATH
+    | libc::RESOLVE_NO_XDEV;
+
+pub(crate) struct Snapshot {
+    dir: tempfile::TempDir,
+    root: ProjectRoot,
+    files: Vec<String>,
+    manifest: HashMap<String, Baseline>,
+}
+
+struct Baseline {
+    text: String,
+    fingerprint: [u8; 32],
+    stat: libc::stat,
+}
+
+/// `None` (явный JSON `null`) означает удаление.
+#[derive(Deserialize, Serialize)]
+pub(crate) struct Proposal {
+    pub(crate) path: String,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    pub(crate) content: Option<String>,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct Change {
+    pub(crate) path: String,
+    /// Доверенная версия снимка, не текущая версия и не копия из песочницы.
+    pub(crate) before: Option<String>,
+    pub(crate) after: Option<String>,
+    /// Путь изменился, уже занят или не прошёл проверку в оригинале.
+    pub(crate) conflict: bool,
+}
+
+impl Snapshot {
+    /// Либо копирует весь выбранный набор, либо возвращает ошибку, не выдавая частичный снимок.
+    /// Требует openat2, доверенного procfs и права на O_NOATIME; fallback нет.
+    pub(crate) fn new(
+        root: &Path,
+        files: &[String],
+    ) -> Result<Self> {
+        validate_paths(
+            files.iter().map(String::as_str),
+            files.len(),
+        )?;
+        let root = ProjectRoot::new(root)?;
+        let dir = tempfile::Builder::new()
+            .permissions(fs::Permissions::from_mode(0o700))
+            .tempdir()?;
+        let mut manifest =
+            HashMap::with_capacity(files.len());
+        let mut remaining = MAX_TOTAL;
+        for path in files {
+            let (text, stat) = root.read_text(path, remaining.min(MAX_FILE), None)
+                .with_context(|| format!("Не удалось включить {path:?} в снимок"))?;
+            remaining -= text.len();
+            let copy = dir.path().join(path);
+            if let Some(parent) = copy.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(copy)?
+                .write_all(text.as_bytes())?;
+            manifest.insert(
+                path.clone(),
+                Baseline {
+                    fingerprint: fingerprint(&text),
+                    text,
+                    stat,
+                },
+            );
+        }
+        Ok(Self {
+            dir,
+            root,
+            files: files.to_vec(),
+            manifest,
+        })
+    }
+
+    /// Каталог живёт до уничтожения снимка. Для исполнения копировать его, а не монтировать на запись.
+    pub(crate) fn path(&self) -> &Path {
+        self.dir.path()
+    }
+
+    /// Разрешённые исходные пути в порядке, переданном в `new`.
+    pub(crate) fn files(&self) -> &[String] {
+        &self.files
+    }
+
+    /// Возвращает изменения в порядке отчёта, пропуская совпадения со снимком.
+    /// Вне списка возможно только создание в существующем безопасном каталоге;
+    /// отсутствие определяем на момент сбора, не сканируя проект при создании снимка.
+    /// Даже `conflict == false` не заменяет проверку при будущем применении.
+    pub(crate) fn collect(
+        &self,
+        root: &Path,
+        candidates: Vec<Proposal>,
+    ) -> Result<Vec<Change>> {
+        validate_paths(
+            candidates.iter().map(|p| p.path.as_str()),
+            candidates.len(),
+        )?;
+        let mut remaining = MAX_TOTAL;
+        for proposal in &candidates {
+            if let Some(text) = &proposal.content {
+                ensure!(
+                    text.len() <= remaining.min(MAX_FILE),
+                    "Превышен лимит текста предложений"
+                );
+                validate_text(text).with_context(|| {
+                    format!(
+                        "Недопустимый текст для {:?}",
+                        proposal.path
+                    )
+                })?;
+                remaining -= text.len();
+            } else {
+                ensure!(
+                    self.manifest
+                        .contains_key(&proposal.path),
+                    "Нельзя предложить удаление вне снимка: {:?}",
+                    proposal.path
+                );
+            }
+        }
+        self.root.verify_root(root)?;
+
+        let mut changes = Vec::new();
+        for Proposal { path, content } in candidates {
+            let (before, conflict) = if let Some(entry) =
+                self.manifest.get(&path)
+            {
+                if content.as_deref()
+                    == Some(entry.text.as_str())
+                {
+                    continue;
+                }
+                let unchanged = matches!(
+                    self.root.read_text(&path, entry.text.len(), Some(&entry.stat)),
+                    Ok((text, _)) if fingerprint(&text) == entry.fingerprint
+                );
+                (Some(entry.text.clone()), !unchanged)
+            } else {
+                (None, !self.root.can_create(&path))
+            };
+            changes.push(Change {
+                path,
+                before,
+                after: content,
+                conflict,
+            });
+        }
+        Ok(changes)
+    }
+}
+
+pub(crate) struct ProjectRoot {
+    dir: File,
+    proc_fd: File,
+}
+
+impl ProjectRoot {
+    pub(crate) fn new(root: &Path) -> Result<Self> {
+        let dir = Self::open_root(root)?;
+        let proc_fd = open_path(
+            libc::AT_FDCWD,
+            c"/proc/self/fd",
+            libc::O_DIRECTORY,
+            0,
+        )
+        .context("Недоступен /proc/self/fd")?;
+        let mut fs = MaybeUninit::<libc::statfs>::uninit();
+        // SAFETY: fd жив, указатель ведёт в буфер для результата fstatfs.
+        if unsafe {
+            libc::fstatfs(
+                proc_fd.as_raw_fd(),
+                fs.as_mut_ptr(),
+            )
+        } != 0
+        {
+            return Err(io::Error::last_os_error().into());
+        }
+        // SAFETY: успешный fstatfs инициализировал результат.
+        ensure!(
+            unsafe { fs.assume_init() }.f_type as u64
+                == libc::PROC_SUPER_MAGIC as u64,
+            "/proc/self/fd не на procfs"
+        );
+        Ok(Self { dir, proc_fd })
+    }
+
+    pub(crate) fn open_root(root: &Path) -> Result<File> {
+        // Сам доверенный корень может находиться на отдельном монтировании.
+        let path =
+            CString::new(root.as_os_str().as_bytes())?;
+        open_path(libc::AT_FDCWD, &path, libc::O_DIRECTORY, NO_LINKS)
+            .context("Нет доступа к корню проекта через openat2 без ссылок")
+    }
+
+    pub(crate) fn verify_root(
+        &self,
+        root: &Path,
+    ) -> Result<()> {
+        let current = Self::open_root(root)?;
+        ensure!(
+            same_inode(
+                &fstat(&self.dir)?,
+                &fstat(&current)?
+            ),
+            "Корень проекта изменился"
+        );
+        Ok(())
+    }
+
+    pub(crate) fn resolve(
+        &self,
+        path: &str,
+        flags: libc::c_int,
+    ) -> io::Result<File> {
+        open_path(
+            self.dir.as_raw_fd(),
+            &CString::new(path)?,
+            flags,
+            PROJECT_RESOLVE,
+        )
+    }
+
+    pub(crate) fn regular_file(
+        &self,
+        path: &str,
+    ) -> Result<(File, libc::stat)> {
+        let target = self.resolve(path, 0)?;
+        let stat = fstat(&target)?;
+        ensure!(
+            is_single_regular(&stat),
+            "Нужен обычный файл без жёстких ссылок"
+        );
+        Ok((target, stat))
+    }
+
+    /// Вызывать только после проверки типа закреплённого дескриптора.
+    pub(crate) fn open_pinned(
+        &self,
+        target: &File,
+        flags: libc::c_int,
+    ) -> io::Result<File> {
+        let name =
+            CString::new(target.as_raw_fd().to_string())?;
+        // Это намеренный переход по magic link procfs к уже проверенному inode,
+        // а не повторное открытие имени в дереве проекта. target должен оставаться жив.
+        // SAFETY: оба fd живы; name — NUL-terminated имя без пользовательского ввода.
+        let raw = unsafe {
+            libc::openat(
+                self.proc_fd.as_raw_fd(),
+                name.as_ptr(),
+                flags
+                    | libc::O_CLOEXEC
+                    | libc::O_NONBLOCK
+                    | libc::O_NOCTTY,
+            )
+        };
+        if raw < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: openat вернул новый fd, которым теперь владеет File.
+        Ok(unsafe { File::from_raw_fd(raw) })
+    }
+
+    pub(crate) fn read_bytes(
+        &self,
+        path: &str,
+        target: &File,
+        initial: &libc::stat,
+        limit: usize,
+    ) -> Result<Vec<u8>> {
+        let len = usize::try_from(initial.st_size)?;
+        ensure!(
+            len <= limit,
+            "Превышен лимит размера файла"
+        );
+        let data = self.open_pinned(
+            target,
+            libc::O_RDONLY | libc::O_NOATIME,
+        )?;
+        ensure!(
+            same_version(initial, &fstat(&data)?),
+            "Файл подменён до чтения"
+        );
+        let mut bytes = Vec::with_capacity(len);
+        (&data)
+            .take(len as u64 + 1)
+            .read_to_end(&mut bytes)?;
+        ensure!(
+            bytes.len() == len
+                && same_version(initial, &fstat(&data)?)
+                && same_version(
+                    initial,
+                    &fstat(&self.resolve(path, 0)?)?
+                ),
+            "Файл изменился при чтении"
+        );
+        Ok(bytes)
+    }
+
+    fn read_text(
+        &self,
+        path: &str,
+        limit: usize,
+        expected: Option<&libc::stat>,
+    ) -> Result<(String, libc::stat)> {
+        let (target, initial) = self.regular_file(path)?;
+        ensure!(
+            expected.is_none_or(|old| same_version(
+                old, &initial
+            )),
+            "Исходный файл изменился"
+        );
+        let bytes = self
+            .read_bytes(path, &target, &initial, limit)?;
+        let text = String::from_utf8(bytes)
+            .context("Файл не в UTF-8")?;
+        validate_text(&text)?;
+        Ok((text, initial))
+    }
+
+    fn can_create(&self, path: &str) -> bool {
+        let parent = path
+            .rsplit_once('/')
+            .map_or(".", |(parent, _)| parent);
+        let check_parent = || {
+            fstat(&self.resolve(parent, libc::O_DIRECTORY)?)
+        };
+        // Только ENOENT для конечного имени при доступном родителе, а не ссылка,
+        // запрет доступа, чужое монтирование или отсутствующая цепочка каталогов.
+        let Ok(before) = check_parent() else {
+            return false;
+        };
+        matches!(self.resolve(path, 0), Err(err) if err.raw_os_error() == Some(libc::ENOENT))
+            && check_parent().is_ok_and(|after| {
+                same_version(&before, &after)
+            })
+    }
+}
+
+fn open_path(
+    base: RawFd,
+    path: &CStr,
+    flags: libc::c_int,
+    resolve: u64,
+) -> io::Result<File> {
+    // SAFETY: нули допустимы для всех полей структуры ABI openat2.
+    let mut how: libc::open_how =
+        unsafe { std::mem::zeroed() };
+    how.flags =
+        (libc::O_PATH | libc::O_CLOEXEC | flags) as u64;
+    how.resolve = resolve;
+    // SAFETY: путь NUL-terminated; указатель на how валиден на весь системный вызов.
+    let raw = unsafe {
+        libc::syscall(
+            libc::SYS_openat2,
+            base,
+            path.as_ptr(),
+            &how,
+            size_of::<libc::open_how>(),
+        )
+    };
+    if raw < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: syscall вернул новый файловый дескриптор.
+    Ok(unsafe { File::from_raw_fd(raw as RawFd) })
+}
+
+pub(crate) fn fstat(file: &File) -> io::Result<libc::stat> {
+    let mut stat = MaybeUninit::uninit();
+    // SAFETY: fd жив, указатель ведёт в буфер для результата fstat.
+    if unsafe {
+        libc::fstat(file.as_raw_fd(), stat.as_mut_ptr())
+    } != 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: успешный fstat инициализировал результат.
+    Ok(unsafe { stat.assume_init() })
+}
+
+pub(crate) fn is_single_regular(stat: &libc::stat) -> bool {
+    stat.st_mode & libc::S_IFMT == libc::S_IFREG
+        && stat.st_nlink == 1
+}
+
+pub(crate) fn same_inode(
+    a: &libc::stat,
+    b: &libc::stat,
+) -> bool {
+    a.st_dev == b.st_dev && a.st_ino == b.st_ino
+}
+
+pub(crate) fn same_version(
+    a: &libc::stat,
+    b: &libc::stat,
+) -> bool {
+    same_inode(a, b)
+        && a.st_mode == b.st_mode
+        && a.st_nlink == b.st_nlink
+        && a.st_size == b.st_size
+        && a.st_mtime == b.st_mtime
+        && a.st_mtime_nsec == b.st_mtime_nsec
+        && a.st_ctime == b.st_ctime
+        && a.st_ctime_nsec == b.st_ctime_nsec
+}
+
+fn fingerprint(text: &str) -> [u8; 32] {
+    Sha256::digest(text.as_bytes()).into()
+}
+
+fn validate_paths<'a>(
+    paths: impl Iterator<Item = &'a str>,
+    count: usize,
+) -> Result<()> {
+    ensure!(
+        count <= MAX_FILES,
+        "Разрешено не больше 256 файлов"
+    );
+    let mut seen = HashSet::with_capacity(count);
+    for path in paths {
+        validate_path(path)?;
+        ensure!(seen.insert(path), "Повтор пути: {path:?}");
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_path(path: &str) -> Result<()> {
+    ensure!(
+        path.len() < libc::PATH_MAX as usize
+            && !path.contains('\\')
+            && !path.chars().any(char::is_control),
+        "Некорректный путь"
+    );
+    for part in path.split('/') {
+        ensure!(
+            !part.is_empty()
+                && part != "."
+                && part != ".."
+                && part.len() <= libc::NAME_MAX as usize,
+            "Некорректный путь: {path:?}"
+        );
+        ensure!(
+            !sensitive_name(part),
+            "Закрытое имя в пути: {path:?}"
+        );
+    }
+    Ok(())
+}
+
+fn sensitive_name(part: &str) -> bool {
+    let name = part.to_ascii_lowercase();
+    if name.starts_with('.') {
+        return !matches!(
+            name.as_str(),
+            ".github" | ".gitignore" | ".env.example"
+        );
+    }
+    let stem = name.split('.').next().unwrap_or(&name);
+    matches!(
+        stem,
+        "env"
+            | "credential"
+            | "credentials"
+            | "secret"
+            | "secrets"
+            | "passwd"
+            | "shadow"
+            | "kubeconfig"
+            | "authorized_keys"
+            | "known_hosts"
+            | "service-account"
+            | "service_account"
+            | "private_key"
+    ) || [
+        "id_rsa",
+        "id_ed25519",
+        "id_ecdsa",
+        "id_dsa",
+        "client_secret_",
+    ]
+    .iter()
+    .any(|prefix| name.starts_with(prefix))
+        || [
+            ".env",
+            ".pem",
+            ".key",
+            ".p12",
+            ".pfx",
+            ".jks",
+            ".keystore",
+            ".kdbx",
+        ]
+        .iter()
+        .any(|suffix| name.ends_with(suffix))
+}
+
+/// Эвристика, не DLP: произвольный, закодированный или разбитый секрет может пройти,
+/// а пример ключа или присваивание-заглушка могут быть отклонены. Нужен ручной отбор.
+fn validate_text(text: &str) -> Result<()> {
+    ensure!(
+        !text.chars().any(|c| c.is_control()
+            && !matches!(c, '\t' | '\r' | '\n')),
+        "Управляющие символы или двоичные данные"
+    );
+    let lower = text.to_ascii_lowercase();
+    ensure!(
+        !lower.lines().any(|line| {
+            line.contains("putty-user-key-file-")
+                || (line.contains("-----begin ")
+                    && line.contains("private key")
+                    && line.contains("-----"))
+                || secret_assignment(line)
+        }) && !lower
+            .split(|c: char| !c.is_ascii_alphanumeric()
+                && !matches!(c, '_' | '-'))
+            .any(|token| [
+                "ghp_",
+                "gho_",
+                "ghu_",
+                "ghs_",
+                "ghr_",
+                "github_pat_",
+                "glpat-",
+                "xoxb-",
+                "xoxp-",
+                "sk-",
+                "aiza"
+            ]
+            .iter()
+            .any(|prefix| token.starts_with(prefix)
+                && token.len() >= prefix.len() + 16)
+                || (token.len() == 20
+                    && (token.starts_with("akia")
+                        || token.starts_with("asia")))),
+        "Обнаружены признаки закрытого ключа или учётных данных"
+    );
+    Ok(())
+}
+
+fn secret_assignment(line: &str) -> bool {
+    let Some((key, value)) = line.split_once(['=', ':'])
+    else {
+        return false;
+    };
+    let key = key.trim();
+    let key = key
+        .strip_prefix("export ")
+        .unwrap_or(key)
+        .trim_matches(['\'', '"']);
+    if !key
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    {
+        return false;
+    }
+    let value = value
+        .trim()
+        .trim_end_matches([',', ';'])
+        .trim_end()
+        .trim_matches(['\'', '"']);
+    !value.is_empty()
+        && (matches!(
+            key,
+            "password"
+                | "passwd"
+                | "api_key"
+                | "apikey"
+                | "private_key"
+                | "access_token"
+                | "auth_token"
+                | "client_secret"
+                | "secret_access_key"
+        ) || [
+            "_password",
+            "_api_key",
+            "_access_token",
+            "_auth_token",
+            "_client_secret",
+            "_private_key",
+            "_secret_access_key",
+        ]
+        .iter()
+        .any(|suffix| key.ends_with(suffix)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        os::unix::{fs::symlink, net::UnixListener},
+        time::SystemTime,
+    };
+
+    fn paths(files: &[&str]) -> Vec<String> {
+        files.iter().map(|name| (*name).into()).collect()
+    }
+
+    fn proposal(
+        path: &str,
+        content: Option<&str>,
+    ) -> Proposal {
+        Proposal {
+            path: path.into(),
+            content: content.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn copies_only_selected_files_and_never_applies_changes()
+    -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let base = root.path();
+        fs::create_dir(base.join("src"))?;
+        fs::write(
+            base.join("src/selected.txt"),
+            "исходник\n",
+        )?;
+        fs::write(base.join("remove.txt"), "keep me")?;
+        fs::write(base.join("unchanged.txt"), "same")?;
+        fs::write(base.join("ignored.txt"), "excluded")?;
+        let file =
+            File::open(base.join("src/selected.txt"))?;
+        file.set_times(
+            fs::FileTimes::new()
+                .set_accessed(SystemTime::UNIX_EPOCH),
+        )?;
+        let allowed = paths(&[
+            "src/selected.txt",
+            "remove.txt",
+            "unchanged.txt",
+        ]);
+        let snapshot = Snapshot::new(base, &allowed)?;
+        assert_eq!(
+            fs::metadata(snapshot.path())?
+                .permissions()
+                .mode()
+                & 0o077,
+            0
+        );
+        assert_eq!(snapshot.files(), allowed);
+        assert_eq!(
+            fs::read_to_string(
+                snapshot.path().join("src/selected.txt")
+            )?,
+            "исходник\n"
+        );
+        assert!(
+            !snapshot.path().join("ignored.txt").exists()
+        );
+
+        // Подмена копии не меняет доверенный before.
+        fs::write(
+            snapshot.path().join("src/selected.txt"),
+            "untrusted",
+        )?;
+        let changes = snapshot.collect(
+            base,
+            vec![
+                proposal(
+                    "src/selected.txt",
+                    Some("edited"),
+                ),
+                proposal("remove.txt", None),
+                proposal("src/new.txt", Some("")),
+                proposal("unchanged.txt", Some("same")),
+            ],
+        )?;
+        assert_eq!(changes.len(), 3);
+        assert!(changes.iter().all(|c| !c.conflict));
+        assert_eq!(
+            changes[0].before.as_deref(),
+            Some("исходник\n")
+        );
+        assert_eq!(
+            changes[0].after.as_deref(),
+            Some("edited")
+        );
+        assert_eq!(
+            changes[1].before.as_deref(),
+            Some("keep me")
+        );
+        assert_eq!(changes[1].after, None);
+        assert_eq!(changes[2].before, None);
+        assert_eq!(changes[2].after.as_deref(), Some(""));
+        assert_eq!(
+            file.metadata()?.accessed()?,
+            SystemTime::UNIX_EPOCH
+        );
+        assert_eq!(
+            fs::read_to_string(
+                base.join("src/selected.txt")
+            )?,
+            "исходник\n"
+        );
+        assert_eq!(
+            fs::read_to_string(base.join("remove.txt"))?,
+            "keep me"
+        );
+        assert!(!base.join("src/new.txt").exists());
+        let scratch = snapshot.path().to_owned();
+        drop(snapshot);
+        assert!(!scratch.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_traversal_and_all_project_symlinks()
+    -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let outside = tempfile::tempdir()?;
+        fs::write(
+            outside.path().join("note.txt"),
+            "outside",
+        )?;
+        fs::write(root.path().join("real.txt"), "inside")?;
+        symlink(
+            outside.path(),
+            root.path().join("external"),
+        )?;
+        symlink("real.txt", root.path().join("local.txt"))?;
+        symlink(
+            "missing",
+            root.path().join("dangling.txt"),
+        )?;
+        for path in [
+            "external/note.txt",
+            "local.txt",
+            "dangling.txt",
+            "../real.txt",
+            "/real.txt",
+            "./real.txt",
+            "external//note.txt",
+            "real.txt/",
+            "a\\real.txt",
+            "x\0y",
+        ] {
+            assert!(
+                Snapshot::new(root.path(), &paths(&[path]))
+                    .is_err(),
+                "{path:?}"
+            );
+        }
+        assert!(
+            Snapshot::new(
+                &outside.path().join("alias"),
+                &[]
+            )
+            .is_err()
+        );
+        symlink(root.path(), outside.path().join("alias"))?;
+        assert!(
+            Snapshot::new(
+                &outside.path().join("alias"),
+                &paths(&["real.txt"])
+            )
+            .is_err()
+        );
+        let snapshot = Snapshot::new(root.path(), &[])?;
+        let changes = snapshot.collect(
+            root.path(),
+            vec![
+                proposal("external/new.txt", Some("x")),
+                proposal("dangling.txt", Some("x")),
+            ],
+        )?;
+        assert!(changes.iter().all(|c| c.conflict));
+        assert!(
+            snapshot
+                .collect(
+                    root.path(),
+                    vec![proposal("../escape", Some("x"))]
+                )
+                .is_err()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_crossing_into_procfs_from_root() -> Result<()>
+    {
+        let root = ProjectRoot::new(Path::new("/"))?;
+        let err = root
+            .resolve("proc", 0)
+            .expect_err("procfs is a submount");
+        assert_eq!(err.raw_os_error(), Some(libc::EXDEV));
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_fifo_socket_and_both_hardlink_names()
+    -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let fifo = CString::new(
+            root.path().join("fifo").as_os_str().as_bytes(),
+        )?;
+        // SAFETY: fifo is a NUL-terminated path in the test's private directory.
+        if unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }
+            != 0
+        {
+            return Err(io::Error::last_os_error().into());
+        }
+        let _socket =
+            UnixListener::bind(root.path().join("socket"))?;
+        fs::write(root.path().join("original"), "text")?;
+        fs::hard_link(
+            root.path().join("original"),
+            root.path().join("hardlink"),
+        )?;
+        for path in
+            ["fifo", "socket", "original", "hardlink"]
+        {
+            assert!(
+                Snapshot::new(root.path(), &paths(&[path]))
+                    .is_err(),
+                "{path:?}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_secret_names_and_markers_and_binary_data()
+    -> Result<()> {
+        let root = tempfile::tempdir()?;
+        fs::create_dir(root.path().join("secrets"))?;
+        for (path, data) in [
+            (".env", b"anything".as_slice()),
+            ("secrets/file.txt", b"anything"),
+            ("cert.PEM", b"anything"),
+            ("id_ed25519.pub", b"anything"),
+            (
+                "normal.txt",
+                b"-----BEGIN OPENSSH PRIVATE KEY-----\n",
+            ),
+            (
+                "fake-config.txt",
+                b"export AWS_SECRET_ACCESS_KEY=test-only",
+            ),
+            ("token.txt", b"ghp_0123456789abcdefghij"),
+            ("nul.txt", b"text\0"),
+            ("binary.txt", b"\x02\x03"),
+            ("nonutf8", b"\xff"),
+        ] {
+            fs::write(root.path().join(path), data)?;
+            assert!(
+                Snapshot::new(root.path(), &paths(&[path]))
+                    .is_err(),
+                "{path:?}"
+            );
+        }
+        fs::write(
+            root.path().join(".env.example"),
+            "API_KEY=\n",
+        )?;
+        let snapshot = Snapshot::new(
+            root.path(),
+            &paths(&[".env.example"]),
+        )?;
+        for (path, content) in [
+            (".env", "x"),
+            ("safe.txt", "-----BEGIN PRIVATE KEY-----"),
+            ("binary.txt", "abc\0"),
+        ] {
+            assert!(
+                snapshot
+                    .collect(
+                        root.path(),
+                        vec![proposal(path, Some(content))]
+                    )
+                    .is_err()
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn reports_external_edits_and_replacements_without_exposing_them()
+    -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let base = root.path();
+        fs::write(base.join("edited.txt"), "base")?;
+        fs::write(base.join("replaced.txt"), "base")?;
+        fs::write(base.join("deleted.txt"), "base")?;
+        fs::write(
+            base.join("excluded.txt"),
+            "not selected",
+        )?;
+        let snapshot = Snapshot::new(
+            base,
+            &paths(&[
+                "edited.txt",
+                "replaced.txt",
+                "deleted.txt",
+            ]),
+        )?;
+        fs::write(base.join("edited.txt"), "edit")?;
+        fs::write(base.join("appeared.txt"), "external")?;
+        fs::write(base.join("temporary.txt"), "base")?;
+        fs::rename(
+            base.join("temporary.txt"),
+            base.join("replaced.txt"),
+        )?;
+        fs::remove_file(base.join("deleted.txt"))?;
+        let changes = snapshot.collect(
+            base,
+            vec![
+                proposal("edited.txt", Some("updated")),
+                proposal("replaced.txt", None),
+                proposal("deleted.txt", Some("updated")),
+                proposal("appeared.txt", Some("new")),
+                proposal("excluded.txt", Some("new")),
+                proposal("missing/subdir.txt", Some("new")),
+            ],
+        )?;
+        assert_eq!(changes.len(), 6);
+        assert!(changes.iter().all(|c| c.conflict));
+        assert!(
+            changes[..3]
+                .iter()
+                .all(
+                    |c| c.before.as_deref() == Some("base")
+                )
+        );
+        assert!(
+            changes[3..].iter().all(|c| c.before.is_none())
+        );
+        assert_eq!(
+            fs::read_to_string(base.join("edited.txt"))?,
+            "edit"
+        );
+        assert_eq!(
+            fs::read_to_string(base.join("appeared.txt"))?,
+            "external"
+        );
+        assert!(
+            snapshot
+                .collect(
+                    base,
+                    vec![proposal("excluded.txt", None)]
+                )
+                .is_err()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_replaced_project_root() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().join("root");
+        fs::create_dir(&root)?;
+        let snapshot = Snapshot::new(&root, &[])?;
+        fs::rename(&root, temp.path().join("old-root"))?;
+        fs::create_dir(&root)?;
+        assert!(
+            snapshot
+                .collect(
+                    &root,
+                    vec![proposal("new.txt", Some("x"))]
+                )
+                .is_err()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn enforces_file_count_size_and_total_in_both_directions()
+    -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let base = root.path();
+        let max = "a".repeat(MAX_FILE);
+        let too_large = "a".repeat(MAX_FILE + 1);
+        fs::write(base.join("large"), &too_large)?;
+        assert!(
+            Snapshot::new(base, &paths(&["large"]))
+                .is_err()
+        );
+        let names = (0..9)
+            .map(|i| format!("file-{i}"))
+            .collect::<Vec<_>>();
+        for name in &names {
+            fs::write(base.join(name), &max)?;
+        }
+        assert!(Snapshot::new(base, &names).is_err());
+        assert!(Snapshot::new(base, &names[..8]).is_ok());
+        assert!(
+            Snapshot::new(
+                base,
+                &paths(&["file-0", "file-0"])
+            )
+            .is_err()
+        );
+        assert!(
+            Snapshot::new(
+                base,
+                &vec![String::new(); MAX_FILES + 1]
+            )
+            .is_err()
+        );
+        let snapshot = Snapshot::new(base, &[])?;
+        assert!(
+            snapshot
+                .collect(
+                    base,
+                    vec![proposal("new", Some(&too_large))]
+                )
+                .is_err()
+        );
+        assert!(
+            snapshot
+                .collect(
+                    base,
+                    names
+                        .iter()
+                        .map(|p| proposal(p, Some(&max)))
+                        .collect()
+                )
+                .is_err()
+        );
+        assert!(
+            snapshot
+                .collect(
+                    base,
+                    (0..=MAX_FILES)
+                        .map(|i| proposal(
+                            &i.to_string(),
+                            Some("")
+                        ))
+                        .collect()
+                )
+                .is_err()
+        );
+        assert!(
+            snapshot
+                .collect(
+                    base,
+                    vec![
+                        proposal("new", Some("a")),
+                        proposal("new", Some("b"))
+                    ]
+                )
+                .is_err()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn proposal_requires_explicit_null_for_deletion()
+    -> Result<()> {
+        assert!(
+            serde_json::from_str::<Proposal>(
+                r#"{"path":"file.txt"}"#
+            )
+            .is_err()
+        );
+        let deletion: Proposal = serde_json::from_str(
+            r#"{"path":"file.txt","content":null}"#,
+        )?;
+        assert!(deletion.content.is_none());
+        Ok(())
+    }
+}

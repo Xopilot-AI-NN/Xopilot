@@ -52,7 +52,7 @@ Compared with the latest published prerelease, [dev-v2.0.12](https://github.com/
 - Migrated the UI and services from Python / Flet to **Rust / Dioxus**, removing Python environments, PyO3, and Flutter from the build. Preserved the directory architecture and the descriptive Rust coding style, including Russian-language comments.
 - Restored the familiar layout: menus, cards, color palettes, Canvas, and settings layered over the chat. Fixed lists, window dimensions, and independent scrolling across sections.
 - Integrated native **LiteRT-LM** with Gemma4-e2b/e4b. Added SHA-256 verification, one-click file selection, automatic GPU/CPU selection, and memory release. Model weights and the compatible KV context are reused between requests.
-- Ported the agent loop: reading and modifying project files, running commands, using Canvas and memory, and searching chats. Added approvals, pause and stop controls, and action cards inside conversations; fixed internal JSON leaking into replies and checks for unverified claims of success.
+- Ported the agent loop: reading and modifying project files, using Canvas and memory, and searching chats. Added approvals, pause and stop controls, and action cards inside conversations; fixed internal JSON leaking into replies and checks for unverified claims of success.
 - Simplified local profiles: one is created automatically. Names and avatars can be changed by clicking them; Google and email registration still rely on the server and require it to be enabled.
 - Fixed the Android system Back button: open dialogs close in order, and Back from the root chat backgrounds the app. The chat, draft, section, and scroll position are saved so they can be restored after Android kills the process.
 - Moved Android model downloads to the system **DownloadManager**. Downloads and percentage notifications continue even when the UI process is gone; the same task is restored when the app returns. Delivered files are checked against SHA-256 before installation. Downloads resume automatically after waiting for a network connection; manual cancellation removes the system task. On desktop, the previous pause-and-resume behavior using HTTP Range remains available.
@@ -72,7 +72,7 @@ Compared with the latest published prerelease, [dev-v2.0.12](https://github.com/
 | Area | What Xopilot can do |
 |---|---|
 | **Chat** | Chat and message history and search, local bookmarks, editing, Markdown export, prompt templates, attachments, streaming replies and cancellation, and selection of a local model or API |
-| **Projects** | Workspaces with instructions and a selected directory; code search, reading and editing files, Git status/diff, and running commands in a connected project |
+| **Projects** | Workspaces with instructions and a selected directory; code search, reading and editing files, and Git status/diff |
 | **Canvas** | Text and Markdown, code, sandboxed HTML preview, document saving and switching; drawings from the previous version are retained, but the drawing editor is still being ported |
 | **Memory** | Personal instructions and saved facts, editing under personalization, and agent-assisted saving with confirmation |
 | **Agent** | Project files, Canvas, chat search, and memory; expandable action results within conversations, pause and stop controls, approvals, or an explicitly selected automatic mode |
@@ -88,7 +88,9 @@ Local model weights remain in memory between requests. When a conversation conti
 
 The agent validates response formats and tool results. Typical claims of completion without a successful tool action are returned to the model for correction; this is not a guarantee that every request will be understood correctly. Explicitly quoted text for Canvas creation is checked before being written. The app restricts access to the selected project directory and verifies approvals independently of model output.
 
-A connected project supports code search, Git integration, and an editor that detects external file changes. A file modified after the agent opened or read it cannot be overwritten using an outdated revision. Commands run with the current user's permissions in the selected directory, with time and output limits. **This is not an isolated operating-system sandbox.**
+A connected project supports code search, Git integration, and an editor that detects external file changes. A file modified after the agent opened or read it cannot be overwritten using an outdated revision. Arbitrary host commands are disabled until isolated workspace execution is available.
+
+On Linux, saved Rhai, single-file Rust, Python, JavaScript, and TypeScript chat snippets can run in Bubblewrap without network, home directory, or workspace access. Each language needs its corresponding runtime, and there is no fallback to host execution. See the [Developer Mode roadmap](DEVELOPER_MODE_ROADMAP.md).
 
 The interface uses shared color palettes, cards, lists, and indicators. Each panel retains its own scroll position. Notifications appear above the chat composer or in the upper-right corner outside the chat and disappear after 3 seconds; active downloads and approval prompts remain visible. Subtle animations respect `prefers-reduced-motion`.
 

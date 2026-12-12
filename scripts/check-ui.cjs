@@ -139,6 +139,23 @@ async function stop() {
 const server = http.createServer(async (request, response) => {
     let body = '';
     for await (const chunk of request) body += chunk;
+    const pathname = new URL(request.url || '/', 'http://127.0.0.1').pathname;
+    // Каталог моделей и llama.cpp /props запрашиваются без тела и не входят в историю чата.
+    if (request.method === 'GET') {
+        if (pathname.endsWith('/models')) {
+            response.writeHead(200, {'Content-Type':'application/json'});
+            response.end(JSON.stringify({data:[{id:'interface-test', context_length:1000000}]}));
+        } else {
+            response.writeHead(404, {'Content-Type':'application/json'});
+            response.end('{"error":"not found"}');
+        }
+        return;
+    }
+    if (!body) {
+        response.writeHead(400, {'Content-Type':'application/json'});
+        response.end('{"error":"empty request"}');
+        return;
+    }
     requests.push(JSON.parse(body));
     const message=JSON.parse(body);
     const system=message.messages[0]?.content || '';
@@ -169,6 +186,11 @@ const server = http.createServer(async (request, response) => {
         return;
     }
     if (latest === 'Проверка редактируемого кода') { jsonReply('Пример:\n\n```rhai\nprint(7);\n```\n\n```python\nprint(1)\n```'); return; }
+    if (process.env.XOPILOT_COMPOSER_STATUS_ONLY && system.includes('следующую отдельную реплику ИИ в мессенджере')) {
+        response.writeHead(200, {'Content-Type': 'application/json'});
+        response.end(JSON.stringify({choices: [{message: {content: '{"decision":"finish"}'}}], usage: {prompt_tokens: 40, completion_tokens: 5}}));
+        return;
+    }
     if (latest.startsWith('Исправь блок кода Xopilot №')) { jsonReply('Предлагаю:\n\n```rhai\nprint(99);\n```'); return; }
     if(await replySeries.mock(system,message.messages,jsonReply,response))return;
     if(system.includes('Give a short public work plan')){await wait(120);jsonReply('Проверю данные, составлю план и сверю результат.');return;}
@@ -185,6 +207,15 @@ const server = http.createServer(async (request, response) => {
         await wait(450);
         response.writeHead(200,{'Content-Type':'application/json'});
         response.end(JSON.stringify({choices:[{message:{content:JSON.stringify(answer)}}]}));return;
+    }
+    if (process.env.XOPILOT_COMPOSER_STATUS_ONLY && latest === 'Проверка этапов ответа') {
+        response.writeHead(200, {'Content-Type':'text/event-stream'});
+        await wait(300);
+        if (response.destroyed) return;
+        response.write('data: ' + JSON.stringify({choices:[{delta:{content:'Начало ответа.'}}]}) + '\n\n');
+        await wait(1800);
+        if (!response.destroyed) response.end('data: '+JSON.stringify({choices:[{delta:{content:' **Markdown** и окончание ответа.'}}],usage:{prompt_tokens:120,completion_tokens:30}})+'\n\ndata: [DONE]\n\n');
+        return;
     }
     response.writeHead(200, {'Content-Type':'text/event-stream'});
     response.write('data: ' + JSON.stringify({choices:[{delta:{content:JSON.stringify(message.messages).includes('Уточнение пользователя')?'Уточнение учтено.\n\n':'Потоковый ответ.\n\n'}}]}) + '\n\n');
@@ -547,8 +578,61 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
         await click('Сохранить модель');
         await until("return document.querySelector('.dialog [role=status]')?.textContent==='Настройки модели сохранены';", 'Подключение не сохранилось');
         await close(); await close();
-        await require('./check-ui-features.cjs').agentActivity({root,evaluate,wait,click,input,close,check,until,screenshot});
-        console.log(`${results.length} проверок действий агента. Артефакты: ${root}`);
+        if (process.env.XOPILOT_COMPOSER_STATUS_ONLY) {
+            await click('Режим агента'); await click('Обычный чат');
+            if (windowId) { resize(390); await wait(400); }
+            await check('Пустой ввод показывает Live вместо отправки', "return !!document.querySelector('.composer-tools .live-toggle') && !document.querySelector('button[title=\"Отправить сообщение\"]');");
+            await input('#chat-prompt', 'Проверка этапов ответа');
+            await check('Черновик заменяет Live кнопкой отправки', "return !document.querySelector('.composer-tools .live-toggle') && !!document.querySelector('button[title=\"Отправить сообщение\"]');");
+            await click('Отправить сообщение');
+            await until("return !!document.querySelector('button[title=\"Остановить ответ\"]') && !document.querySelector('.composer-tools .live-toggle');", 'Во время ответа Live не заменена остановкой');
+            await until("return document.querySelector('.agent-inline-label')?.textContent.includes('Жду ответ модели') && !document.querySelector('.reply-in-flight article');", 'Статус ожидания модели не виден');
+            await until("return document.querySelector('.agent-inline-label')?.textContent.includes('Получаю ответ') && document.querySelector('.reply-in-flight article')?.textContent.includes('Начало ответа');", 'Первый SSE-фрагмент не обновил статус');
+            await check('Поток виден до завершения запроса', "return document.querySelector('.agent-inline-label')?.dataset.working==='true' && !document.querySelector('.reasoning-trace');");
+            await until("return document.querySelector('.chat-work-log:not([open])') && !document.querySelector('.agent-inline-label');", 'Журнал ответа не свернулся');
+            await evaluate("document.querySelector('.chat-work-log summary').click();return true;");
+            await check('Краткая история не выдумывает рассуждения', "return !document.querySelector('.reasoning-trace p')?.textContent.includes('Контекст подготовлен');");
+            await until("return document.querySelector('.chat-header .chat-generation-metrics summary')?.textContent.includes('1 млн');", 'Лимит модели не загрузился');
+            await evaluate("document.querySelector('.chat-generation-metrics summary').click();return true;");
+            await wait(140);
+            screenshot('chat-header-context');
+            await check('Шапка отдельно показывает точный расход, окно на 1 млн и расход чата', `
+                const header=document.querySelector('.chat-header');
+                const panel=header.querySelector('.chat-generation-metrics[open] .chat-metric-detail');
+                const [context,request,session]=[...panel.children].map(node=>node.textContent);
+                const rect=panel.getBoundingClientRect();
+                return request.includes('Вход: 160 ток.') && request.includes('Ответ: 35 ток.') && request.includes('Всего: 195 ток.') && request.includes('Точность: точный подсчёт')
+                    && context.includes('Лимит контекста: 1\u202f000\u202f000') && context.includes('Свободно до ответа: 999\u202f880') && context.includes('Клиент не задаёт резерв')
+                    && session.includes('Запросов: 1 · Вызовов модели: 2') && session.includes('Вход: 160 · Ответ: 35')
+                    && context.includes('<1%') && rect.left>=0 && rect.right<=innerWidth && rect.top>=header.getBoundingClientRect().bottom
+                    && !document.querySelector('.composer .chat-generation-metrics');
+            `).catch(async error => {
+                const details = await evaluate("return document.querySelector('.chat-metric-detail')?.innerText;");
+                throw Error(`${error.message}: ${details}`, {cause:error});
+            });
+            await check('Подготовка дополнительного ответа видна в журнале', "const card=[...document.querySelectorAll('.reasoning-trace')].find(node=>node.textContent.includes('Дополнительный ответ'));return !!card && card.dataset.state==='completed' && card.textContent.includes('Дополнительные ответы не требуются');");
+            await input('#chat-prompt', 'Новый черновик');
+            await check('Черновик меняет оценку контекста, а не последний usage', "const sections=document.querySelectorAll('.chat-metric-section');return sections[1].textContent.includes('Вход: 160') && sections[0].textContent.includes('Чат и черновик: ≈');");
+            await evaluate("document.querySelector('.chat-generation-metrics summary').click();return true;");
+            await check('Мышление доступно в строке ввода', "return !!document.querySelector('.composer-tools #reasoning-trigger');");
+            await click('Мышление'); await click('Глубокое', '#reasoning-menu');
+            await check('Ручной уровень показан на кнопке', "return document.querySelector('#reasoning-trigger').title==='Мышление: Глубокое';");
+            await input('#chat-prompt', 'Проверка карточки размышления'); await click('Отправить сообщение');
+            await until("return !!document.querySelector('.reasoning-trace[data-state=running][open]');", 'Размышление не раскрывается во время работы');
+            await until("return !!document.querySelector('.reasoning-trace[data-state=completed] p') && !document.querySelector('.reasoning-trace[data-state=running]') && !document.querySelector('button[title=\"Остановить ответ\"]');", 'Размышление не завершилось', 20000);
+            await check('Итог планирования свёрнут и доступен по клику', "const card=[...document.querySelectorAll('.reasoning-trace[data-state=completed]')].find(x=>x.querySelector('p')?.textContent.includes('Проверю данные'));return !!card && !card.closest('.chat-work-log').open;");
+            await wait(450); await stop(); await start();
+            await check('История этапов и уровень мышления пережили перезапуск', "return !!document.querySelector('.chat-work-log') && document.querySelector('#reasoning-trigger').title==='Мышление: Глубокое';");
+            await click('Мышление'); await click('Выключено', '#reasoning-menu');
+            await check('Ручной уровень можно выключить', "return document.querySelector('#reasoning-trigger').title==='Мышление: Выключено';");
+        } else if (process.env.XOPILOT_PC_ONLY) {
+            await require('./ui/pc_access.cjs')({root,click,input,check,until,requests,start,stop,resize:windowId ? resize : null,wait,screenshot});
+        } else if (process.env.XOPILOT_ADAPTIVE_AGENT_ONLY) {
+            await require('./ui/agent_modes.cjs')({click,input,check,until,screenshot,start,stop,resize:windowId ? resize : null,wait,screenshot});
+        } else {
+            await require('./check-ui-features.cjs').agentActivity({root,evaluate,wait,click,input,close,check,until,screenshot});
+        }
+        console.log(`${results.length} проверок агента. Артефакты: ${root}`);
         return;
     }
     if (process.env.XOPILOT_CHAT_CONTROLS_ONLY) {

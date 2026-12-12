@@ -1,43 +1,59 @@
-.composer-generation-metrics {
-    margin: 0 2px 5px;
+.chat-generation-metrics {
+    min-width: 0;
     color: var(--muted);
     font-size: 12px;
-    line-height: 1.35;
+    line-height: 1.4;
     font-variant-numeric: tabular-nums;
 }
 
-.composer-generation-metrics > summary {
-    width: fit-content;
-    max-width: 100%;
-    flex-wrap: wrap;
-    min-height: 26px;
-    padding: 3px 8px;
-    border: 1px solid transparent;
-    border-radius: 8px;
-}
-
-.composer-generation-metrics > summary:hover,
-.composer-generation-metrics[open] > summary {
-    color: var(--text);
-    background: var(--surface);
-    border-color: var(--line);
-}
-
-.composer-metric-speed {
-    border-inline-start: 1px solid var(--line);
-    padding-inline-start: 7px;
-}
-
-.composer-metric-detail {
-    display: grid;
+.chat-generation-metrics > summary {
+    min-height: 32px;
+    padding: 4px 8px;
     gap: 6px;
-    margin-top: 5px;
-    padding: 8px 10px;
     border: 1px solid var(--line);
     border-radius: 10px;
     background: var(--surface);
+    white-space: nowrap;
 }
 
-.composer-metric-detail strong { color: var(--text); }
-.composer-metric-detail p { margin: 0; }
-.composer-metric-detail .progress-track { width: min(220px, 100%); }
+.chat-generation-metrics > summary:hover, .chat-generation-metrics[open] > summary {
+    border-color: var(--accent);
+    background: var(--selection);
+}
+
+.chat-metric-count { color: var(--text); font-weight: 600; }
+.chat-metric-percent {
+    padding: 1px 5px;
+    border-radius: 5px;
+    background: var(--raised);
+    color: var(--text);
+}
+
+.chat-metric-detail {
+    position: absolute;
+    z-index: 4;
+    inset-inline-end: 8px;
+    top: calc(100% + 6px);
+    width: min(calc(100% - 16px), 28rem);
+    max-height: min(65dvh, 30rem);
+    overflow: auto;
+    overscroll-behavior: contain;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--surface);
+    box-shadow: 0 6px 24px #0003;
+    overflow-wrap: anywhere;
+}
+
+.chat-metric-section { display: grid; gap: 3px; padding: 10px 12px; }
+.chat-metric-section + .chat-metric-section { border-top: 1px solid var(--line); }
+.chat-metric-section strong { color: var(--text); font-size: 13px; }
+.chat-metric-section p { margin: 0; }
+.chat-metric-note { font-size: 11px; }
+.chat-metric-limit { display: flex; justify-content: space-between; gap: 8px; }
+.chat-metric-detail .progress-track { width: 100%; margin-block: 2px; }
+
+@media (max-width: 599px) {
+    .chat-metric-caption, .chat-metric-percent { display: none; }
+    .chat-generation-metrics > summary { padding-inline: 5px; gap: 3px; font-size: 11px; }
+}

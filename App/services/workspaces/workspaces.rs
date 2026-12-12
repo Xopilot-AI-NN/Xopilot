@@ -47,6 +47,18 @@ impl Default for Workspaces {
     }
 }
 
+impl Workspaces {
+    pub(crate) fn for_chat(
+        &self,
+        chat: i64,
+    ) -> Option<&Workspace> {
+        let id = self.chats.get(&chat.to_string())?;
+        self.items
+            .iter()
+            .find(|workspace| &workspace.id == id)
+    }
+}
+
 /// Читает проекты, сохраняя поля прежних записей.
 pub fn list_workspaces(
     store: &Store,
@@ -54,7 +66,7 @@ pub fn list_workspaces(
     store.with(read_workspaces)
 }
 
-fn read_workspaces(
+pub(crate) fn read_workspaces(
     db: &advanced_xopilot::db::Database,
 ) -> Result<Workspaces> {
     let mut state: Workspaces = read_json(db, KEY)?;
@@ -179,14 +191,7 @@ pub fn chat_workspace(
     chat_id: i64,
 ) -> Result<Workspace> {
     let state = list_workspaces(store)?;
-    Ok(state
-        .chats
-        .get(&chat_id.to_string())
-        .and_then(|id| {
-            state.items.iter().find(|w| &w.id == id)
-        })
-        .cloned()
-        .unwrap_or_default())
+    Ok(state.for_chat(chat_id).cloned().unwrap_or_default())
 }
 
 #[cfg(test)]

@@ -38,6 +38,12 @@ pub struct AppState {
     pub theme: String,
     pub model: String,
     pub model_local: bool,
+    pub model_metadata_revision: u64,
+    pub workspace: Option<services::workspaces::Workspace>,
+    pub workspace_view: bool,
+    pub workspace_unsaved: bool,
+    pub session_usage:
+        std::collections::HashMap<i64, SessionUsage>,
     pub agent: services::agent::Settings,
     pub agent_control: Option<services::agent::Control>,
     pub agent_progress: String,
@@ -73,13 +79,135 @@ pub struct ChatGeneration {
     pub(crate) chat: i64,
     pub(crate) model: String,
     pub(crate) local: bool,
+    pub(crate) elapsed: std::time::Duration,
     pub(crate) metrics:
         services::generation::metrics::Metrics,
+    pub(crate) totals:
+        services::generation::metrics::Totals,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SessionUsage {
+    pub requests: u64,
+    pub calls: u32,
+    pub input: u64,
+    pub output: u64,
+    pub seconds: f64,
+    pub exact: bool,
+    pub models: std::collections::HashMap<String, u64>,
+}
+
+impl SessionUsage {
+    pub fn total(&self) -> u64 {
+        self.input.saturating_add(self.output)
+    }
+
+    pub fn average_rate(&self) -> Option<f64> {
+        (self.output > 0 && self.seconds > 0.0)
+            .then(|| self.output as f64 / self.seconds)
+    }
+
+    pub fn add(
+        &mut self,
+        model: &str,
+        totals: services::generation::metrics::Totals,
+    ) {
+        self.requests += 1;
+        self.calls =
+            self.calls.saturating_add(totals.calls);
+        self.input =
+            self.input.saturating_add(totals.input);
+        self.output =
+            self.output.saturating_add(totals.output);
+        self.seconds += totals.seconds;
+        if self.requests == 1 {
+            self.exact = totals.exact();
+        } else {
+            self.exact &= totals.exact();
+        }
+        *self
+            .models
+            .entry(model.to_string())
+            .or_default() += totals.total();
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TeamMemberState {
+    pub role: String,
+    pub task: String,
+    pub state: String,
+    pub detail: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TeamState {
+    pub members: Vec<TeamMemberState>,
+    pub summary: Option<String>,
+    pub done: bool,
+}
+
+impl TeamState {
+    pub fn active_count(&self) -> usize {
+        self.members
+            .iter()
+            .filter(|m| m.state == "running")
+            .count()
+    }
+
+    pub fn from_actions(
+        actions: &[services::task_history::Action],
+    ) -> Option<Self> {
+        let action = actions.iter().rev().find(|a| {
+            a.tool == services::task_history::TEAM_SUMMARY
+        })?;
+        let members = action.output["members"]
+            .as_array()
+            .or_else(|| {
+                action.arguments["members"].as_array()
+            })?
+            .iter()
+            .map(|m| TeamMemberState {
+                role: m["role"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .into(),
+                task: m["task"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .into(),
+                state: m["state"]
+                    .as_str()
+                    .unwrap_or("pending")
+                    .into(),
+                detail: m["detail"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .into(),
+            })
+            .collect();
+        let summary = action.output["summary"]
+            .as_str()
+            .map(ToOwned::to_owned);
+        let done = action.output["done"]
+            .as_bool()
+            .unwrap_or(action.state != "running");
+        Some(Self {
+            members,
+            summary,
+            done,
+        })
+    }
 }
 
 impl AppState {
     pub(crate) fn workspace_locked(&self) -> bool {
         self.changing_chat || self.writing_workspace
+    }
+
+    pub fn model_connection_changed(&mut self) {
+        self.model_metadata_revision =
+            self.model_metadata_revision.wrapping_add(1);
     }
 
     /// Записываю сообщение сразу. В очереди остаётся только ID для будущей генерации.
@@ -955,18 +1083,6 @@ async fn send_one(
             services::reply_series::history_for_request(&history, request_id, &value.message_queue)?
         };
         let request = history.last().context("Сообщение отсутствует в истории")?.content.clone();
-        if let Some(session) = services::pc_session::find(&store, id) {
-            let worker = store.clone();
-            let config = services::runtime::blocking(move || services::generation::selected(&worker)).await?;
-            let answer = services::runtime::background(services::pc_session::respond(session, config, request, token.clone())).await?;
-            if token.is_cancelled() { return Ok(None); }
-            let reply_id = publish_reply(state, &store, id, &answer, started, None, |db, reply_id| {
-                RequestStatus::Completed.save_with_reply(db, request_id, Some(reply_id))
-            })?;
-            set_request_statuses(&mut state.write(), &[request_id], RequestStatus::Completed, Some(reply_id));
-            reply_saved = true;
-            return Ok(Some(answer));
-        }
         let worker_store = store.clone();
         let (config, workspace) = services::runtime::blocking(move || {
             // Ошибка извлечения памяти не должна мешать ответу на сохранённое сообщение.
@@ -1076,6 +1192,9 @@ async fn send_one(
                          }
                         Some(services::agent::Event::Deliberation {id,title,text,state:phase}) => {
                             let mut value = state.write();
+                            if phase == "running" {
+                                value.agent_progress = title.clone();
+                            }
                             let actions = value.action_history.entry(request_id).or_default();
                             let action = services::task_history::Action {
                                 id,tool:"thinking".into(), arguments:serde_json::json!({"title":title}),
@@ -1089,7 +1208,7 @@ async fn send_one(
                         Some(services::agent::Event::Approval(approval)) => {
                             let mut value = state.write();
                              if let Some(action) = value.action_history.entry(request_id).or_default().iter_mut().rev()
-                                  .find(|a| a.state == "running" && a.tool != "thinking" && a.tool != task_history::MODEL_REASONING) {
+                                 .find(|a| a.state == "running" && a.tool != "thinking" && a.tool != task_history::MODEL_REASONING && a.tool != task_history::TEAM_SUMMARY) {
                                 action.state = "approval".into();
                             }
                             value.approval = Some(approval);
@@ -1115,14 +1234,17 @@ async fn send_one(
                                 action.seconds = seconds;
                             }
                         }
+                         Some(services::agent::Event::Team(event)) => {
+                             update_team(state.write().action_history.entry(request_id).or_default(), event);
+                         }
                         None => events_open = false,
                     }
                 }
             }
         }
-        let (outcome, metrics) = match task.await {
+        let (outcome, metrics, mut totals) = match task.await {
             Ok(measured) => measured,
-            Err(error) => (Err(error.into()), None),
+            Err(error) => (Err(error.into()), None, Default::default()),
         };
         let services::api_chat::ChatReply { text: answer, image } = outcome?;
         if token.is_cancelled() {
@@ -1169,6 +1291,8 @@ async fn send_one(
             state.write().agent_progress = progress.into();
             let follow_token = token.child_token();
             state.write().follow_up = Some(follow_token.clone());
+            let mut follow_totals =
+                services::generation::metrics::Totals::default();
             let follow_up = send_follow_ups(
                 state,
                 &store,
@@ -1176,9 +1300,13 @@ async fn send_one(
                 request_id,
                 config,
                 &follow_token,
+                &mut follow_totals,
             )
             .await;
             state.write().follow_up = None;
+            if follow_totals.present {
+                totals._merge(follow_totals);
+            }
             match follow_up {
                 Ok(sent) => {
                     let text = if token.is_cancelled() {
@@ -1219,7 +1347,24 @@ async fn send_one(
                 }
             }
         }
-        state.write().last_generation = metrics.map(|metrics| ChatGeneration { chat: id, model, local, metrics });
+        if let Some(metrics) = metrics {
+            let mut value = state.write();
+            value.last_generation = Some(ChatGeneration {
+                chat: id,
+                model: model.clone(),
+                local,
+                elapsed: started.elapsed(),
+                metrics,
+                totals,
+            });
+            if totals.present {
+                value
+                    .session_usage
+                    .entry(id)
+                    .or_default()
+                    .add(&model, totals);
+            }
+        }
         Ok(Some(answer))
     }.await;
     let cancelled = token.is_cancelled();
@@ -1429,6 +1574,50 @@ fn set_request_statuses(
     value.history_revision += 1;
 }
 
+fn update_team(
+    actions: &mut Vec<Action>,
+    event: services::agent::TeamSignal,
+) {
+    use serde_json::json;
+    use services::agent::TeamSignal;
+    if let TeamSignal::Plan { specialists } = event {
+        let members = specialists.into_iter().map(|member| json!({
+            "role": member.role, "task": member.task, "state": "pending"
+        })).collect::<Vec<_>>();
+        actions.push(Action {
+            id: usize::MAX - 3,
+            tool: task_history::TEAM_SUMMARY.into(),
+            state: "running".into(),
+            output: json!({"members": members}),
+            ..Default::default()
+        });
+    } else if let Some(action) =
+        actions.iter_mut().find(|action| {
+            action.tool == task_history::TEAM_SUMMARY
+        })
+    {
+        match event {
+            TeamSignal::Member {
+                index,
+                state,
+                detail,
+            } => {
+                if let Some(member) =
+                    action.output["members"].get_mut(index)
+                {
+                    member["state"] = state.into();
+                    member["detail"] = detail.into();
+                }
+            }
+            TeamSignal::Done { summary } => {
+                action.state = "completed".into();
+                action.output["summary"] = summary.into();
+            }
+            TeamSignal::Plan { .. } => {}
+        }
+    }
+}
+
 /// Карточка подготовки дополнительной реплики остаётся в журнале текущего запроса.
 const FOLLOW_UP_ACTION: usize = usize::MAX - 1;
 /// Итоговая карточка этапов ответа: краткая сводка, как в ChatGPT.
@@ -1471,6 +1660,7 @@ async fn send_follow_ups(
     request_id: i64,
     config: services::generation::Configuration,
     token: &CancellationToken,
+    totals: &mut services::generation::metrics::Totals,
 ) -> Result<usize> {
     use services::reply_series::{self, MAX_REPLIES};
     let mut sent = 0usize;
@@ -1517,17 +1707,22 @@ async fn send_follow_ups(
             tokio::sync::mpsc::unbounded_channel();
         let config = config.clone();
         let request_token = token.clone();
-        let output =
+        let (output, _, call_totals) =
             services::runtime::background(async move {
-                services::generation::reply(
-                    config,
-                    messages,
-                    request_token,
-                    tx,
+                services::generation::metrics::measure(
+                    services::generation::reply(
+                        config,
+                        messages,
+                        request_token,
+                        tx,
+                    ),
                 )
                 .await
             })
             .await;
+        if call_totals.present {
+            totals._merge(call_totals);
+        }
         if token.is_cancelled()
             || state.peek().history_revision != revision
         {

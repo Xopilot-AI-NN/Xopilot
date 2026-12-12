@@ -17,6 +17,8 @@ mod dev_test;
 fn main() {
     #[cfg(target_os = "linux")]
     xopilot::services::snippet_runner::worker_entry();
+    #[cfg(target_os = "linux")]
+    xopilot::services::managed_execution::worker_entry();
     eprintln!(
         "Для запуска: cargo run -p xopilot --features desktop"
     );
@@ -27,6 +29,8 @@ fn main() {
 fn main() {
     #[cfg(target_os = "linux")]
     xopilot::services::snippet_runner::worker_entry();
+    #[cfg(target_os = "linux")]
+    xopilot::services::managed_execution::worker_entry();
     xopilot::flow_trace::begin("Запуск Xopilot");
     tracing_subscriber::fmt()
         .with_env_filter(

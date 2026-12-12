@@ -1,0 +1,25 @@
+.workspace-code-editor {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 4rem;
+}
+.workspace-code-editor-stage {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+}
+.workspace-code-editor-stage:focus-within { border-color: var(--accent); }
+.workspace-code-editor-status { margin: 0 0 4px; color: var(--muted); font-size: .82rem; }
+.workspace-code-editor .cm-editor { flex: 1; min-height: 0; min-width: 0; }
+.workspace-code-editor > .workbench-input,
+.workspace-code-editor-stage > .workbench-input { box-sizing: border-box; }
+.workbench-panels .workspace-code-editor-stage > .workbench-input { border: 0; border-radius: 0; }
+.workspace-code-editor-tools { display: flex; padding: 3px 4px; background: var(--raised); }
+.workspace-code-editor-tools button { font-size: .82rem; }

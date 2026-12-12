@@ -320,8 +320,12 @@ pub fn build_model_catalog() -> Element {
                                         let result = async {
                                             let store = state::store(state)?;
                                             let name = services::runtime::blocking(move || api_chat::select_saved_model(&store, &id)).await?;
-                                            state.write().model = name;
-                                            state.write().model_local = false;
+                                            {
+                                                let mut app = state.write();
+                                                app.model = name;
+                                                app.model_local = false;
+                                                app.model_connection_changed();
+                                            }
                                             api.restart();
                                             Ok(())
                                         }.await;
@@ -390,6 +394,18 @@ fn SavedModelRow(
     let id = model.id.clone();
     let edit_id = id.clone();
     let provider = api_provider(&model.url);
+    let needs_trust = !model.http_private
+        && api_chat::private_http_hint(&model.url);
+    let editable = ApiConfig {
+        url: model.url.clone(),
+        model: model.model.clone(),
+        key: String::new(),
+        http_private: model.http_private,
+    };
+    let mut open_edit = move |config| {
+        error.set(String::new());
+        edit.set(Some(config));
+    };
     let images = image_generation::capabilities(
         &model.url,
         &model.model,
@@ -420,24 +436,25 @@ fn SavedModelRow(
                 span { class: "catalog-copy",
                     strong { "{model.model}" }
                     small { "{provider} · API" }
+                    if needs_trust { small { "Требуется доверие к HTTP" } }
                     small { "{input}" }
                     small { "{output}" }
                 }
                 div { class: "model-card-actions",
-                    button { class: "button primary", disabled: locked || model.selected,
-                        onclick: move |_| on_select.call(id.clone()),
-                        if model.selected { "Выбрана" } else { "Выбрать" }
+                    button { class: "button primary", disabled: locked || (model.selected && !needs_trust),
+                        onclick: {
+                            let config = editable.clone();
+                            move |_| {
+                                if needs_trust { open_edit(config.clone()); }
+                                else { on_select.call(id.clone()); }
+                            }
+                        },
+                        if needs_trust { "Настроить доверие" } else if model.selected { "Выбрана" } else { "Выбрать" }
                     }
                     button {
                         class: "plain-icon", "aria-label": "Редактировать API-модель",
                         disabled: locked || *deleting.read(),
-                        onclick: {
-                            let config = ApiConfig { url: model.url.clone(), model: model.model.clone(), key: String::new() };
-                            move |_| {
-                                error.set(String::new());
-                                edit.set(Some(config.clone()));
-                            }
-                        },
+                        onclick: move |_| open_edit(editable.clone()),
                         icons::build_icon { name: "edit" }
                     }
                     if !model.selected {
@@ -468,7 +485,9 @@ fn SavedModelRow(
                             match result {
                                 Ok(active) => {
                                     if let Some(name) = active {
-                                        state.write().model = name;
+                                        let mut app = state.write();
+                                        app.model = name;
+                                        app.model_connection_changed();
                                     }
                                     edit.set(None);
                                     on_updated.call(());
@@ -480,8 +499,25 @@ fn SavedModelRow(
                     label { class: "field", "Адрес API",
                         input { r#type: "url", required: true, disabled: locked, value: "{config.url}",
                             onmounted: move |event| async move { let _ = event.data().set_focus(true).await; },
-                            oninput: move |event| { if let Some(config) = edit.write().as_mut() { config.url = event.value(); } }
+                            oninput: move |event| {
+                                if let Some(config) = edit.write().as_mut() {
+                                    let next = event.value();
+                                    if next != config.url {
+                                        config.http_private = false;
+                                        config.url = next;
+                                    }
+                                }
+                            }
                         }
+                    }
+                    if api_chat::private_http_hint(&config.url) {
+                        label { class: "row",
+                            input { r#type: "checkbox", checked: config.http_private, disabled: locked,
+                                onchange: move |event| { if let Some(config) = edit.write().as_mut() { config.http_private = event.checked(); } }
+                            }
+                            "Доверять HTTP в частной сети"
+                        }
+                        p { class: "notice", "Сообщения и ключ передаются без шифрования. Включайте только для своего сервера в доверенной сети." }
                     }
                     label { class: "field", "Идентификатор модели",
                         input { required: true, disabled: locked, value: "{config.model}",

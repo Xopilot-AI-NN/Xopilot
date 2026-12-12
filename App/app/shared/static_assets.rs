@@ -1,4 +1,4 @@
-// Описание: Шрифты и логотип встроены в бинарь: отдельный .exe или Linux-файл не теряет оформление.
+// Встроенные ассеты доступны и при запуске отдельного .exe или Linux-файла.
 // Обслуживаем их штатным локальным протоколом WebView, без сети, base64 в разметке и временных файлов.
 // Версия в URL не даёт WebView оставить старый шрифт после обновления приложения.
 #[cfg(feature = "desktop")]
@@ -26,6 +26,12 @@ pub const ICON: &str = concat!(
     "/icon.png"
 );
 
+pub(crate) const CODE_EDITOR_BUNDLE: &str = concat!(
+    "/xopilot-static/",
+    env!("CARGO_PKG_VERSION"),
+    "/workspace-editor.js"
+);
+
 /// Отдаёт только заранее известные встроенные файлы, без доступа к произвольным путям диска.
 #[component]
 pub fn build_static_assets() -> Element {
@@ -34,10 +40,8 @@ pub fn build_static_assets() -> Element {
         "xopilot-static",
         |request, responder| {
             use native::wry::http::Response;
-            let (mime, bytes): (&str, &[u8]) = match request
-                .uri()
-                .path()
-            {
+            let path = request.uri().path();
+            let (mime, bytes): (&str, &[u8]) = match path {
                 FONT => (
                     "font/ttf",
                     include_bytes!(
@@ -54,6 +58,12 @@ pub fn build_static_assets() -> Element {
                     "image/png",
                     include_bytes!("../../assets/icon.png"),
                 ),
+                CODE_EDITOR_BUNDLE => (
+                    "application/javascript; charset=utf-8",
+                    include_bytes!(
+                        "../../assets/workspace-editor/workspace-editor.js"
+                    ),
+                ),
                 _ => {
                     responder.respond(
                         Response::builder()
@@ -64,13 +74,19 @@ pub fn build_static_assets() -> Element {
                     return;
                 }
             };
+            let cache = if path == CODE_EDITOR_BUNDLE {
+                // The editor can change between development builds of the same version.
+                "no-cache"
+            } else {
+                "public, max-age=31536000, immutable"
+            };
             responder.respond(
-            Response::builder()
-                .header("Content-Type", mime)
-                .header("Cache-Control", "public, max-age=31536000, immutable")
-                .body(bytes.to_vec())
-                .unwrap(),
-        );
+                Response::builder()
+                    .header("Content-Type", mime)
+                    .header("Cache-Control", cache)
+                    .body(bytes.to_vec())
+                    .unwrap(),
+            );
         },
     );
     rsx! {}

@@ -1,10 +1,10 @@
-// Проверка команды на настоящей локальной модели: пять исследований и одна загрузка весов.
+// Проверка адаптивного агента на локальной модели и повторного использования весов.
 use anyhow::Result;
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
 use xopilot::services::{
     agent::{self, Event},
-    agent_modes::{self, Depth, Mode},
+    agent_modes::{self, Depth},
     canvases::{self, Document},
     db::Store,
     generation::Configuration,
@@ -95,7 +95,6 @@ async fn main() -> Result<()> {
         workspace: Default::default(),
         settings: agent::Settings {
             enabled: true,
-            mode: Mode::Multi,
             depth: Depth::Light,
             ..Default::default()
         },
@@ -121,12 +120,12 @@ async fn main() -> Result<()> {
         stats.engine_loads, stats.reused
     );
     anyhow::ensure!(
-        agents == 5,
-        "Не завершились пять исследований"
+        agents >= 1,
+        "Адаптивная команда не выполнила ни одного шага"
     );
     anyhow::ensure!(
-        tools >= 5,
-        "Исследователи не прочитали документы"
+        tools >= 1,
+        "Агент не прочитал документы"
     );
     anyhow::ensure!(
         stats.engine_loads == 1,

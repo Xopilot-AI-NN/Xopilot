@@ -63,6 +63,7 @@ async fn mock(
             url,
             model: "inline-image-test".into(),
             key: String::new(),
+            http_private: false,
         },
         task,
     ))

@@ -19,10 +19,11 @@ async function checkChatMenu({evaluate,wait,click,check,resize}) {
 async function checkAgentActivity({root,evaluate,wait,click,input,close,check,until,screenshot}) {
     const project=path.join(root,'agent-project');fs.mkdirSync(project);fs.writeFileSync(path.join(project,'example.txt'),'До действий агента');
     await click('Рабочие пространства');await click('Новое пространство');
-    await input('.dialog input:not([placeholder])','Проект агента');await input('.dialog input[placeholder="/home/user/project"]',project);await click('Сохранить проект');await click('Привязать текущий чат');await close();
+    await input('.dialog input:not([placeholder])','Проект агента');await input('.dialog input[placeholder="/home/user/project"]',project);await click('Сохранить проект');await click('Чаты','.workspaces-sections');await click('Привязать текущий чат');await close();
     await click('Режим агента');
+    await until("return !!document.querySelector('#agent-mode-menu[data-positioned]');", 'WebKit не разместил меню агента');
     await check('Меню агента помещается в экран',"const r=document.querySelector('#agent-mode-menu').getBoundingClientRect();return r.left>=0&&r.top>=0&&r.right<=innerWidth&&r.bottom<=innerHeight;");
-    await click('Агент · подтверждать действия');await input('#chat-prompt','Измени example.txt');await click('Отправить сообщение');await click('Пауза');
+    await click('Адаптивный агент');await input('#chat-prompt','Измени example.txt');await click('Отправить сообщение');await click('Пауза');
     await check('Текущий этап и пауза размещены в ленте', "return !!document.querySelector('.messages .agent-inline')&&!document.querySelector('.composer-area .agent-status');");
     await wait(650);
     await check('Пауза удерживает следующие действия агента',"return !document.querySelector('.agent-approval')&&!![...document.querySelectorAll('button')].find(x=>x.innerText==='Продолжить');");
@@ -46,7 +47,7 @@ async function checkAgentActivity({root,evaluate,wait,click,input,close,check,un
     await until("const details=document.querySelector('.messages .agent-action[data-state=completed] .action-technical');return details?.open&&!!details.querySelector('pre').getClientRects().length;", 'Технические детали действия не раскрылись');
     await evaluate("document.querySelector('.messages .agent-action[data-state=completed]').open=false;return true;");
     screenshot('desktop-agent-actions');
-    await click('Режим агента');await click('Чат без инструментов');
+    await click('Режим агента');await click('Обычный чат');
 }
 
 module.exports=async function({root,evaluate,wait,click,input,close,check,until,resize,requests,modelDirectory,screenshot}){

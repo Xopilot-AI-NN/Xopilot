@@ -37,8 +37,10 @@ if (menu && findAnchor()) {
         controller.signal.addEventListener('abort', () => observer.disconnect(), {once: true});
     }
     menu.addEventListener('keydown', event => {
-        if (search && event.key === 'Tab') {
-            const controls = [search, ...availableControls()];
+        if ((search || menu.getAttribute('role') === 'dialog') && event.key === 'Tab') {
+            const controls = availableControls();
+            if (search) controls.unshift(search);
+            if (!controls.length) return;
             const current = controls.indexOf(document.activeElement);
             if ((current === 0 && event.shiftKey) || (current === controls.length - 1 && !event.shiftKey)) {
                 event.preventDefault();

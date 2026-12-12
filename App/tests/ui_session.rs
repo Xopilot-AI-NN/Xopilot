@@ -22,6 +22,7 @@ fn session_and_draft_survive_reopening_database() {
         screen: Screen::Settings,
         settings_section: Some(1),
         sidebar: false,
+        workspace_view: true,
         history: vec![Screen::Chat],
         scrolls: [("Персонализация".into(), 320.0)].into(),
         chat_scroll: -180.0,

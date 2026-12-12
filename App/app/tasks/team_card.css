@@ -1,0 +1,154 @@
+.team-card {
+    margin: 4px 8px 6px;
+    padding: 8px 10px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--surface);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+    overflow-wrap: anywhere;
+    font-size: 13px;
+}
+
+.team-card-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.team-card-title {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+}
+
+.team-card-title strong {
+    font-weight: 600;
+    color: var(--text);
+}
+
+.team-card-subtitle {
+    color: var(--muted);
+    font-size: 12px;
+}
+
+.team-card-members {
+    display: grid;
+    gap: 4px;
+    border-top: 1px solid var(--line);
+    padding-top: 6px;
+}
+
+.team-member-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+}
+
+.team-member-marker {
+    width: 14px;
+    text-align: center;
+    flex-shrink: 0;
+    color: var(--accent);
+}
+
+.team-member-row[data-state="failed"] .team-member-marker,
+.team-member-row[data-state="interrupted"] .team-member-marker {
+    color: var(--danger, #c62828);
+}
+
+.team-member-row[data-state="pending"] .team-member-marker,
+.team-member-row[data-state="skipped"] .team-member-marker {
+    color: var(--muted);
+}
+
+.team-member-role {
+    font-weight: 500;
+    color: var(--text);
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.team-member-status {
+    color: var(--muted);
+    font-size: 12px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.team-card-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    border-top: 1px solid var(--line);
+    padding-top: 6px;
+}
+
+.team-card-meta {
+    color: var(--muted);
+    font-size: 12px;
+}
+
+.team-card-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.team-card-details {
+    display: grid;
+    gap: 6px;
+    border-top: 1px solid var(--line);
+    padding-top: 6px;
+}
+
+.team-member-detail {
+    display: grid;
+    gap: 2px;
+    padding: 6px 8px;
+    border-radius: 8px;
+    background: var(--raised);
+}
+
+.team-member-detail-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.team-member-result {
+    white-space: pre-wrap;
+    max-block-size: 12rem;
+    overflow: auto;
+}
+
+.team-member-detail p {
+    margin: 0;
+    color: var(--muted);
+    font-size: 12px;
+}
+
+.team-card-stop {
+    padding: 3px 8px;
+    font-size: 12px;
+    border-radius: 6px;
+    border: 1px solid var(--line);
+    background: var(--raised);
+    color: var(--text);
+    cursor: pointer;
+}
+
+.team-card-stop:hover {
+    border-color: var(--accent);
+}

@@ -24,6 +24,7 @@ pub struct Snapshot {
     pub draft: Draft,
     pub theme: String,
     pub workspace_name: String,
+    pub workspace: Option<super::workspaces::Workspace>,
     pub bookmarks: std::collections::HashSet<i64>,
     pub requests: super::task_history::Requests,
 }
@@ -55,14 +56,10 @@ pub fn load(
         .filter(|id| chats.iter().any(|c| c.id == *id))
         .unwrap_or(chats[0].id);
     db.set_setting("active_chat_id", &active.to_string())?;
-    let spaces: super::workspaces::Workspaces =
-        super::db::read_json(db, super::workspaces::KEY)?;
-    let workspace_name = spaces
-        .chats
-        .get(&active.to_string())
-        .and_then(|id| {
-            spaces.items.iter().find(|w| &w.id == id)
-        })
+    let spaces = super::workspaces::read_workspaces(db)?;
+    let workspace = spaces.for_chat(active).cloned();
+    let workspace_name = workspace
+        .as_ref()
         .map(|w| w.name.clone())
         .unwrap_or_else(|| "Все чаты".into());
     let messages = db.get_messages(active)?;
@@ -80,6 +77,7 @@ pub fn load(
             .get_setting("theme")?
             .unwrap_or_else(|| "light".into()),
         workspace_name,
+        workspace,
         bookmarks: super::message_navigation::marked_in(
             db, active,
         )?,

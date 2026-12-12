@@ -79,6 +79,8 @@ pub mod android_downloads;
 pub mod compute;
 #[path = "models/litert.rs"]
 pub mod litert;
+#[path = "models/model_context.rs"]
+pub(crate) mod model_context;
 #[path = "models/model_import.rs"]
 pub mod model_import;
 #[path = "models/model_installer.rs"]
@@ -101,6 +103,9 @@ pub mod android;
 #[cfg_attr(test, allow(dead_code))]
 #[path = "platform/android_exports.rs"]
 mod android_exports;
+#[cfg(target_os = "linux")]
+#[path = "platform/external_editor.rs"]
+pub(crate) mod external_editor;
 #[path = "platform/mobile_documents.rs"]
 pub mod mobile_documents;
 #[path = "platform/platform_links.rs"]
@@ -112,15 +117,23 @@ pub mod db;
 #[path = "storage/paths.rs"]
 pub mod paths;
 
-// Запуск, фоновые операции, диагностика и обновления приложения.
+// Запуск, фоновые операции, изолированное выполнение, диагностика и обновления приложения.
 #[path = "system/diagnostics.rs"]
 pub mod diagnostics;
+#[path = "system/execution.rs"]
+pub mod execution;
+#[cfg(target_os = "linux")]
+#[path = "system/managed_execution.rs"]
+pub mod managed_execution;
 #[path = "system/runtime.rs"]
 pub mod runtime;
 #[path = "system/startup.rs"]
 pub mod startup;
 #[path = "system/updates.rs"]
 pub mod updates;
+#[cfg(target_os = "linux")]
+#[path = "system/workspace_runtime_linux.rs"]
+mod workspace_runtime_linux;
 
 // Live, диктовка и платформенные движки озвучивания.
 #[path = "voice/live.rs"]
@@ -143,7 +156,19 @@ mod voice_native;
 // Рабочие пространства и операции с файлами проекта.
 #[path = "workspaces/project_inspection.rs"]
 pub mod project_inspection;
+#[cfg(target_os = "linux")]
+#[path = "workspaces/project_snapshot.rs"]
+mod project_snapshot;
 #[path = "workspaces/project_tools.rs"]
 pub mod project_tools;
+#[cfg(target_os = "linux")]
+#[path = "workspaces/workspace_document.rs"]
+pub mod workspace_document;
+#[cfg(target_os = "linux")]
+#[path = "workspaces/workspace_layout.rs"]
+pub mod workspace_layout;
+#[cfg(target_os = "linux")]
+#[path = "workspaces/workspace_watch.rs"]
+pub(crate) mod workspace_watch;
 #[path = "workspaces/workspaces.rs"]
 pub mod workspaces;

@@ -10,6 +10,7 @@ use dioxus::prelude::*;
 
 const TRIGGER: &str = "composer-model-trigger";
 const MENU: &str = "composer-model-menu";
+const TRUST_MENU: &str = "composer-http-trust-menu";
 
 fn focus_trigger() {
     document::eval(
@@ -22,16 +23,62 @@ pub(super) fn build_model_picker() -> Element {
     let mut state = use_context::<Signal<AppState>>();
     let mut open = use_signal(|| false);
     let mut saving = use_signal(|| false);
+    let mut confirmation =
+        use_signal(|| None::<(String, String)>);
     let screen = use_memo(move || state.read().screen);
     use_effect(move || {
         if screen() != Screen::Chat {
             open.set(false);
+            confirmation.set(None);
         }
     });
     let app = state.read();
     let model = app.model.clone();
     let remote = !model.is_empty() && !app.model_local;
+    let locked =
+        app.busy || app.live_active || app.uploading;
     drop(app);
+    let mut close = move || {
+        open.set(false);
+        confirmation.set(None);
+    };
+    let mut select =
+        move |source,
+              id: String,
+              trusted_url: Option<String>| {
+            let app = state.peek();
+            if *saving.peek()
+                || app.busy
+                || app.live_active
+                || app.uploading
+            {
+                return;
+            }
+            drop(app);
+            saving.set(true);
+            spawn(async move {
+                let result = async {
+                let store = state::store(state)?;
+                let name = services::runtime::blocking(move || match (source, trusted_url) {
+                    (Source::Local, _) => model_installer::select(&store, &id),
+                    (Source::Api, None) => api_chat::select_saved_model(&store, &id),
+                    (Source::Api, Some(url)) => api_chat::trust_and_select_saved_model(&store, &id, &url),
+                }).await?;
+                let mut app = state.write();
+                app.model = name;
+                app.model_local = matches!(source, Source::Local);
+                app.model_connection_changed();
+                app.error = None;
+                Ok(())
+            }.await;
+                saving.set(false);
+                if *open.peek() {
+                    focus_trigger();
+                    close();
+                }
+                state::report(state, result);
+            });
+        };
     rsx! {
         button {
             id: TRIGGER, class: "model-button tone-ai",
@@ -39,8 +86,8 @@ pub(super) fn build_model_picker() -> Element {
             "aria-label": "Выбор модели",
             "aria-description": if model.is_empty() { "Модель не выбрана".to_owned() } else { format!("Активная модель: {model}") },
             "aria-haspopup": "dialog", "aria-expanded": *open.read(),
-            "aria-controls": open.read().then_some(MENU),
-            onclick: move |_| { open.toggle(); },
+            "aria-controls": open.read().then_some(if confirmation.read().is_some() { TRUST_MENU } else { MENU }),
+            onclick: move |_| { if *open.peek() { close(); } else { open.set(true); } },
             onkeydown: move |event| {
                 if matches!(event.key(), Key::ArrowUp | Key::ArrowDown) && !*open.peek() {
                     event.prevent_default();
@@ -60,29 +107,35 @@ pub(super) fn build_model_picker() -> Element {
             icons::build_icon { name: if *open.read() { "expand_less" } else { "expand_more" } }
         }
         if *open.read() && screen() == Screen::Chat {
-            QuickModelMenu {
-                saving: *saving.read(),
-                on_close: move |_| open.set(false),
-                on_select: move |(source, id): (Source, String)| {
-                    if *saving.peek() || state.peek().busy || state.peek().live_active || state.peek().uploading { return; }
-                    saving.set(true);
-                    spawn(async move {
-                        let result = async {
-                            let store = state::store(state)?;
-                            let name = services::runtime::blocking(move || match source {
-                                Source::Local => model_installer::select(&store, &id),
-                                Source::Api => api_chat::select_saved_model(&store, &id),
-                            }).await?;
-                            let mut app = state.write();
-                            app.model = name;
-                            app.model_local = matches!(source, Source::Local);
-                            Ok(())
-                        }.await;
-                        saving.set(false);
-                        if result.is_ok() && *open.peek() { focus_trigger(); open.set(false); }
-                        state::report(state, result);
-                    });
-                },
+            if let Some((id, url)) = confirmation.read().clone() {
+                build_popover {
+                    id: TRUST_MENU, anchor: TRIGGER, role: "dialog", label: "Доверие к локальному HTTP",
+                    onclose: move |_| close(),
+                    div { class: "quick-model-trust",
+                        strong { "Доверять этому HTTP-адресу?" }
+                        code { "{url}" }
+                        p { class: "notice", "Сообщения и API-ключ, если он задан, передаются без шифрования. Подтверждайте только для своего сервера в доверенной сети." }
+                        div { class: "row",
+                            button { class: "button", disabled: *saving.read(), onclick: move |_| confirmation.set(None), "Назад" }
+                            button { class: "button primary", disabled: locked || *saving.read(),
+                                onclick: move |_| select(Source::Api, id.clone(), Some(url.clone())),
+                                "Доверять и выбрать"
+                            }
+                        }
+                    }
+                }
+            } else {
+                QuickModelMenu {
+                    saving: *saving.read(),
+                    on_close: move |_| close(),
+                    on_select: move |(source, id, untrusted_url): (Source, String, Option<String>)| {
+                        if let Some(url) = untrusted_url {
+                            confirmation.set(Some((id, url)));
+                        } else {
+                            select(source, id, None);
+                        }
+                    },
+                }
             }
         }
     }
@@ -101,13 +154,18 @@ struct Choice {
     search: String,
     source: Source,
     selected: bool,
+    untrusted_url: Option<String>,
 }
 
 #[component]
 fn QuickModelMenu(
     saving: bool,
     on_close: EventHandler<()>,
-    on_select: EventHandler<(Source, String)>,
+    on_select: EventHandler<(
+        Source,
+        String,
+        Option<String>,
+    )>,
 ) -> Element {
     let state = use_context::<Signal<AppState>>();
     let mut query = use_signal(String::new);
@@ -149,6 +207,7 @@ fn QuickModelMenu(
             source: Source::Local,
             selected: local_name.as_deref()
                 == Some(spec.name),
+            untrusted_url: None,
         })
         .collect::<Vec<_>>();
     if let Some(Ok(models)) = remote_value.as_ref() {
@@ -165,6 +224,11 @@ fn QuickModelMenu(
                 .to_lowercase(),
                 source: Source::Api,
                 selected: model.selected,
+                untrusted_url: (!model.http_private
+                    && api_chat::private_http_hint(
+                        &model.url,
+                    ))
+                .then(|| model.url.clone()),
             }
         }));
     }
@@ -207,8 +271,8 @@ fn QuickModelMenu(
                     key: "{choice.id}", class: "popup-item quick-model-option", "aria-pressed": choice.selected,
                     disabled: locked || saving,
                     onclick: move |_| {
-                        if choice.selected { focus_trigger(); on_close.call(()); }
-                        else { on_select.call((choice.source, choice.id.clone())); }
+                        if choice.selected && choice.untrusted_url.is_none() { focus_trigger(); on_close.call(()); }
+                        else { on_select.call((choice.source, choice.id.clone(), choice.untrusted_url.clone())); }
                     },
                     span { class: "quick-model-icon",
                         match choice.source {
@@ -216,7 +280,11 @@ fn QuickModelMenu(
                             Source::Api => rsx! { CloudIcon {} },
                         }
                     }
-                    span { class: "quick-model-copy", strong { "{choice.name}" } small { "{choice.details}" } }
+                    span { class: "quick-model-copy",
+                        strong { "{choice.name}" }
+                        small { "{choice.details}" }
+                        if choice.untrusted_url.is_some() { small { "Требуется доверие к HTTP" } }
+                    }
                     if choice.selected { icons::build_icon { name: "check" } }
                 }
             }

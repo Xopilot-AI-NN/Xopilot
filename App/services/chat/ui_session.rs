@@ -44,6 +44,7 @@ pub struct Session {
     pub screen: Screen,
     pub settings_section: Option<usize>,
     pub sidebar: bool,
+    pub workspace_view: bool,
     pub history: Vec<Screen>,
     #[serde(serialize_with = "serialize_scrolls")]
     pub scrolls: HashMap<String, f64>,

@@ -19,6 +19,7 @@ fn compatible_mode_persists_separately_and_can_be_removed()
         url: "https://chat.example.com/v1".into(),
         model: "chat-model".into(),
         key: "chat-only-test-key".into(),
+        http_private: false,
     };
     {
         let store =

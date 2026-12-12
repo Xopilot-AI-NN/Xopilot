@@ -244,6 +244,7 @@ fn image_model_cannot_fall_back_to_chat_and_chat_does_not_consume_images()
         url: OPENAI_API.into(),
         model: "gpt-image-1".into(),
         key: "secret".into(),
+        http_private: false,
     };
     assert!(super::super::require_chat(&config).is_err());
     for message in [
@@ -317,6 +318,7 @@ async fn public_generation_rejects_other_hosts_without_a_request()
         ),
         model: "gpt-image-1".into(),
         key: "secret".into(),
+        http_private: false,
     };
     let err = generate(
         config,

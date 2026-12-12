@@ -11,6 +11,7 @@ pub fn build_popover(
     #[props(default)] searchable: bool,
     label: Option<String>,
 ) -> Element {
+    let dialog = role == "dialog";
     let cleanup = id.clone();
     let focus_anchor = anchor.clone();
     use_effect(use_reactive(
@@ -43,6 +44,7 @@ pub fn build_popover(
             class: "floating-menu",
             "data-searchable": searchable.then_some("true"),
             "aria-label": label,
+            "aria-modal": dialog.then_some("true"),
             role,
             onkeydown: move |e| {
                 if e.key() == Key::Escape {
@@ -55,7 +57,7 @@ pub fn build_popover(
                         ),
                     );
                     onclose.call(());
-                } else if !searchable && e.key() == Key::Tab {
+                } else if !dialog && !searchable && e.key() == Key::Tab {
                     onclose.call(());
                 }
             },

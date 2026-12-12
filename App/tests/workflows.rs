@@ -364,6 +364,7 @@ async fn real_http_stream_emits_deltas_and_sends_configured_model()
         url: format!("http://{address}/v1"),
         model: "test-model".into(),
         key: String::new(),
+        http_private: false,
     };
     let reply = api_chat::generate_reply(
         config,
@@ -407,6 +408,7 @@ async fn cancellation_interrupts_waiting_response_headers()
                 url: format!("http://{address}/v1"),
                 model: "m".into(),
                 key: String::new(),
+                http_private: false,
             },
             vec![],
             request_token,
@@ -441,6 +443,7 @@ fn migration_never_sends_a_local_chat_to_a_saved_remote_api_implicitly()
                 url: "https://example.com/v1".into(),
                 model: "remote".into(),
                 key: "saved-secret".into(),
+                http_private: false,
             },
         )
         .unwrap();
@@ -526,6 +529,7 @@ async fn send_action_saves_real_user_and_assistant_messages_and_clears_draft()
             url: format!("http://{address}/v1"),
             model: "test".into(),
             key: String::new(),
+            http_private: false,
         },
     )
     .unwrap();

@@ -18,6 +18,7 @@ pub(crate) mod metrics;
 
 pub(crate) const LOCAL_CONTEXT_LIMIT: u64 =
     super::litert::CONTEXT_LIMIT;
+pub(crate) const LOCAL_REPLY_LIMIT: u64 = 1024;
 
 tokio::task_local! {
     static REASONING: Arc<Reasoning>;
@@ -267,7 +268,7 @@ async fn attempt(
             messages,
             token,
             tx,
-            1024,
+            LOCAL_REPLY_LIMIT as i32,
             reasoning.as_deref(),
         )
     })
@@ -279,14 +280,26 @@ async fn attempt(
                 metrics::ContextTokens::EstimatedText(
                     estimated,
                 ),
-                metrics::ContextTokens::Resident,
+                |used| metrics::ContextTokens::Resident {
+                    used,
+                    estimated_input: estimated,
+                },
             );
+            let output = metrics::estimate_text(&answer);
             metrics::record(metrics::Metrics {
                 context,
                 limit: Some(LOCAL_CONTEXT_LIMIT),
                 rate: metrics::Rate::observed(
                     None, &answer, elapsed,
                 ),
+                output: (output > 0).then_some(
+                    metrics::OutputTokens {
+                        tokens: output,
+                        exact: false,
+                    },
+                ),
+                elapsed: Some(elapsed),
+                input_rate: None,
             });
         }
         answer

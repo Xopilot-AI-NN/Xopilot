@@ -107,7 +107,7 @@ fn build_test_app() -> Element {
             while let Some(command) = receiver.recv().await
             {
                 let script = format!(
-                    "const result=await(async()=>{{try {{ {} }} catch (error) {{ return {{__ui_error:String(error),stack:error.stack}}; }} }})();dioxus.send(result);await dioxus.recv();",
+                    "const result=await(async()=>{{try {{ {} }} catch (error) {{ return {{__ui_error:String(error),stack:error.stack}}; }} }})();dioxus.send(result ?? null);await dioxus.recv();",
                     command.script
                 );
                 // Держим JS-query до подтверждения Rust. Иначе GC WebKit может

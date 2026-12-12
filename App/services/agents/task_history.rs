@@ -17,6 +17,7 @@ pub struct Action {
     pub output: Value,
     pub seconds: f64,
 }
+pub(crate) const TEAM_SUMMARY: &str = "adaptive_team_v1";
 pub(crate) const REPLY_ACTIVITY: &str = "reply_activity_v1";
 pub(crate) const MODEL_REASONING: &str = "model_reasoning";
 
@@ -169,11 +170,24 @@ pub fn save(
 pub fn title(tool: &str) -> &str {
     match tool {
         "list_project_files" => "Файлы проекта",
+        "inspect_computer_folder" => {
+            "Доступ к разрешённой папке"
+        }
         "read_project_file" => "Чтение файла",
         "write_project_file" => "Изменение файла",
         "search_project" => "Поиск в проекте",
         "run_project_command" => "Запуск команды",
         "git_project" => "Изменения Git",
+        "inspect_workspace" => "Список файлов проекта",
+        "create_execution" => "Запрос запуска в песочнице",
+        "get_execution_status" => "Статус запуска",
+        "read_execution_output" => "Вывод запуска",
+        "write_execution_input" => "Ввод в песочницу",
+        "stop_execution" => "Запрос остановки",
+        "list_executions" => "Запуски в песочнице",
+        "collect_workspace_changes" => {
+            "Предпросмотр предложенных изменений"
+        }
         "list_canvases" => "Документы Canvas",
         "read_canvas" => "Чтение Canvas",
         "create_canvas" => "Создание Canvas",

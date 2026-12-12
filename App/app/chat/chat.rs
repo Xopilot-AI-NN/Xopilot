@@ -159,6 +159,7 @@ pub fn build_chat() -> Element {
                     "{workspace}"
                 }
             }
+            composer::metrics::ChatMetrics {}
             div {
                 class: "chat-header-actions",
                 button {
@@ -287,17 +288,19 @@ pub fn build_chat() -> Element {
                                 "{label}"
                             }
                         }
-                        button {
-                            class: "popup-item",
-                            role: "menuitem",
-                            disabled: active.is_none(),
-                            onclick: move |_| {
-                                popup.set(false);
-                                let mut value = state.write();
-                                value.pc_panel_chat = if value.pc_panel_chat == active { None } else { active };
-                            },
-                            icons::build_icon { name: "folder_open" }
-                            "Управление ПК"
+                        if cfg!(all(target_os = "linux", feature = "desktop")) {
+                            button {
+                                class: "popup-item",
+                                role: "menuitem",
+                                "aria-haspopup": "dialog",
+                                disabled: active.is_none(),
+                                onclick: move |_| {
+                                    popup.set(false);
+                                    state.write().pc_panel_chat = active;
+                                },
+                                icons::build_icon { name: "folder_open" }
+                                "Управление ПК"
+                            }
                         }
                         {pet_menu}
                     }
@@ -320,6 +323,7 @@ pub fn build_chat() -> Element {
                     }
                 }
             }
+            composer::pc_panel::PcPanel {}
         }
         if *searching.read() {
             div {

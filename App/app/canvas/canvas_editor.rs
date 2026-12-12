@@ -395,6 +395,7 @@ pub fn build_canvas_dialog() -> Element {
                                         let active = *save_version.peek();
                                         if started.apply_saved(active, &mut current.write(), saved) == Some(true) {
                                             dirty.set(false);
+                                            state.write().unsaved = false;
                                             pending.set(None);
                                             status.set("Canvas сохранён".into());
                                         }

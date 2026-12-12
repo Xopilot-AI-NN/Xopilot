@@ -23,6 +23,40 @@ enum ProjectField {
     Folder,
 }
 
+#[derive(Clone, Copy, PartialEq, Default)]
+enum Section {
+    #[default]
+    Overview,
+    Files,
+    Instructions,
+    Chats,
+    Tools,
+    Editor,
+    Runtime,
+}
+
+const SECTIONS: &[(Section, &str, &str)] = &[
+    (Section::Overview, "Обзор", "название путь состояние"),
+    (Section::Files, "Файлы", "папка дерево доступ поиск"),
+    (
+        Section::Instructions,
+        "Инструкции ИИ",
+        "модель контекст правила",
+    ),
+    (Section::Chats, "Чаты", "история сообщения"),
+    (
+        Section::Tools,
+        "Инструменты и разрешения",
+        "управление компьютером журнал",
+    ),
+    (Section::Editor, "Редактор", "CodeMirror VS Code Zed"),
+    (
+        Section::Runtime,
+        "Запуск и окружение",
+        "песочница runtime тесты сборка",
+    ),
+];
+
 /// Управляет проектами, папкой и привязками чатов.
 #[component]
 pub fn build_workspaces_dialog() -> Element {
@@ -35,6 +69,10 @@ pub fn build_workspaces_dialog() -> Element {
     let mut files_open = use_signal(|| false);
     let mut confirming = use_signal(|| false);
     let mut status = use_signal(String::new);
+    let mut sections =
+        use_signal(HashMap::<String, Section>::new);
+    let mut section_query = use_signal(String::new);
+    let mut chat_query = use_signal(String::new);
 
     use_drop(move || {
         if let Ok(mut value) = state.try_write() {
@@ -65,7 +103,8 @@ pub fn build_workspaces_dialog() -> Element {
 
     let app = state.read();
     let active = app.active;
-    let operation_locked = app.workspace_locked();
+    let operation_locked =
+        app.workspace_locked() || app.workspace_unsaved;
     let locked = app.unsaved || operation_locked;
     let chat_locked = locked
         || app.busy
@@ -108,6 +147,26 @@ pub fn build_workspaces_dialog() -> Element {
             project_chats.push(chat.clone());
         }
     }
+    let section = project
+        .as_ref()
+        .and_then(|item| {
+            sections.read().get(&item.id).copied()
+        })
+        .unwrap_or_default();
+    let section_filter =
+        section_query.read().trim().to_lowercase();
+    let visible_sections = SECTIONS
+        .iter()
+        .filter(|(_, label, keywords)| {
+            label.to_lowercase().contains(&section_filter)
+                || keywords
+                    .to_lowercase()
+                    .contains(&section_filter)
+        })
+        .copied()
+        .collect::<Vec<_>>();
+    let chat_filter =
+        chat_query.read().trim().to_lowercase();
     let total_chats = app.chats.len();
     let needle = query.read().trim().to_lowercase();
     let items = workspaces
@@ -124,6 +183,23 @@ pub fn build_workspaces_dialog() -> Element {
         })
         .unwrap_or_default();
 
+    #[cfg(target_os = "linux")]
+    let runs = {
+        let revision = app.session_revision;
+        rsx! {
+            for workspace in project.iter() {
+                super::project_runs::ProjectRuns {
+                    key: "{revision}:{active:?}:{workspace.id}:{workspace.folder}",
+                    chat: active,
+                    workspace: workspace.id.clone(),
+                    folder: workspace.folder.clone(),
+                }
+            }
+        }
+    };
+    #[cfg(not(target_os = "linux"))]
+    let runs = rsx! {};
+
     rsx! {
         style { {STYLES} }
         div {
@@ -136,6 +212,7 @@ pub fn build_workspaces_dialog() -> Element {
                     h2 {
                         if item.id.is_empty() { "Новое пространство" } else { "Настройки проекта" }
                     }
+                    if item.id.is_empty() || *edit_field.read() == ProjectField::Name {
                     label {
                         class: "field",
                         "Название"
@@ -156,6 +233,8 @@ pub fn build_workspaces_dialog() -> Element {
                             },
                         }
                     }
+                    }
+                    if item.id.is_empty() || *edit_field.read() == ProjectField::Instructions {
                     label {
                         class: "field",
                         "Инструкции для модели"
@@ -176,6 +255,8 @@ pub fn build_workspaces_dialog() -> Element {
                             },
                         }
                     }
+                    }
+                    if item.id.is_empty() || *edit_field.read() == ProjectField::Folder {
                     label {
                         class: "field",
                         "Путь к папке на этом устройстве"
@@ -200,6 +281,7 @@ pub fn build_workspaces_dialog() -> Element {
                     p {
                         class: "notice",
                         "Папка необязательна. На Android доступны каталоги приложения; произвольный путь к общей памяти может быть недоступен."
+                    }
                     }
                     div {
                         class: "row",
@@ -251,6 +333,8 @@ pub fn build_workspaces_dialog() -> Element {
                         onclick: move |_| {
                             if workspace_locked(state) { return; }
                             selected.set(None);
+                            section_query.set(String::new());
+                            chat_query.set(String::new());
                             files_open.set(false);
                             confirming.set(false);
                             status.set(String::new());
@@ -285,7 +369,7 @@ pub fn build_workspaces_dialog() -> Element {
                                         draft.set(Some(workspace.clone()));
                                     }
                                 },
-                                "Изменить"
+                                "Переименовать"
                             }
                             button {
                                 class: "button workspaces-delete danger",
@@ -352,8 +436,22 @@ pub fn build_workspaces_dialog() -> Element {
                             on_close: move |_| files_open.set(false),
                         }
                     } else {
+                        label { class: "outlined-search",
+                            icons::build_icon { name: "search" }
+                            input { value: "{section_query}", placeholder: "Поиск настроек проекта", "aria-label": "Поиск настроек проекта", oninput: move |event| section_query.set(event.value()) }
+                        }
+                        nav { class: "workspaces-sections", "aria-label": "Разделы проекта",
+                            for (target, label, _) in visible_sections.iter().copied() {
+                                button { class: "button", "aria-pressed": section == target,
+                                    onclick: { let id = workspace.id.clone(); move |_| { sections.write().insert(id.clone(), target); } },
+                                    "{label}"
+                                }
+                            }
+                            if visible_sections.is_empty() { p { class: "notice", "Нет подходящих разделов." } }
+                        }
                         div {
                             class: "workspaces-start",
+                            if matches!(section, Section::Overview | Section::Chats) {
                             button {
                                 class: "button primary",
                                 disabled: chat_locked,
@@ -369,9 +467,51 @@ pub fn build_workspaces_dialog() -> Element {
                                 icons::build_icon { name: "add_comment" }
                                 "Новый чат в проекте"
                             }
+                            }
+                            if cfg!(target_os = "linux") && !workspace.folder.is_empty() {
+                                button {
+                                    class: "button",
+                                    disabled: chat_locked,
+                                    onclick: {
+                                        let project_id = workspace.id.clone();
+                                        let current_project = assigned.as_deref() == Some(project_id.as_str());
+                                        let target = project_chats.first().map(|chat| chat.id);
+                                        move |_| {
+                                            if workspace_locked(state) { return; }
+                                            let project_id = project_id.clone();
+                                            spawn(async move {
+                                                let result = async {
+                                                    if !current_project {
+                                                        match target {
+                                                            Some(chat) => state::switch_chat(state, chat).await?,
+                                                            None => state::new_project_chat(state, project_id.clone()).await?,
+                                                        }
+                                                    }
+                                                    if state.peek().workspace.as_ref().is_some_and(|project| project.id == project_id)
+                                                        && !workspace_locked(state) {
+                                                        state.write().workspace_view = true;
+                                                        state::navigate(state, Screen::Chat);
+                                                    }
+                                                    Ok(())
+                                                }.await;
+                                                state::report(state, result);
+                                            });
+                                        }
+                                    },
+                                    "Открыть рабочую область"
+                                }
+                            }
                         }
-                        div {
-                            class: "workspaces-overview",
+                        if section == Section::Overview {
+                            section { class: "workspaces-panel workspaces-context",
+                                h3 { "Обзор проекта" }
+                                if workspace.folder.is_empty() { p { "Локальная папка не подключена." } }
+                                else { p { code { "{workspace.folder}" } } }
+                                p { "Связанных чатов: {project_chats.len()}" }
+                                if let Some(chat) = project_chats.first() { p { "Последний чат: {chat.title}" } }
+                            }
+                        }
+                        if section == Section::Chats {
                             section {
                                 class: "workspaces-panel workspaces-chats",
                                 div {
@@ -383,20 +523,27 @@ pub fn build_workspaces_dialog() -> Element {
                                 if project_chats.is_empty() {
                                     p { class: "workspaces-empty", "Начните новый чат или привяжите уже открытый." }
                                 } else {
+                                    label { class: "outlined-search",
+                                        icons::build_icon { name: "search" }
+                                        input { value: "{chat_query}", placeholder: "Поиск чатов проекта", "aria-label": "Поиск чатов проекта", oninput: move |event| chat_query.set(event.value()) }
+                                    }
+                                    if !project_chats.iter().any(|chat| chat.title.to_lowercase().contains(&chat_filter)) {
+                                        p { class: "workspaces-empty", "Нет чатов с таким названием." }
+                                    }
                                     ul {
                                         class: "workspaces-chat-list",
-                                        for chat in project_chats {
+                                        for chat in project_chats.iter().filter(|chat| chat.title.to_lowercase().contains(&chat_filter)) {
                                             li {
                                                 key: "{chat.id}",
                                                 button {
                                                     class: "workspaces-link workspaces-chat",
                                                     aria_current: if active == Some(chat.id) { "true" } else { "false" },
                                                     disabled: chat_locked,
-                                                    onclick: move |_| {
+                                                    onclick: { let id = chat.id; move |_| {
                                                         spawn(async move {
-                                                            state::report(state, state::switch_chat(state, chat.id).await);
+                                                            state::report(state, state::switch_chat(state, id).await);
                                                         });
-                                                    },
+                                                    } },
                                                     span {
                                                         strong { "{chat.title}" }
                                                         small {
@@ -439,12 +586,9 @@ pub fn build_workspaces_dialog() -> Element {
                                     }
                                 }
                             }
-                            aside {
-                                class: "workspaces-panel workspaces-context",
-                                "aria-label": "Контекст проекта",
-                                h3 { "Контекст проекта" }
-                                div {
-                                    class: "workspaces-context-item",
+                        }
+                        if section == Section::Instructions {
+                            section { class: "workspaces-panel workspaces-context",
                                     div {
                                         class: "workspaces-panel-heading",
                                         icons::build_icon { name: "description" }
@@ -467,9 +611,10 @@ pub fn build_workspaces_dialog() -> Element {
                                         },
                                         if workspace.instructions.trim().is_empty() { "Добавить инструкции" } else { "Изменить инструкции" }
                                     }
-                                }
-                                div {
-                                    class: "workspaces-context-item",
+                            }
+                        }
+                        if section == Section::Files {
+                            section { class: "workspaces-panel workspaces-context",
                                     div {
                                         class: "workspaces-panel-heading",
                                         icons::build_icon { name: "folder_open" }
@@ -492,6 +637,13 @@ pub fn build_workspaces_dialog() -> Element {
                                         }
                                     } else {
                                         p { code { "{workspace.folder}" } }
+                                        button { class: "button", disabled: locked,
+                                            onclick: { let item = workspace.clone(); move |_| {
+                                                if workspace_locked(state) { return; }
+                                                edit_field.set(ProjectField::Folder);
+                                                draft.set(Some(item.clone()));
+                                            } }, "Изменить папку"
+                                        }
                                         button {
                                             class: "button",
                                             disabled: locked,
@@ -503,8 +655,36 @@ pub fn build_workspaces_dialog() -> Element {
                                             "Открыть файлы"
                                         }
                                     }
+                            }
+                        }
+                        if section == Section::Tools {
+                            section { class: "workspaces-panel workspaces-context",
+                                h3 { "Инструменты и разрешения" }
+                                p { "Адаптивный агент использует разрешения текущего чата. Доступ к ПК выдаётся отдельно и не открывает запись или терминал. Запуски выполняются в изолированной среде." }
+                                if cfg!(all(target_os = "linux", feature = "desktop")) {
+                                    button { class: "button", disabled: chat_locked || active.is_none() || assigned.as_deref() != Some(workspace.id.as_str()),
+                                        onclick: move |_| {
+                                            if workspace_locked(state) || state.peek().active != active { return; }
+                                            state::navigate(state, Screen::Chat);
+                                            state.write().pc_panel_chat = active;
+                                        }, "Разрешения и журнал ПК текущего чата"
+                                    }
                                 }
                             }
+                        }
+                        if section == Section::Editor {
+                            section { class: "workspaces-panel workspaces-context",
+                                h3 { "Встроенный и внешний редакторы" }
+                                p { "Текстовые файлы открываются во встроенном Workbench. VS Code, Zed и пользовательская программа настраиваются в персонализации." }
+                                button { class: "button", disabled: locked, onclick: move |_| {
+                                    state::navigate(state, Screen::Settings);
+                                    state::select_settings_section(state, Some(1));
+                                }, "Настроить внешний редактор" }
+                            }
+                        }
+                        if section == Section::Runtime {
+                            if cfg!(target_os = "linux") { {runs} }
+                            else { p { class: "workspaces-empty", "Изолированный Runtime доступен на Linux." } }
                         }
                     }
                 }
@@ -612,7 +792,9 @@ pub fn build_workspaces_dialog() -> Element {
 
 fn workspace_locked(state: Signal<AppState>) -> bool {
     let value = state.peek();
-    value.unsaved || value.workspace_locked()
+    value.unsaved
+        || value.workspace_unsaved
+        || value.workspace_locked()
 }
 
 fn publish_workspaces(
@@ -622,16 +804,15 @@ fn publish_workspaces(
 ) {
     // Обновление проекта меняет подпись чата, но не его историю или черновик.
     let mut value = state.write();
-    value.workspace_name = value
+    let workspace = value
         .active
-        .and_then(|chat| saved.chats.get(&chat.to_string()))
-        .and_then(|id| {
-            saved.items.iter().find(|item| &item.id == id)
-        })
-        .map_or_else(
-            || "Все чаты".into(),
-            |item| item.name.clone(),
-        );
+        .and_then(|chat| saved.for_chat(chat))
+        .cloned();
+    value.workspace_name = workspace.as_ref().map_or_else(
+        || "Все чаты".into(),
+        |item| item.name.clone(),
+    );
+    value.workspace = workspace;
     drop(value);
     data.set(Some(saved));
 }
