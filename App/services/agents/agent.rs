@@ -24,7 +24,8 @@ pub struct Settings {
     pub max_steps: usize,
     pub depth: super::agent_modes::Depth,
     /// Ручное число проверок; без явного выбора решает координатор агента.
-    pub thinking: Option<super::agent_modes::Depth>,
+    #[serde(rename = "thinking")]
+    pub verification: Option<super::agent_modes::Depth>,
     #[serde(skip)]
     pub read_only: bool,
     #[serde(skip)]
@@ -38,7 +39,7 @@ impl Default for Settings {
             automatic: false,
             max_steps: 12,
             depth: Default::default(),
-            thinking: None,
+            verification: None,
             read_only: false,
             verify_canvas_count: false,
         }

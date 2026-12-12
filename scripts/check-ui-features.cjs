@@ -50,10 +50,14 @@ async function checkAgentActivity({root,evaluate,wait,click,input,close,check,un
             && !!document.querySelector('.agent-action[data-tool=write_project_file][data-state=failed]')
             && !document.querySelector('.composer-area .task-completion,.agent-inline');
     `);
-    const readCard = '.agent-action[data-tool=read_project_file][data-state=completed]';
-    await evaluate(`setTimeout(()=>{const card=document.querySelector('${readCard}');card.closest('.chat-work-log').open=true;card.open=true;card.querySelector('.action-technical summary').click();},0);return true;`);
-    await until(`const details=document.querySelector('${readCard} .action-technical');return details?.open&&!!details.querySelector('pre').getClientRects().length;`, 'Технические детали действия не раскрылись');
-    await evaluate(`document.querySelector('${readCard}').open=false;return true;`);
+    const firstRead = "[...document.querySelectorAll('.agent-action[data-tool=read_project_file][data-state=completed]')].at(-1)";
+    await evaluate(`setTimeout(()=>{const card=${firstRead};card.closest('.chat-work-log').open=true;card.open=true;card.querySelector('.action-technical summary').click();},0);return true;`);
+    await until(`const details=(${firstRead})?.querySelector('.action-technical');return details?.open&&!!details.querySelector('pre').getClientRects().length;`, 'Технические детали действия не раскрылись');
+    await check('Результат чтения и аргументы разделены', `const card=${firstRead};return card.querySelector('.work-tool-result pre')?.textContent.includes('До действий агента') && card.querySelector('.action-technical pre')?.textContent.includes('example.txt');`);
+    await evaluate(`(${firstRead}).scrollIntoView({block:'center'});return true;`);
+    await wait(240);
+    screenshot('work-log-tool-result');
+    await evaluate(`(${firstRead}).open=false;return true;`);
     screenshot('desktop-agent-actions');
     await click('Режим агента');await click('Обычный чат');
 }

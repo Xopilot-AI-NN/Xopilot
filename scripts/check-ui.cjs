@@ -588,10 +588,12 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
             await until("return !!document.querySelector('button[title=\"Остановить ответ\"]') && !document.querySelector('.composer-tools .live-toggle');", 'Во время ответа Live не заменена остановкой');
             await until("return document.querySelector('.agent-inline-label')?.textContent.includes('Жду ответ модели') && !document.querySelector('.reply-in-flight article');", 'Статус ожидания модели не виден');
             await until("return document.querySelector('.agent-inline-label')?.textContent.includes('Получаю ответ') && document.querySelector('.reply-in-flight article')?.textContent.includes('Начало ответа');", 'Первый SSE-фрагмент не обновил статус');
-            await check('Поток виден до завершения запроса', "return document.querySelector('.agent-inline-label')?.dataset.working==='true' && !!document.querySelector('.agent-action[data-tool=model_step_v1][data-state=running]') && !document.querySelector('.reasoning-trace');");
+            await check('Поток виден до завершения запроса', "return document.querySelector('.agent-inline-label')?.dataset.working==='true' && !!document.querySelector('.work-service-step[data-tool=model_step_v1][data-state=running]') && !document.querySelector('.reasoning-trace');");
             await until("return document.querySelector('.chat-work-log:not([open])') && !document.querySelector('.agent-inline-label');", 'Журнал ответа не свернулся');
             await evaluate("document.querySelector('.chat-work-log summary').click();return true;");
-            await check('Журнал сохраняет настоящий вызов модели без вымышленной сводки', "return !!document.querySelector('.agent-action[data-tool=model_step_v1][data-state=completed]') && !document.querySelector('.reasoning-trace');");
+            await check('Вызов модели без сводки остаётся в закрытых служебных шагах', "return !!document.querySelector('.work-services:not([open]) .work-service-step[data-tool=model_step_v1][data-state=completed]') && !document.querySelector('.reasoning-trace');");
+            await evaluate("document.querySelector('.work-services > summary').click();return true;");
+            await check('Служебные шаги раскрываются отдельно', "return !!document.querySelector('.work-services[open] .work-service-step');");
             await until("return document.querySelector('.chat-header .chat-generation-metrics summary')?.textContent.includes('1 млн');", 'Лимит модели не загрузился');
             await evaluate("document.querySelector('.chat-generation-metrics summary').click();return true;");
             await wait(140);
@@ -614,17 +616,17 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
             await input('#chat-prompt', 'Новый черновик');
             await check('Черновик меняет оценку контекста, а не последний usage', "const sections=document.querySelectorAll('.chat-metric-section');return sections[1].textContent.includes('Вход: 160') && sections[0].textContent.includes('Чат и черновик: ≈');");
             await evaluate("document.querySelector('.chat-generation-metrics summary').click();return true;");
-            await check('Мышление доступно в строке ввода', "return !!document.querySelector('.composer-tools #reasoning-trigger');");
-            await click('Мышление'); await click('Глубокое', '#reasoning-menu');
-            await check('Ручной уровень показан на кнопке', "return document.querySelector('#reasoning-trigger').title==='Мышление: Глубокое';");
+            await check('Проверки ответа доступны в строке ввода', "return !!document.querySelector('.composer-tools #verification-trigger');");
+            await click('Проверки ответа'); await click('3 прохода');
+            await check('На кнопке указано количество проверок', "return document.querySelector('#verification-trigger').title==='Проверки ответа: 3 прохода';");
             await input('#chat-prompt', 'Проверка карточки размышления'); await click('Отправить сообщение');
-            await until("return !!document.querySelector('.reasoning-trace[data-state=running][open]');", 'Размышление не раскрывается во время работы');
-            await until("return !!document.querySelector('.reasoning-trace[data-state=completed] p') && !document.querySelector('.reasoning-trace[data-state=running]') && !document.querySelector('button[title=\"Остановить ответ\"]');", 'Размышление не завершилось', 20000);
-            await check('Итог планирования свёрнут и доступен по клику', "const card=[...document.querySelectorAll('.reasoning-trace[data-state=completed]')].find(x=>x.querySelector('p')?.textContent.includes('Проверю данные'));return !!card && !card.closest('.chat-work-log').open;");
+            await until("return !!document.querySelector('.work-service-step[data-tool=work_step_v1][data-state=running]');", 'Проход проверки не начался');
+            await until("return document.querySelectorAll('.work-service-step[data-tool=work_step_v1][data-state=completed] p').length===3 && !document.querySelector('button[title=\"Остановить ответ\"]');", 'Проверки не завершились', 20000);
+            await check('Результаты проверок не выдаются за мышление', "const entry=document.querySelector('.work-service-step[data-tool=work_step_v1]');return !!entry && !entry.closest('.chat-work-log').open && entry.textContent.includes('Проверю данные') && !document.querySelector('.reasoning-trace');");
             await wait(450); await stop(); await start();
-            await check('История этапов и уровень мышления пережили перезапуск', "return !!document.querySelector('.chat-work-log') && document.querySelector('#reasoning-trigger').title==='Мышление: Глубокое';");
-            await click('Мышление'); await click('Выключено', '#reasoning-menu');
-            await check('Ручной уровень можно выключить', "return document.querySelector('#reasoning-trigger').title==='Мышление: Выключено';");
+            await check('История этапов и число проверок пережили перезапуск', "return !!document.querySelector('.work-service-step[data-tool=work_step_v1]') && document.querySelector('#verification-trigger').title==='Проверки ответа: 3 прохода';");
+            await click('Проверки ответа'); await click('Без проверок');
+            await check('Ручные проверки можно выключить', "return document.querySelector('#verification-trigger').title==='Проверки ответа: Без проверок';");
         } else if (process.env.XOPILOT_PC_ONLY) {
             await require('./ui/pc_access.cjs')({root,click,input,check,until,requests,start,stop,resize:windowId ? resize : null,wait,screenshot});
         } else if (process.env.XOPILOT_ADAPTIVE_AGENT_ONLY) {
@@ -730,7 +732,7 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
         await input('.dialog input[placeholder="https://example.com/v1"]', `http://127.0.0.1:${server.address().port}/v1`);
         await input('.dialog input[placeholder="Идентификатор из каталога провайдера"]', 'interface-test');
         await click('Сохранить модель'); await close(); await close();
-        await replySeries.run({evaluate,wait,click,input,check,until,start,stop,requests});
+        await replySeries.run({evaluate,wait,click,input,check,until,start,stop,requests,screenshot,resize:windowId ? resize : null});
         console.log('Сценарии серии реплик пройдены');
         return;
     }

@@ -1199,11 +1199,19 @@ async fn send_one(
                                 value.agent_progress = title.clone();
                             }
                             let actions = value.action_history.entry(request_id).or_default();
-                            let action = services::task_history::Action {
-                                id,tool:"thinking".into(), arguments:serde_json::json!({"title":title}),
-                                output:serde_json::json!({"result":text}),state:phase,..Default::default()
+                            let action = Action {
+                                id,
+                                tool: task_history::WORK_STEP.into(),
+                                arguments: serde_json::json!({"title": title}),
+                                output: serde_json::json!({"result": text}),
+                                state: phase,
+                                ..Default::default()
                             };
-                            if let Some(previous)=actions.iter_mut().find(|a|a.id==id){*previous=action;}else{actions.push(action);}
+                            if let Some(previous) = actions.iter_mut().find(|a| a.id == id) {
+                                *previous = action;
+                            } else {
+                                actions.push(action);
+                            }
                         }
                         Some(services::agent::Event::Progress(progress)) => {
                             state.write().agent_progress = progress;
@@ -1211,7 +1219,7 @@ async fn send_one(
                         Some(services::agent::Event::Approval(approval)) => {
                             let mut value = state.write();
                              if let Some(action) = value.action_history.entry(request_id).or_default().iter_mut().rev()
-                                 .find(|a| a.state == "running" && a.tool != "thinking" && a.tool != task_history::MODEL_STEP && a.tool != task_history::TEAM_SUMMARY) {
+                                 .find(|a| a.state == "running" && !a.is_service_step() && a.tool != task_history::TEAM_SUMMARY) {
                                 action.state = "approval".into();
                             }
                             value.approval = Some(approval);

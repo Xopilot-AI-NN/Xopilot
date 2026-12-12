@@ -897,7 +897,7 @@ pub(crate) async fn run_reply(
             add_material(&mut messages, note);
         }
     }
-    if let Some(depth) = context.settings.thinking {
+    if let Some(depth) = context.settings.verification {
         rounds = depth.rounds();
     }
     if rounds > 0 {
@@ -915,7 +915,7 @@ pub(crate) async fn run_reply(
                 &context,
                 400 + round,
                 &format!(
-                    "План работы · проход {}",
+                    "Проверка ответа · проход {}",
                     round + 1
                 ),
             )

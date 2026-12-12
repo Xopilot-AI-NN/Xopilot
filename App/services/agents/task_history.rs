@@ -20,8 +20,16 @@ pub struct Action {
 pub(crate) const TEAM_SUMMARY: &str = "adaptive_team_v1";
 pub(crate) const REPLY_ACTIVITY: &str = "reply_activity_v1";
 pub(crate) const MODEL_STEP: &str = "model_step_v1";
+pub(crate) const WORK_STEP: &str = "work_step_v1";
 
 impl Action {
+    pub(crate) fn is_service_step(&self) -> bool {
+        matches!(
+            self.tool.as_str(),
+            MODEL_STEP | WORK_STEP | "thinking"
+        )
+    }
+
     pub(crate) fn is_work_log_entry(&self) -> bool {
         // Старые версии сохраняли сырое reasoning и статусы ChatGPT Dot.
         !matches!(

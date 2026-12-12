@@ -147,23 +147,23 @@ pub fn build_agent_controls() -> Element {
     }
 }
 
-const THINKING_LEVELS: [(Depth, &str); 4] = [
-    (Depth::Light, "Лёгкое"),
-    (Depth::Medium, "Среднее"),
-    (Depth::High, "Глубокое"),
-    (Depth::Maximum, "Максимальное"),
+const VERIFICATION_LEVELS: [(Depth, &str); 4] = [
+    (Depth::Light, "1 проход"),
+    (Depth::Medium, "2 прохода"),
+    (Depth::High, "3 прохода"),
+    (Depth::Maximum, "4 прохода"),
 ];
 
 #[component]
-pub(super) fn ThinkingControls() -> Element {
+pub(super) fn VerificationControls() -> Element {
     let state = use_context::<Signal<AppState>>();
     let mut open = use_signal(|| false);
-    let (chat, enabled, thinking) = {
+    let (chat, enabled, verification) = {
         let value = state.read();
         (
             value.active,
             value.agent.enabled,
-            value.agent.thinking,
+            value.agent.verification,
         )
     };
     use_effect(use_reactive((&chat,), move |_| {
@@ -172,63 +172,60 @@ pub(super) fn ThinkingControls() -> Element {
     let default_label = if enabled {
         "Автоматически"
     } else {
-        "Выключено"
+        "Без проверок"
     };
-    let level = THINKING_LEVELS.iter().find_map(
+    let level = VERIFICATION_LEVELS.iter().find_map(
         |&(depth, label)| {
-            (thinking == Some(depth)).then_some(label)
+            (verification == Some(depth)).then_some(label)
         },
     );
     let title = level.unwrap_or(default_label);
-    let mut select = move |thinking| {
+    let mut select = move |verification| {
         let mut settings = state.peek().agent.clone();
-        settings.thinking = thinking;
+        settings.verification = verification;
         open.set(false);
         apply(state, settings);
     };
     rsx! {
         button {
-            id: "reasoning-trigger",
-            class: "confirmation-button reasoning-control",
-            title: "Мышление: {title}",
-            "aria-label": "Мышление",
+            id: "verification-trigger",
+            class: "confirmation-button verification-control",
+            title: "Проверки ответа: {title}",
+            "aria-label": "Проверки ответа",
             "aria-description": title,
             "aria-expanded": *open.read(),
-            "aria-controls": open.read().then_some("reasoning-menu"),
-            "data-manual": thinking.is_some(),
+            "aria-controls": open.read().then_some("verification-menu"),
+            "data-manual": verification.is_some(),
             disabled: chat.is_none(),
             onclick: move |_| {
                 let next = !*open.peek();
                 open.set(next);
             },
-            icons::build_icon { name: "psychology" }
-            span { class: "reasoning-depth-label", {level.unwrap_or("Мышление")} }
+            icons::build_icon { name: "fact_check_outlined" }
+            span { class: "verification-label", {level.unwrap_or("Проверки")} }
         }
         if *open.read() && chat.is_some() {
             popover::build_popover {
-                id: "reasoning-menu",
-                anchor: "reasoning-trigger",
+                id: "verification-menu",
+                anchor: "verification-trigger",
                 onclose: move |_| open.set(false),
                 button {
                     class: "popup-item agent-mode-option",
-                    "aria-pressed": thinking.is_none(),
+                    "aria-pressed": verification.is_none(),
                     onclick: move |_| select(None),
                     "{default_label}"
-                    if thinking.is_none() { icons::build_icon { name: "check" } }
+                    if verification.is_none() { icons::build_icon { name: "check" } }
                 }
-                for (depth, label) in THINKING_LEVELS {
+                for (depth, label) in VERIFICATION_LEVELS {
                     button {
                         class: "popup-item agent-mode-option",
-                        "aria-pressed": thinking == Some(depth),
+                        "aria-pressed": verification == Some(depth),
                         onclick: move |_| select(Some(depth)),
-                        span { class: "agent-mode-copy",
-                            span { "{label}" }
-                            small { "Проходов проверки: {depth.rounds()}" }
-                        }
-                        if thinking == Some(depth) { icons::build_icon { name: "check" } }
+                        "{label}"
+                        if verification == Some(depth) { icons::build_icon { name: "check" } }
                     }
                 }
-                p { class: "notice popover-description", "Проверки выполняются перед ответом и расходуют дополнительные токены." }
+                p { class: "notice popover-description", "Дополнительные запросы перед ответом, которые не меняют глубину мышления модели. Публичные сводки приходят отдельно от провайдера." }
             }
         }
     }

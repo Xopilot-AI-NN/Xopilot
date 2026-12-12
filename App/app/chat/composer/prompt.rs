@@ -112,7 +112,7 @@ pub fn build_prompt() -> Element {
                     super::model_picker::build_model_picker {}
                     if !images {
                         super::agent_controls::build_agent_controls {}
-                        super::agent_controls::ThinkingControls {}
+                         super::agent_controls::VerificationControls {}
                     }
                     span {
                         class: "spacer",

@@ -34,7 +34,7 @@ async function mock(system, messages, reply, response) {
         send({reasoning_content: 'Приватный текст 1', reasoning: 'Приватный текст 2',
             reasoning_details: [
                 {type: 'reasoning.text', text: 'Приватный текст 3'},
-                {type: 'reasoning.summary', summary: 'Проверяю условия. '},
+                {type: 'reasoning.summary', summary: '**Проверка условий**\n\nПроверяю условия. '},
             ]});
         send({reasoning_summary: 'Сверяю ограничения.'});
         if (input !== held) send({content: 'Доступный фрагмент.'});
@@ -85,7 +85,7 @@ async function mock(system, messages, reply, response) {
     return true;
 }
 
-async function run({evaluate, wait, click, input, check, until, start, stop, requests}) {
+async function run({evaluate, wait, click, input, check, until, start, stop, requests, screenshot, resize}) {
     async function send(text) {
         await input('#chat-prompt', text);
         try {
@@ -191,8 +191,19 @@ async function run({evaluate, wait, click, input, check, until, start, stop, req
     await check('Пробелы не заменяют Live кнопкой отправки', "return !document.querySelector('[title=\"Отправить сообщение\"]');");
     begin = requests.length;
     await send(held);
-    await until("return document.querySelector('.reasoning-trace p')?.textContent.endsWith('Сверяю ограничения.');", 'Рассуждение не появилось в потоке');
-    await check('Публичная сводка открыта во время работы', "return !!document.querySelector('.chat-work-log[open] .reasoning-trace[open]') && !document.querySelector('.reply-in-flight article') && !document.querySelector('.messages').textContent.includes('Приватный текст');");
+    await until("return document.querySelector('.work-reasoning-body')?.textContent.trimEnd().endsWith('Сверяю ограничения.');", 'Сводка не появилась в потоке');
+    await check('Публичная сводка открыта во время работы', "return !!document.querySelector('.chat-work-log[open] .reasoning-trace[open]') && !document.querySelector('.reply-in-flight article,.agent-inline-label') && !document.querySelector('.messages').textContent.includes('Приватный текст');");
+    await check('Сводка сохраняет типографику Markdown', "return document.querySelector('.work-reasoning-body p strong')?.textContent==='Проверка условий' && document.querySelector('.work-log-meta')?.textContent.includes('Сводки: 1');");
+    if (screenshot) screenshot('work-log-summary');
+    if (resize) {
+        resize(390); await wait(350);
+        await check('Журнал и сводка помещаются при ширине 390 px', "const log=document.querySelector('.chat-work-log');const summary=log.querySelector('.reasoning-trace');return innerWidth<=400 && log.getBoundingClientRect().right<=innerWidth && summary.scrollWidth<=summary.clientWidth;");
+        screenshot('work-log-summary-mobile');
+        resize(1000); await wait(350);
+    }
+    await evaluate("document.querySelector('.reasoning-trace > summary').click(); return true;");
+    await check('Сворачивается только сводка, журнал остаётся открыт', "return !!document.querySelector('.chat-work-log[open] .reasoning-trace:not([open])');");
+    await evaluate("document.querySelector('.reasoning-trace > summary').click(); return true;");
     await evaluate("document.querySelector('.chat-work-log summary').click(); return true;");
     await send(note1);
     await send(note2);
@@ -203,7 +214,7 @@ async function run({evaluate, wait, click, input, check, until, start, stop, req
     assert.deepEqual(requests.slice(begin).map(request => request.messages.filter(message => message.role === 'user').map(message => message.content)),
         [[held], [held, note1, note2]]);
     await stop(); await start();
-    await check('Сводка пережила перезапуск отдельно от ответа', "return !document.querySelector('.chat-work-log').open && document.querySelector('.reasoning-trace p').textContent.includes('Сверяю ограничения.') && !document.querySelector('.message.assistant').textContent.includes('Сверяю ограничения.') && !document.querySelector('.messages').textContent.includes('Приватный текст');");
+    await check('Сводка пережила перезапуск отдельно от ответа', "return !document.querySelector('.chat-work-log').open && document.querySelector('.work-reasoning-body').textContent.includes('Сверяю ограничения.') && !document.querySelector('.message.assistant').textContent.includes('Сверяю ограничения.') && !document.querySelector('.messages').textContent.includes('Приватный текст');");
     await check('Уточнения отмечены обработанными после перезапуска', "return [...document.querySelectorAll('.chat-request-status')].filter(status=>status.textContent==='Уточнение обработано').length===2;");
 
     await freshChat();

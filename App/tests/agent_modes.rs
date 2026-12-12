@@ -258,7 +258,7 @@ async fn manual_thinking_runs_selected_checks_without_enabling_agent()
             store,
             chat,
             workspace: Default::default(),
-            settings: Settings { thinking: Some(Depth::High), ..Default::default() },
+            settings: Settings { verification: Some(Depth::High), ..Default::default() },
             control: Default::default(),
             events,
         },
@@ -795,22 +795,26 @@ fn advanced_preferences_survive_reload() -> Result<()> {
             "max_steps": 12,
             "mode": "reinforced",
             "reasoning": true,
-            "depth": "maximum"
+            "depth": "maximum",
+            "thinking": "medium"
         }),
     )?;
     let restored = agent::settings(&store, chat)?;
     assert_eq!(restored.depth, Depth::Maximum);
+    assert_eq!(restored.verification, Some(Depth::Medium));
     assert!(!restored.automatic);
     assert!(!restored.read_only);
     let settings = Settings {
         enabled: true,
         depth: Depth::High,
+        verification: Some(Depth::Light),
         ..Default::default()
     };
     agent::save_settings(&store, chat, &settings)?;
     let restored = agent::settings(&store, chat)?;
     assert!(restored.enabled);
     assert_eq!(restored.depth, Depth::High);
+    assert_eq!(restored.verification, Some(Depth::Light));
     let control = agent::Control::default();
     control.submit("Ожидает шага")?;
     let lifetime = control.close_on_drop();

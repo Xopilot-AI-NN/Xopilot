@@ -16,7 +16,7 @@ module.exports = async function offline({
   await click("Режим агента");
   // Android сначала измеряет и размещает меню: скрытый первый кадр не содержит innerText.
   await until("const menu=document.querySelector('#agent-mode-menu');return !!menu && getComputedStyle(menu).visibility==='visible';", "Меню агентностей не появилось");
-  await check("В меню единый адаптивный режим и обычный чат", "const modes=[...document.querySelectorAll('#agent-mode-menu .agent-mode-option .agent-mode-copy > span')].map(node=>node.textContent);return modes.join('|')==='Обычный чат|Адаптивный агент' && !document.querySelector('#reasoning-trigger');");
+  await check("В меню единый адаптивный режим и обычный чат", "const menu=document.querySelector('#agent-mode-menu');const modes=[...menu.querySelectorAll('.agent-mode-option .agent-mode-copy > span')].map(node=>node.textContent);return modes.join('|')==='Обычный чат|Адаптивный агент' && !menu.querySelector('#verification-trigger');");
   await click("Адаптивный агент");
   await check("Адаптивный агент выбран", "return document.querySelector('#agent-mode-trigger').textContent.includes('Агент');");
   await click("Режим агента");await click("Обычный чат");
