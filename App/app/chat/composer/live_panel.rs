@@ -275,7 +275,7 @@ fn focus_live_toggle() {
 }
 
 #[component]
-pub fn LiveButton() -> Element {
+pub fn LiveButton(visible: bool) -> Element {
     let mut state = use_context::<Signal<AppState>>();
     let mut open = use_signal(|| false);
     let mut panel_chat = use_signal(|| None::<i64>);
@@ -435,6 +435,7 @@ pub fn LiveButton() -> Element {
     let caption = captions.read();
     rsx! {
         document::Stylesheet { href: STYLE }
+        if visible {
         button {
             class: "brand-button tone-ai live-toggle",
             style: "--button-size:40px",
@@ -451,6 +452,7 @@ pub fn LiveButton() -> Element {
                 }
             },
             icons::build_icon { name: "graphic_eq" }
+        }
         }
         if opened {
             section { class: "live-panel", id: "chat-live-panel", "aria-label": "Управление Live",
@@ -497,7 +499,7 @@ pub fn LiveButton() -> Element {
                 }
                 if !error.read().is_empty() { p { class: "live-error", role: "alert", "{error}" } }
                 div { class: "live-actions",
-                    button { class: "live-start", "data-running": running, disabled: stopping || (!running && (state.read().busy || state.read().uploading)),
+                    button { class: "live-start", "data-running": running, disabled: stopping || (!running && (state.read().busy || state.read().uploading || !state.read().message_queue.is_empty())),
                         onclick: move |_| {
                             if cancellation.peek().is_some() { stop(); return; }
                             error.set(String::new());

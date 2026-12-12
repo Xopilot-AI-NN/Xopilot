@@ -52,6 +52,7 @@ pub(crate) fn append(
         ("Изображение создано.".into(), png),
         seconds,
         token,
+        &[],
     )
 }
 
@@ -62,6 +63,7 @@ pub(crate) fn append_reply(
     reply: (String, GeneratedPng),
     seconds: f64,
     token: &CancellationToken,
+    requests: &[i64],
 ) -> Result<StoredMessage> {
     append_at(
         &paths::app_data_dir()?,
@@ -71,9 +73,11 @@ pub(crate) fn append_reply(
         reply,
         seconds,
         token,
+        requests,
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn append_at(
     root: &Path,
     store: &Store,
@@ -82,6 +86,7 @@ pub(super) fn append_at(
     (text, png): (String, GeneratedPng),
     seconds: f64,
     token: &CancellationToken,
+    requests: &[i64],
 ) -> Result<StoredMessage> {
     ensure!(!token.is_cancelled(), "Генерация отменена");
     fs::create_dir_all(root)?;
@@ -112,7 +117,7 @@ pub(super) fn append_at(
             !token.is_cancelled(),
             "Генерация отменена"
         );
-        Ok(db.append_chat_message(
+        db.append_chat_message_with(
             chat,
             "ai",
             &text,
@@ -120,7 +125,8 @@ pub(super) fn append_at(
             &attachments,
             Some(seconds),
             false,
-        )?)
+            |reply| crate::services::task_history::RequestStatus::Completed.save_all(db, requests, Some(reply)),
+        )
     })?;
     // Until the transaction commits, TempDir removes the file on failure.
     let _ = dir.keep();

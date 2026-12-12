@@ -100,6 +100,7 @@ async fn inline_png_image_only_json_response_survives_reopen_without_being_resen
         (result.text, result.image.unwrap()),
         1.0,
         &token,
+        &[],
     )?;
     drop(store);
     let history = Database::open(&db_path, "test-key")?

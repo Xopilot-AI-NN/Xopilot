@@ -42,7 +42,7 @@ async function checkAgentActivity({root,evaluate,wait,click,input,close,check,un
         return !!action&&!action.open&&!action.querySelector('.action-technical').open
             && !document.querySelector('.composer-area .task-completion,.agent-inline');
     `);
-    await evaluate("setTimeout(()=>{const card=document.querySelector('.messages .agent-action[data-state=completed]');card.open=true;card.querySelector('.action-technical summary').click();},0);return true;");
+    await evaluate("setTimeout(()=>{const card=document.querySelector('.messages .agent-action[data-state=completed]');card.closest('.chat-work-log').open=true;card.open=true;card.querySelector('.action-technical summary').click();},0);return true;");
     await until("const details=document.querySelector('.messages .agent-action[data-state=completed] .action-technical');return details?.open&&!!details.querySelector('pre').getClientRects().length;", 'Технические детали действия не раскрылись');
     await evaluate("document.querySelector('.messages .agent-action[data-state=completed]').open=false;return true;");
     screenshot('desktop-agent-actions');

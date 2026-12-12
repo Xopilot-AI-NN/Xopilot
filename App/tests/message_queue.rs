@@ -97,6 +97,78 @@ fn rejection_leaves_local_draft_and_no_message() {
 }
 
 #[test]
+fn queue_recovers_and_model_history_preserves_completed_turns()
+ {
+    let (_dir, mut state) = open_chat();
+    let chat = state.active.unwrap();
+    for text in
+        ["Первый запрос", "Следующий запрос", "Ждёт ответа"]
+    {
+        state
+            .enqueue_message(
+                &Draft {
+                    text: text.into(),
+                    ..Default::default()
+                },
+                true,
+            )
+            .unwrap();
+    }
+    let store = state.store.as_ref().unwrap();
+    let (first, second) =
+        (state.messages[0].id, state.messages[1].id);
+    let snapshot = store
+        .with(|db| {
+            let reply = db.append_chat_message(
+                chat,
+                "ai",
+                "Первый ответ",
+                None,
+                &[],
+                None,
+                false,
+            )?;
+            db.set_setting(
+                &format!("chat_request_v1:{first}"),
+                &format!("completed:{}", reply.id),
+            )?;
+            db.set_setting(
+                &format!("chat_request_v1:{second}"),
+                "running",
+            )?;
+            xopilot::services::chat_store::load(
+                db,
+                Some(chat),
+            )
+        })
+        .unwrap();
+    state.busy = false;
+    state.apply(snapshot);
+    use xopilot::services::task_history::RequestStatus;
+    assert_eq!(
+        state.requests.statuses[&second],
+        RequestStatus::Interrupted
+    );
+    assert_eq!(state.message_queue, [state.messages[2].id]);
+    let history = reply_series::model_history(
+        &state.messages,
+        &state.requests.replies,
+    );
+    assert_eq!(
+        history
+            .iter()
+            .map(|message| message.content.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "Первый запрос",
+            "Первый ответ",
+            "Следующий запрос",
+            "Ждёт ответа"
+        ]
+    );
+}
+
+#[test]
 fn inaccessible_reply_ids_and_non_protocol_outputs_are_rejected()
  {
     assert!(reply_series::decide(r#"{"decision":"send","text":"Ответ","covered":[99]}"#, None, &[5]).is_err());

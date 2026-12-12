@@ -6,7 +6,11 @@ use super::{
 };
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
-use std::path::PathBuf;
+use std::{
+    future::Future,
+    path::PathBuf,
+    sync::{Arc, Mutex},
+};
 use tokio_util::sync::CancellationToken;
 
 #[path = "generation_metrics.rs"]
@@ -14,6 +18,55 @@ pub(crate) mod metrics;
 
 pub(crate) const LOCAL_CONTEXT_LIMIT: u64 =
     super::litert::CONTEXT_LIMIT;
+
+tokio::task_local! {
+    static REASONING: Arc<Reasoning>;
+}
+
+/// Отдельный канал только для явно размеченного вывода провайдера.
+pub(crate) struct Reasoning {
+    send: Box<dyn Fn(&str) + Send + Sync>,
+    remaining: Mutex<usize>,
+}
+
+impl Reasoning {
+    pub(crate) async fn scope<T>(
+        send: impl Fn(&str) + Send + Sync + 'static,
+        future: impl Future<Output = T>,
+    ) -> T {
+        REASONING
+            .scope(
+                Arc::new(Self {
+                    send: Box::new(send),
+                    remaining: Mutex::new(32 * 1024),
+                }),
+                future,
+            )
+            .await
+    }
+
+    pub(crate) fn report(text: &str) {
+        let _ = REASONING.try_with(|sink| sink.push(text));
+    }
+
+    pub(crate) fn push(&self, text: &str) {
+        if let Ok(mut remaining) = self.remaining.lock() {
+            let end = text.floor_char_boundary(
+                text.len().min(*remaining),
+            );
+            if end > 0 {
+                (self.send)(&text[..end]);
+                *remaining -= end;
+            }
+        }
+    }
+
+    fn emitted(&self) -> bool {
+        self.remaining
+            .lock()
+            .is_ok_and(|value| *value < 32 * 1024)
+    }
+}
 
 #[derive(Clone, PartialEq)]
 pub enum Configuration {
@@ -23,7 +76,8 @@ pub enum Configuration {
 /// Разрешает явный выбор провайдера и устройства для запроса.
 pub fn selected(store: &Store) -> Result<Configuration> {
     if api_chat::is_api_selected(store)? {
-        let config = api_chat::selected_configuration(store)?;
+        let config =
+            api_chat::selected_configuration(store)?;
         api_chat::require_chat(&config)?;
         return Ok(Configuration::Api(config));
     }
@@ -151,6 +205,9 @@ pub async fn reply(
                 && chosen == "gpu"
                 && result.0.is_err()
                 && !result.1
+                && !REASONING
+                    .try_with(|sink| sink.emitted())
+                    .unwrap_or(false)
                 && !token.is_cancelled()
             {
                 super::compute::set(
@@ -202,9 +259,16 @@ async fn attempt(
     let measuring = metrics::enabled();
     let estimated_input = measuring
         .then(|| metrics::estimate_input(&messages));
+    let reasoning = REASONING.try_with(Arc::clone).ok();
     let result = super::runtime::blocking(move || {
         super::litert::generate_measured(
-            path, backend, messages, token, tx, 1024,
+            path,
+            backend,
+            messages,
+            token,
+            tx,
+            1024,
+            reasoning.as_deref(),
         )
     })
     .await;

@@ -188,3 +188,43 @@ pub fn history_for_request(
     history.push(request);
     Ok(history)
 }
+
+/// В ленте сохраняется время отправки. Для модели помещаем запросы перед ответом на них,
+/// даже если пользователь отправил следующий запрос до окончания предыдущего.
+pub fn model_history(
+    history: &[StoredMessage],
+    replies: &std::collections::HashMap<i64, i64>,
+) -> Vec<StoredMessage> {
+    let answers = history
+        .iter()
+        .filter(|message| message.role == "ai")
+        .map(|message| message.id)
+        .collect::<std::collections::HashSet<_>>();
+    let mut last_reply = 0;
+    let mut ordered = history
+        .iter()
+        .map(|message| {
+            let key = if let Some(&reply) = replies
+                .get(&message.id)
+                .filter(|reply| answers.contains(reply))
+            {
+                last_reply = last_reply.max(reply);
+                (reply, 0)
+            } else if message.role == "user"
+                && message.id < last_reply
+            {
+                // Сообщение могло прийти до окончания предыдущего ответа.
+                (last_reply, 2)
+            } else {
+                (message.id, 1)
+            };
+            (key, message.clone())
+        })
+        .collect::<Vec<_>>();
+    ordered
+        .sort_by_key(|(key, message)| (*key, message.id));
+    ordered
+        .into_iter()
+        .map(|(_, message)| message)
+        .collect()
+}

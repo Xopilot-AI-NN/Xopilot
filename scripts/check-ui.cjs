@@ -170,7 +170,7 @@ const server = http.createServer(async (request, response) => {
     }
     if (latest === 'Проверка редактируемого кода') { jsonReply('Пример:\n\n```rhai\nprint(7);\n```\n\n```python\nprint(1)\n```'); return; }
     if (latest.startsWith('Исправь блок кода Xopilot №')) { jsonReply('Предлагаю:\n\n```rhai\nprint(99);\n```'); return; }
-    if(await replySeries.mock(system,message.messages,jsonReply))return;
+    if(await replySeries.mock(system,message.messages,jsonReply,response))return;
     if(system.includes('Give a short public work plan')){await wait(120);jsonReply('Проверю данные, составлю план и сверю результат.');return;}
     if(system.includes('research specialist')){
         const read=message.messages.some(m=>m.role==='assistant'&&String(m.content).includes('list_canvases'));
@@ -219,6 +219,7 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
         await input('#chat-prompt', 'Создай Canvas для проверки'); await click('Отправить сообщение');
         await until("return !!document.querySelector('.action-canvas-link') && !document.querySelector('button[title=\"Остановить ответ\"]');", 'Агент не создал Canvas');
         assert.equal(requests[0].model, 'updated-model');
+        await evaluate("document.querySelector('.action-canvas-link').closest('.chat-work-log').open=true; return true;");
         await click('Открыть Canvas');
         await until("const field=document.querySelector('#canvas-content');return field?.value==='print(7);' && field===document.activeElement;", 'Canvas не открылся сразу в редакторе').catch(async cause => {
             const editor = await evaluate("const field=document.querySelector('#canvas-content');return {value:field?.value, focused:document.activeElement?.outerHTML.slice(0,200), status:document.querySelector('.dialog [role=status]')?.textContent};");

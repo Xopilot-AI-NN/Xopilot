@@ -2779,7 +2779,10 @@ select.preference-select,
 }
 
 .agent-inline-label { display: inline-flex; align-items: center; gap: 6px; }
-.agent-inline-label .material-icons { color: var(--accent); font-size: 16px; }
+.agent-inline-label .material-icons, .chat-work-log > summary .material-icons { color: var(--accent); font-size: 16px; }
+.chat-work-log { max-width: 100%; color: var(--muted); font-size: 12px; }
+.chat-work-log > summary { width: fit-content; }
+.chat-request-status { align-self: flex-end; color: var(--muted); font-size: 11px; }
 .agent-inline-control {
     border: 0;
     border-radius: 6px;

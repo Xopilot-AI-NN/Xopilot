@@ -25,6 +25,7 @@ pub struct Snapshot {
     pub theme: String,
     pub workspace_name: String,
     pub bookmarks: std::collections::HashSet<i64>,
+    pub requests: super::task_history::Requests,
 }
 
 /// Собирает элементы истории с названиями и привязками к проектам.
@@ -64,10 +65,16 @@ pub fn load(
         })
         .map(|w| w.name.clone())
         .unwrap_or_else(|| "Все чаты".into());
+    let messages = db.get_messages(active)?;
+    let requests =
+        super::task_history::RequestStatus::load(
+            db, &messages,
+        )?;
     Ok(Snapshot {
         chats,
         active,
-        messages: db.get_messages(active)?,
+        messages,
+        requests,
         draft: read_draft(db, active)?,
         theme: db
             .get_setting("theme")?

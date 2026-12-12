@@ -6,6 +6,7 @@ use crate::app::{
     shared::icons,
     state::{self, AppState, Screen},
 };
+use crate::services::task_history::RequestStatus;
 use dioxus::prelude::*;
 
 fn focus_chat_control(id: &'static str) {
@@ -31,6 +32,45 @@ pub fn build_chat() -> Element {
     let messages = value.messages.clone();
     let bookmarks = value.bookmarks.clone();
     let actions = value.action_history.clone();
+    let statuses = value.requests.statuses.clone();
+    let incomplete = value
+        .requests
+        .replies
+        .iter()
+        .filter_map(|(id, reply)| {
+            statuses
+                .get(id)
+                .filter(|status| {
+                    matches!(
+                        status,
+                        RequestStatus::Interrupted
+                            | RequestStatus::Failed
+                    )
+                })
+                .map(|status| (*reply, *status))
+        })
+        .collect::<std::collections::HashMap<_, _>>();
+    let mut replies_seen = std::collections::HashSet::new();
+    let clarifications = messages
+        .iter()
+        .filter_map(|message| {
+            let reply =
+                value.requests.replies.get(&message.id)?;
+            (!replies_seen.insert(*reply))
+                .then_some(message.id)
+        })
+        .collect::<std::collections::HashSet<_>>();
+    let active_request = value.active_request;
+    let stream_after = messages
+        .iter()
+        .rev()
+        .find(|message| {
+            statuses.get(&message.id)
+                == Some(&RequestStatus::Applying)
+        })
+        .map(|message| message.id)
+        .or(active_request);
+
     let active = value.active;
     let title = value
         .chats
@@ -368,9 +408,9 @@ pub fn build_chat() -> Element {
                     class: "messages",
                     id: "chat-messages",
                     "aria-label": "Сообщения",
-                    if busy {
+                    if busy && active_request.is_none() && !streaming.is_empty() {
                         crate::app::shared::components::reply_activity::build_reply_activity {
-                            text: streaming,
+                            text: streaming.clone(),
                         }
                     }
                     for item in filtered {
@@ -380,10 +420,24 @@ pub fn build_chat() -> Element {
                             class: "message-turn",
                             message::build_message {
                                 message: item.clone(),
+                                partial: incomplete.get(&item.id).copied(),
                             }
-                            if let Some(actions) = actions.get(&item.id) {
+                            if let Some(status) = statuses.get(&item.id) {
+                                if *status != RequestStatus::Completed {
+                                    small { class: "chat-request-status", role: "status", {status.label()} }
+                                } else if clarifications.contains(&item.id) {
+                                    small { class: "chat-request-status", "Уточнение обработано" }
+                                }
+                            }
+                            if actions.get(&item.id).is_some_and(|actions| !actions.is_empty()) || active_request == Some(item.id) {
                                 crate::app::tasks::action_card::build_action_cards {
-                                    actions: actions.clone(),
+                                    actions: actions.get(&item.id).cloned().unwrap_or_default(),
+                                    active: active_request == Some(item.id),
+                                }
+                            }
+                            if stream_after == Some(item.id) && !streaming.is_empty() {
+                                crate::app::shared::components::reply_activity::build_reply_activity {
+                                    text: streaming.clone(),
                                 }
                             }
                         }

@@ -9,25 +9,76 @@ use crate::{
 use dioxus::prelude::*;
 #[component]
 /// Показывает ход, результат и подробности каждого реального вызова инструмента.
-pub fn build_action_cards(actions: Vec<Action>) -> Element {
+pub fn build_action_cards(
+    actions: Vec<Action>,
+    active: bool,
+) -> Element {
     let mut state = use_context::<Signal<AppState>>();
+    let title = actions
+        .iter()
+        .rev()
+        .find(|action| {
+            action.tool == task_history::REPLY_ACTIVITY
+        })
+        .map_or("Ход работы", |action| match action
+            .state
+            .as_str()
+        {
+            "interrupted" => {
+                "Ход работы · ответ остановлен"
+            }
+            "failed" => "Ход работы · ошибка ответа",
+            _ => "Ход работы",
+        });
     rsx! {
-        div {
+        details {
+            class: "chat-work-log themed-disclosure",
+            open: active,
+            summary {
+                icons::build_icon { name: "psychology" }
+                "{title}"
+            }
+            if active {
+                super::task_messages::build_task_messages {}
+            }
+            div {
             class: "agent-actions",
             role: "log",
-            "aria-label": "Действия агента",
+            "aria-live": "off",
+            "aria-label": "Журнал ответа",
             for action in actions {
-                if action.tool == "thinking" {
+                if action.tool == task_history::REPLY_ACTIVITY {
+                    if let Some(result) = action.output["result"].as_str() {
+                        p { key: "{action.id}", class: "notice",
+                            "{result}"
+                        }
+                    }
+                } else if matches!(action.tool.as_str(), "thinking" | "reply_follow_up" | task_history::MODEL_REASONING) {
                     details {
                         key: "{action.id}",
                         class: "reasoning-trace themed-disclosure",
                         "data-state": action.state.clone(),
+                        open: active,
                         summary {
                             icons::build_icon {name: "psychology"}
-                            strong { {action.arguments["title"].as_str().unwrap_or("Размышление")} }
-                            span {class:"notice", if action.state=="running" {"Выполняется"} else if action.state=="completed" {"Готово"} else if action.state=="failed" {"Ошибка"} else {"Прервано"}}
+                            strong { {action.arguments["title"].as_str().unwrap_or("Рассуждение модели")} }
+                            span { class: "notice reasoning-state",
+                                if action.state == "running" {
+                                    "В процессе"
+                                } else if action.state == "completed" {
+                                    "Готово"
+                                } else if action.state == "failed" {
+                                    "Ошибка"
+                                } else {
+                                    "Прервано"
+                                }
+                            }
                         }
-                        p { {action.output["result"].as_str().unwrap_or_default()} }
+                        if !action.output["result"].as_str().unwrap_or_default().trim().is_empty() {
+                            p {
+                                {action.output["result"].as_str().unwrap_or_default()}
+                            }
+                        }
                     }
                 } else {
                     div {
@@ -135,6 +186,7 @@ pub fn build_action_cards(actions: Vec<Action>) -> Element {
                         }
                     }
                 }
+            }
             }
         }
     }

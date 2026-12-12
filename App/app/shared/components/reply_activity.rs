@@ -1,8 +1,5 @@
 // Поток ответа и текущий этап работы отображаются непосредственно в ленте.
-use crate::app::{
-    chat::messages::message::markdown_html,
-    tasks::task_messages,
-};
+use crate::app::chat::messages::message::markdown_html;
 use dioxus::prelude::*;
 
 #[component]
@@ -10,9 +7,6 @@ pub fn build_reply_activity(text: String) -> Element {
     rsx! {
         div {
             class: "reply-in-flight",
-            task_messages::build_task_messages {
-                waiting: text.is_empty(),
-            }
             if !text.is_empty() {
                 article {
                     class: "message assistant",

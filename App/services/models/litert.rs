@@ -320,6 +320,7 @@ impl Engine {
         token: CancellationToken,
         updates: tokio::sync::mpsc::UnboundedSender<String>,
         output_limit: i32,
+        reasoning: Option<&super::generation::Reasoning>,
     ) -> Result<(String, Duration)> {
         ensure!(!token.is_cancelled(), "Запрос отменён");
         ensure!(
@@ -437,6 +438,7 @@ impl Engine {
             &message,
             token,
             updates,
+            reasoning,
         );
         let elapsed = started.elapsed();
         match result {
@@ -511,12 +513,14 @@ fn stream_reply(
     message: &CString,
     token: CancellationToken,
     updates: tokio::sync::mpsc::UnboundedSender<String>,
+    reasoning: Option<&super::generation::Reasoning>,
 ) -> Result<String> {
     let mut context = Stream {
         api,
         conversation,
         token,
         updates,
+        reasoning,
         answer: String::new(),
         error: None,
     };
@@ -548,6 +552,7 @@ fn stream_reply(
 }
 struct Stream<'a> {
     api: &'a Api,
+    reasoning: Option<&'a super::generation::Reasoning>,
     conversation: Handle,
     token: CancellationToken,
     updates: tokio::sync::mpsc::UnboundedSender<String>,
@@ -602,14 +607,21 @@ unsafe extern "C" fn on_chunk(
                 let raw = unsafe { CStr::from_ptr(text) }
                     .to_string_lossy()
                     .into_owned();
-                let text = match decode_chunk(&raw) {
-                    Ok(text) => text,
-                    Err(error) => {
-                        context.error =
-                            Some(format!("{error:#}"));
-                        return;
-                    }
-                };
+                let text =
+                    match decode_chunk_with(&raw, |text| {
+                        if let Some(reasoning) =
+                            context.reasoning
+                        {
+                            reasoning.push(text);
+                        }
+                    }) {
+                        Ok(text) => text,
+                        Err(error) => {
+                            context.error =
+                                Some(format!("{error:#}"));
+                            return;
+                        }
+                    };
                 if context.answer.len() + text.len()
                     > 8 * 1024 * 1024
                 {
@@ -625,6 +637,13 @@ unsafe extern "C" fn on_chunk(
 }
 /// Conversation API передаёт JSON-сообщение, а не готовую строку токена.
 pub fn decode_chunk(raw: &str) -> Result<String> {
+    decode_chunk_with(raw, |_| {})
+}
+
+fn decode_chunk_with(
+    raw: &str,
+    mut thought: impl FnMut(&str),
+) -> Result<String> {
     let value: Value = serde_json::from_str(raw)
         .context("Неверный JSON-чанк LiteRT")?;
     if let Some(content) = value["content"].as_str() {
@@ -633,11 +652,19 @@ pub fn decode_chunk(raw: &str) -> Result<String> {
     Ok(value["content"]
         .as_array()
         .map(|parts| {
-            parts
-                .iter()
-                .filter(|part| part["type"] == "text")
-                .filter_map(|part| part["text"].as_str())
-                .collect::<String>()
+            let mut answer = String::new();
+            for part in parts {
+                if let Some(text) = part["text"].as_str() {
+                    match part["type"].as_str() {
+                        Some("text") => {
+                            answer.push_str(text)
+                        }
+                        Some("thought") => thought(text),
+                        _ => {}
+                    }
+                }
+            }
+            answer
         })
         .unwrap_or_default())
 }
@@ -761,6 +788,7 @@ pub fn generate(
         token,
         updates,
         output_limit,
+        None,
     )
     .map(|(answer, _, _)| answer)
 }
@@ -772,6 +800,7 @@ pub(crate) fn generate_measured(
     token: CancellationToken,
     updates: tokio::sync::mpsc::UnboundedSender<String>,
     output_limit: i32,
+    reasoning: Option<&super::generation::Reasoning>,
 ) -> Result<(String, Option<u64>, Duration)> {
     ensure!(!token.is_cancelled(), "Запрос отменён");
     let mut engine = ENGINE
@@ -792,6 +821,7 @@ pub(crate) fn generate_measured(
         token,
         updates,
         output_limit,
+        reasoning,
     )?;
     // Read under the same lock as generation: another request may replace the conversation.
     let tokens = engine.statistics.tokens as u64;

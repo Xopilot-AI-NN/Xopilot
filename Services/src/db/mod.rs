@@ -427,6 +427,37 @@ impl Database {
         elapsed_seconds: Option<f64>,
         clear_draft: bool,
     ) -> Result<StoredMessage> {
+        self.append_chat_message_with(
+            chat_id,
+            role,
+            content,
+            reply_to_id,
+            attachments,
+            elapsed_seconds,
+            clear_draft,
+            |_| Ok::<_, rusqlite::Error>(()),
+        )
+    }
+
+    /// Выполняет связанные записи до фиксации реплики.
+    #[allow(clippy::too_many_arguments)]
+    pub fn append_chat_message_with<E>(
+        &self,
+        chat_id: i64,
+        role: &str,
+        content: &str,
+        reply_to_id: Option<i64>,
+        attachments: &[(String, String)],
+        elapsed_seconds: Option<f64>,
+        clear_draft: bool,
+        after_insert: impl FnOnce(
+            i64,
+        )
+            -> std::result::Result<(), E>,
+    ) -> std::result::Result<StoredMessage, E>
+    where
+        E: From<rusqlite::Error>,
+    {
         let tx = self.conn.unchecked_transaction()?;
         let reply_to = if let Some(id) = reply_to_id {
             let exists: bool = tx.query_row(
@@ -436,7 +467,8 @@ impl Database {
             )?;
             if !exists {
                 return Err(
-                    rusqlite::Error::QueryReturnedNoRows,
+                    rusqlite::Error::QueryReturnedNoRows
+                        .into(),
                 );
             }
             Some(StoredMessage::reply_reference(id))
@@ -476,6 +508,7 @@ impl Database {
                 [format!("draft:{chat_id}")],
             )?;
         }
+        after_insert(id)?;
         tx.commit()?;
         Ok(StoredMessage {
             id,

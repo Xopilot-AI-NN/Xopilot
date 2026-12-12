@@ -1,6 +1,6 @@
 // Описание: Действия связаны с конкретным запросом; журнал не исчезает при смене чата.
 use super::db::Store;
-use advanced_xopilot::db::StoredMessage;
+use advanced_xopilot::db::{Database, StoredMessage};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -17,6 +17,117 @@ pub struct Action {
     pub output: Value,
     pub seconds: f64,
 }
+pub(crate) const REPLY_ACTIVITY: &str = "reply_activity_v1";
+pub(crate) const MODEL_REASONING: &str = "model_reasoning";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RequestStatus {
+    Queued,
+    Running,
+    Applying,
+    Completed,
+    Interrupted,
+    Failed,
+}
+
+#[derive(Clone, Default)]
+pub struct Requests {
+    pub statuses: HashMap<i64, RequestStatus>,
+    pub replies: HashMap<i64, i64>,
+}
+
+impl RequestStatus {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Queued => "В очереди",
+            Self::Running => "Готовится ответ",
+            Self::Applying => "Уточнение принято",
+            Self::Completed => "Обработано",
+            Self::Interrupted => "Ответ прерван",
+            Self::Failed => "Ошибка ответа",
+        }
+    }
+
+    fn key(id: i64) -> String {
+        format!("chat_request_v1:{id}")
+    }
+
+    pub(crate) fn load(
+        db: &Database,
+        messages: &[StoredMessage],
+    ) -> Result<Requests> {
+        let mut requests = Requests::default();
+        for message in messages
+            .iter()
+            .filter(|message| message.role == "user")
+        {
+            let Some(saved) =
+                db.get_setting(&Self::key(message.id))?
+            else {
+                continue;
+            };
+            let (phase, reply) = saved
+                .split_once(':')
+                .unwrap_or((&saved, ""));
+            let status = match phase {
+                "queued" => Self::Queued,
+                "running" | "applying" | "interrupted" => {
+                    Self::Interrupted
+                }
+                "completed" => Self::Completed,
+                "failed" => Self::Failed,
+                _ => continue,
+            };
+            requests.statuses.insert(message.id, status);
+            if let Ok(reply) = reply.parse() {
+                requests.replies.insert(message.id, reply);
+            }
+        }
+        Ok(requests)
+    }
+
+    pub(crate) fn save(
+        self,
+        db: &Database,
+        id: i64,
+    ) -> Result<()> {
+        self.save_with_reply(db, id, None)
+    }
+
+    pub(crate) fn save_with_reply(
+        self,
+        db: &Database,
+        id: i64,
+        reply: Option<i64>,
+    ) -> Result<()> {
+        let status = match self {
+            Self::Queued => "queued",
+            Self::Running => "running",
+            Self::Applying => "applying",
+            Self::Completed => "completed",
+            Self::Interrupted => "interrupted",
+            Self::Failed => "failed",
+        };
+        let value = reply.map_or_else(
+            || status.to_owned(),
+            |reply| format!("{status}:{reply}"),
+        );
+        Ok(db.set_setting(&Self::key(id), &value)?)
+    }
+
+    pub(crate) fn save_all(
+        self,
+        db: &Database,
+        ids: &[i64],
+        reply: Option<i64>,
+    ) -> Result<()> {
+        for &id in ids {
+            self.save_with_reply(db, id, reply)?;
+        }
+        Ok(())
+    }
+}
+
 /// Восстанавливает карточки только для сообщений открытого чата.
 pub fn load(
     store: &Store,

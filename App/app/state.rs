@@ -5,6 +5,7 @@ use crate::services::{
     chat_store::{Chat, Snapshot},
     db::Store,
     drafts::Draft,
+    task_history::{self, Action, RequestStatus},
 };
 use advanced_xopilot::db::StoredMessage;
 use anyhow::{Context, Result};
@@ -23,6 +24,9 @@ pub struct AppState {
     pub bookmarks: std::collections::HashSet<i64>,
     pub draft: Draft,
     pub message_queue: std::collections::VecDeque<i64>,
+    pub requests: task_history::Requests,
+    pub active_request: Option<i64>,
+    pub follow_up: Option<CancellationToken>,
     pub history_revision: u64,
     pub reply_jump: Option<i64>,
     pub changing_chat: bool,
@@ -99,7 +103,7 @@ impl AppState {
             .as_ref()
             .context("Хранилище ещё не открыто")?;
         let message = store.with(|db| {
-            Ok(db.append_chat_message(
+            db.append_chat_message_with(
                 chat,
                 "user",
                 &draft.text,
@@ -107,9 +111,35 @@ impl AppState {
                 &draft.files,
                 None,
                 clear_draft,
-            )?)
+                |id| RequestStatus::Queued.save(db, id),
+            )
         })?;
-        self.message_queue.push_back(message.id);
+        let steering = self.message_queue.is_empty()
+            && draft.files.is_empty()
+            && draft.reply_to.is_none()
+            && self
+                .cancelled
+                .as_ref()
+                .is_some_and(|token| !token.is_cancelled())
+            && self.agent_control.as_ref().is_some_and(
+                |control| {
+                    control
+                        .submit_saved(
+                            message.id,
+                            &draft.text,
+                        )
+                        .is_ok()
+                },
+            );
+        if !steering {
+            self.message_queue.push_back(message.id);
+        }
+        self.requests
+            .statuses
+            .insert(message.id, RequestStatus::Queued);
+        if let Some(token) = &self.follow_up {
+            token.cancel();
+        }
         self.append_visible(message);
         Ok(())
     }
@@ -147,10 +177,41 @@ impl AppState {
         self.chats = snapshot.chats;
         self.active = Some(snapshot.active);
         self.messages = snapshot.messages;
+        if !self.busy {
+            self.requests = snapshot.requests;
+            self.restore_queue();
+        }
         self.bookmarks = snapshot.bookmarks;
         self.draft = snapshot.draft;
         self.theme = snapshot.theme;
         self.workspace_name = snapshot.workspace_name;
+    }
+
+    fn restore_queue(&mut self) {
+        self.message_queue = self
+            .messages
+            .iter()
+            .filter_map(|message| {
+                (self.requests.statuses.get(&message.id)
+                    == Some(&RequestStatus::Queued))
+                .then_some(message.id)
+            })
+            .collect();
+    }
+
+    fn active_requests(&self, primary: i64) -> Vec<i64> {
+        std::iter::once(primary)
+            .chain(self.messages.iter().filter_map(
+                |message| {
+                    (self
+                        .requests
+                        .statuses
+                        .get(&message.id)
+                        == Some(&RequestStatus::Applying))
+                    .then_some(message.id)
+                },
+            ))
+            .collect()
     }
 }
 
@@ -544,9 +605,7 @@ pub async fn switch_chat(
         !state.read().unsaved,
         "Сохраните или закройте редактор перед сменой чата"
     );
-    if state.read().busy
-        || !state.read().message_queue.is_empty()
-    {
+    if state.read().busy {
         anyhow::bail!(
             "Остановите текущий ответ перед сменой чата"
         );
@@ -636,9 +695,7 @@ async fn create_chat(
         !state.read().unsaved,
         "Сохраните или закройте редактор перед созданием чата"
     );
-    if state.read().busy
-        || !state.read().message_queue.is_empty()
-    {
+    if state.read().busy {
         anyhow::bail!(
             "Остановите текущий ответ перед созданием чата"
         );
@@ -713,9 +770,7 @@ pub async fn delete_chat(
         !state.read().uploading,
         "Дождитесь чтения вложений"
     );
-    if state.read().busy
-        || !state.read().message_queue.is_empty()
-    {
+    if state.read().busy {
         anyhow::bail!(
             "Остановите текущий ответ перед удалением чата"
         );
@@ -754,6 +809,11 @@ pub async fn send(
         {
             return Ok(());
         }
+        anyhow::ensure!(
+            !value.live_active
+                || value.active_request.is_some(),
+            "Остановите Live перед отправкой сообщения"
+        );
         if let (Some(store), Some(chat)) =
             (value.store.as_ref(), value.active)
             && services::pc_session::find(store, chat)
@@ -793,7 +853,9 @@ pub async fn send_live(
             "Чат Live уже закрыт"
         );
         anyhow::ensure!(
-            !value.busy && !value.uploading,
+            !value.busy
+                && !value.uploading
+                && value.message_queue.is_empty(),
             "Предыдущая задача ещё выполняется"
         );
     }
@@ -825,10 +887,11 @@ pub async fn send_live(
 }
 
 /// Владелец очереди выбирается до первого await. Следующие отправки только добавляют ID.
-async fn send_pending(
+pub(crate) async fn send_pending(
     mut state: Signal<AppState>,
 ) -> Result<Option<String>> {
     if state.read().busy
+        || state.read().changing_chat
         || state.read().message_queue.is_empty()
     {
         return Ok(None);
@@ -836,13 +899,18 @@ async fn send_pending(
     state.write().busy = true;
     let mut first = None;
     loop {
-        let next = state.write().message_queue.pop_front();
+        let next =
+            state.peek().message_queue.front().copied();
         let Some(request_id) = next else { break };
         let result = send_one(state, request_id).await;
+        let should_continue = matches!(result, Ok(Some(_)));
         if first.is_none() {
             first = Some(result);
         } else {
             report(state, result.map(|_| ()));
+        }
+        if !should_continue {
+            break;
         }
     }
     state.write().busy = false;
@@ -857,9 +925,19 @@ async fn send_one(
     let id =
         state.read().active.context("Чат не выбран")?;
     let store = store(state)?;
+    store.with(|db| {
+        RequestStatus::Running.save(db, request_id)
+    })?;
     let token = CancellationToken::new();
     {
         let mut value = state.write();
+        value.message_queue.pop_front();
+        value
+            .requests
+            .statuses
+            .insert(request_id, RequestStatus::Running);
+        value.history_revision += 1;
+        value.active_request = Some(request_id);
         value.streaming.clear();
         value.cancelled = Some(token.clone());
         value.error = None;
@@ -869,10 +947,12 @@ async fn send_one(
     let agent_settings = state.read().agent.clone();
     let control = services::agent::Control::default();
     state.write().agent_control = Some(control.clone());
+    let mut reply_saved = false;
     let result = async {
         let history = {
             let value = state.read();
-            services::reply_series::history_for_request(&value.messages, request_id, &value.message_queue)?
+            let history = services::reply_series::model_history(&value.messages, &value.requests.replies);
+            services::reply_series::history_for_request(&history, request_id, &value.message_queue)?
         };
         let request = history.last().context("Сообщение отсутствует в истории")?.content.clone();
         if let Some(session) = services::pc_session::find(&store, id) {
@@ -880,7 +960,11 @@ async fn send_one(
             let config = services::runtime::blocking(move || services::generation::selected(&worker)).await?;
             let answer = services::runtime::background(services::pc_session::respond(session, config, request, token.clone())).await?;
             if token.is_cancelled() { return Ok(None); }
-            publish_reply(state, &store, id, &answer, started, None)?;
+            let reply_id = publish_reply(state, &store, id, &answer, started, None, |db, reply_id| {
+                RequestStatus::Completed.save_with_reply(db, request_id, Some(reply_id))
+            })?;
+            set_request_statuses(&mut state.write(), &[request_id], RequestStatus::Completed, Some(reply_id));
+            reply_saved = true;
             return Ok(Some(answer));
         }
         let worker_store = store.clone();
@@ -928,8 +1012,27 @@ async fn send_one(
             services::agent_modes::run_reply(first_config, messages, request_token, tx, context, allow_inline),
         ));
         let (mut text_open, mut events_open) = (true, true);
+        let period = std::time::Duration::from_secs(1);
+        let mut checkpoint = tokio::time::interval_at(
+            tokio::time::Instant::now() + period, period,
+        );
+        checkpoint.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut last_saved = Vec::new();
         while text_open || events_open {
             tokio::select! {
+                _ = checkpoint.tick() => {
+                    let actions = state.peek().action_history.get(&request_id).cloned().unwrap_or_default();
+                    if actions != last_saved {
+                        let store = store.clone();
+                        match services::runtime::blocking(move || {
+                            task_history::save(&store, request_id, &actions)?;
+                            Ok(actions)
+                        }).await {
+                            Ok(actions) => last_saved = actions,
+                            Err(error) => tracing::warn!("Не удалось сохранить ход работы: {error:#}"),
+                        }
+                    }
+                },
                 delta = rx.recv(), if text_open => {
                     match delta {
                         Some(delta) => {
@@ -940,9 +1043,37 @@ async fn send_one(
                 }
                 event = event_rx.recv(), if events_open => {
                     match event {
-                        Some(services::agent::Event::Text(text)) => state.write().streaming.push_str(&text),
+                        Some(services::agent::Event::Text(text)) => {
+                            state.write().streaming.push_str(&text)
+                        },
                         Some(services::agent::Event::ResetText) => state.write().streaming.clear(),
-                        Some(services::agent::Event::NotesApplied { .. }) => {}
+                         Some(services::agent::Event::NotesApplied { ids, .. }) => {
+                             let mut value = state.write();
+                             for id in ids {
+                                 value.requests.statuses.insert(id, RequestStatus::Applying);
+                             }
+                         }
+                         Some(services::agent::Event::Reasoning { id, text }) => {
+                             let mut value = state.write();
+                             let actions = value.action_history.entry(request_id).or_default();
+                             if let Some(action) = actions.iter_mut().find(|action| action.id == id) {
+                                 if let serde_json::Value::String(result) = &mut action.output["result"] {
+                                     result.push_str(&text);
+                                 }
+                             } else if !text.trim().is_empty() {
+                                 actions.push(Action {
+                                     id, tool: task_history::MODEL_REASONING.into(),
+                                     state: "running".into(), output: serde_json::json!({"result": text}),
+                                     ..Default::default()
+                                 });
+                             }
+                         }
+                         Some(services::agent::Event::ReasoningFinished { id, state: phase }) => {
+                             if let Some(action) = state.write().action_history.entry(request_id)
+                                 .or_default().iter_mut().find(|action| action.id == id) {
+                                 action.state = phase.into();
+                             }
+                         }
                         Some(services::agent::Event::Deliberation {id,title,text,state:phase}) => {
                             let mut value = state.write();
                             let actions = value.action_history.entry(request_id).or_default();
@@ -957,7 +1088,8 @@ async fn send_one(
                         }
                         Some(services::agent::Event::Approval(approval)) => {
                             let mut value = state.write();
-                            if let Some(action) = value.action_history.entry(request_id).or_default().last_mut() {
+                             if let Some(action) = value.action_history.entry(request_id).or_default().iter_mut().rev()
+                                  .find(|a| a.state == "running" && a.tool != "thinking" && a.tool != task_history::MODEL_REASONING) {
                                 action.state = "approval".into();
                             }
                             value.approval = Some(approval);
@@ -992,19 +1124,6 @@ async fn send_one(
             Ok(measured) => measured,
             Err(error) => (Err(error.into()), None),
         };
-        {
-            let mut value=state.write();
-            for action in value.action_history.entry(request_id).or_default() {
-                if matches!(action.state.as_str(),"running"|"approval") {
-                    action.state=if token.is_cancelled(){"interrupted"}else{"failed"}.into();
-                }
-            }
-        }
-        let actions=state.peek().action_history.get(&request_id).cloned().unwrap_or_default();
-        if !actions.is_empty(){
-            let store=store.clone();
-            services::runtime::blocking(move || services::task_history::save(&store,request_id,&actions)).await?;
-        }
         let services::api_chat::ChatReply { text: answer, image } = outcome?;
         if token.is_cancelled() {
             return Ok(None);
@@ -1012,32 +1131,179 @@ async fn send_one(
         let repair_reply = state.peek().messages.iter().find(|item| item.id == request_id).filter(|item| {
             item.reply_to_id().is_some() && services::code_blocks::repair_index(&item.content).is_some()
         }).map(|item| item.id);
+        let requests = state.peek().active_requests(request_id);
         if let Some(image) = image {
             let worker_store = store.clone();
             let worker_token = token.clone();
             let reply = (answer.clone(), image);
             let seconds = started.elapsed().as_secs_f64();
+            let worker_requests = requests.clone();
             let message = services::runtime::blocking(move || services::api_chat::generated_images::append_reply(
-                &worker_store, id, repair_reply, reply, seconds, &worker_token,
+                &worker_store, id, repair_reply, reply, seconds, &worker_token, &worker_requests,
             )).await?;
             let mut value = state.write();
+            let reply_id = message.id;
             value.append_visible(message);
+            set_request_statuses(&mut value, &requests, RequestStatus::Completed, Some(reply_id));
             value.streaming.clear();
         } else {
-            publish_reply(state, &store, id, &answer, started, repair_reply)?;
+            let reply_id = publish_reply(state, &store, id, &answer, started, repair_reply, |db, reply_id| {
+                RequestStatus::Completed.save_all(db, &requests, Some(reply_id))
+            })?;
+            set_request_statuses(&mut state.write(), &requests, RequestStatus::Completed, Some(reply_id));
         }
+        reply_saved = true;
         {
             let mut value = state.write();
-            value.last_generation = metrics.map(|metrics| ChatGeneration { chat: id, model, local, metrics });
             value.agent_control = None;
+            value.restore_queue();
         }
-        if !state.peek().live_active
-            && let Err(error) = send_follow_ups(state, &store, id, request_id, config, &token).await
-        {
-            tracing::warn!("Не удалось продолжить серию реплик: {error:#}");
+        if requests.len() == 1 && state.peek().message_queue.is_empty() && !state.peek().live_active {
+            let progress = "Проверяю, нужна ли дополнительная реплика…";
+            trace_follow_up(
+                &mut state,
+                request_id,
+                progress,
+                "running",
+            );
+            state.write().agent_progress = progress.into();
+            let follow_token = token.child_token();
+            state.write().follow_up = Some(follow_token.clone());
+            let follow_up = send_follow_ups(
+                state,
+                &store,
+                id,
+                request_id,
+                config,
+                &follow_token,
+            )
+            .await;
+            state.write().follow_up = None;
+            match follow_up {
+                Ok(sent) => {
+                    let text = if token.is_cancelled() {
+                        "Проверка остановлена".into()
+                    } else if !state.peek().message_queue.is_empty() {
+                        "Проверка завершена: поступило новое сообщение".into()
+                    } else if sent == 0 {
+                        "Дополнительные ответы не требуются"
+                            .into()
+                    } else {
+                        format!("Дополнительных ответов: {sent}")
+                    };
+                    trace_follow_up(
+                        &mut state,
+                        request_id,
+                        &text,
+                        if token.is_cancelled() {
+                            "interrupted"
+                        } else {
+                            "completed"
+                        },
+                    );
+                }
+                Err(error) => {
+                    trace_follow_up(
+                        &mut state,
+                        request_id,
+                        &format!("{error:#}"),
+                        if token.is_cancelled() {
+                            "interrupted"
+                        } else {
+                            "failed"
+                        },
+                    );
+                    tracing::warn!(
+                        "Не удалось продолжить серию реплик: {error:#}"
+                );
+                }
+            }
         }
+        state.write().last_generation = metrics.map(|metrics| ChatGeneration { chat: id, model, local, metrics });
         Ok(Some(answer))
     }.await;
+    let cancelled = token.is_cancelled();
+    let phase = if cancelled {
+        "interrupted"
+    } else if result.is_err() {
+        "failed"
+    } else {
+        "completed"
+    };
+    let saved = (|| {
+        if !reply_saved {
+            let status = if cancelled {
+                RequestStatus::Interrupted
+            } else {
+                RequestStatus::Failed
+            };
+            let (requests, partial) = {
+                let value = state.peek();
+                (
+                    value.active_requests(request_id),
+                    value.streaming.clone(),
+                )
+            };
+            let reply_id = if partial.trim().is_empty() {
+                store.with(|db| {
+                    status.save_all(db, &requests, None)
+                })?;
+                None
+            } else {
+                Some(publish_reply(
+                    state,
+                    &store,
+                    id,
+                    &partial,
+                    started,
+                    None,
+                    |db, reply_id| {
+                        status.save_all(
+                            db,
+                            &requests,
+                            Some(reply_id),
+                        )
+                    },
+                )?)
+            };
+            set_request_statuses(
+                &mut state.write(),
+                &requests,
+                status,
+                reply_id,
+            );
+        }
+        Ok::<_, anyhow::Error>(())
+    })();
+    let actions = {
+        let mut value = state.write();
+        let actions = value
+            .action_history
+            .entry(request_id)
+            .or_default();
+        for action in actions.iter_mut() {
+            if matches!(
+                action.state.as_str(),
+                "running" | "approval"
+            ) {
+                action.state = phase.into();
+            }
+        }
+        if phase != "completed" {
+            actions.push(Action {
+                id: REPLY_ACTIVITY_ACTION,
+                tool: task_history::REPLY_ACTIVITY.into(),
+                state: phase.into(),
+                output: serde_json::json!({"result": result.as_ref().err().filter(|_| !cancelled).map(|error| format!("{error:#}"))}),
+                ..Default::default()
+            });
+        }
+        actions.clone()
+    };
+    let journal = services::runtime::blocking(move || {
+        task_history::save(&store, request_id, &actions)
+    })
+    .await;
     {
         let mut value = state.write();
         value.cancelled = None;
@@ -1045,12 +1311,12 @@ async fn send_one(
         value.agent_progress.clear();
         value.approval = None;
         value.streaming.clear();
+        value.active_request = None;
+        value.restore_queue();
     }
-    if token.is_cancelled() {
-        Ok(None)
-    } else {
-        result
-    }
+    saved?;
+    journal?;
+    if cancelled { Ok(None) } else { result }
 }
 
 /// Отмечает ожидание решения в карточке и однократно отвечает запросу подтверждения.
@@ -1120,13 +1386,17 @@ fn publish_reply(
     answer: &str,
     started: std::time::Instant,
     repair_reply: Option<i64>,
-) -> Result<()> {
+    on_saved: impl FnOnce(
+        &advanced_xopilot::db::Database,
+        i64,
+    ) -> Result<()>,
+) -> Result<i64> {
     anyhow::ensure!(
         !answer.trim().is_empty(),
         "Модель вернула пустой ответ"
     );
     let message = store.with(|db| {
-        Ok(db.append_chat_message(
+        db.append_chat_message_with(
             chat,
             "ai",
             answer,
@@ -1134,125 +1404,157 @@ fn publish_reply(
             &[],
             Some(started.elapsed().as_secs_f64()),
             false,
-        )?)
+            |id| on_saved(db, id),
+        )
     })?;
     let mut value = state.write();
+    let id = message.id;
     value.append_visible(message);
     value.streaming.clear();
-    Ok(())
+    Ok(id)
 }
 
-/// Черновик второй и третьей реплики не стримится в историю. Если во время генерации
-/// пришла новая реплика, передаю модели свежую ленту и прошу сверить черновик.
+fn set_request_statuses(
+    value: &mut AppState,
+    ids: &[i64],
+    status: RequestStatus,
+    reply: Option<i64>,
+) {
+    for &id in ids {
+        value.requests.statuses.insert(id, status);
+        if let Some(reply) = reply {
+            value.requests.replies.insert(id, reply);
+        }
+    }
+    value.history_revision += 1;
+}
+
+/// Карточка подготовки дополнительной реплики остаётся в журнале текущего запроса.
+const FOLLOW_UP_ACTION: usize = usize::MAX - 1;
+/// Итоговая карточка этапов ответа: краткая сводка, как в ChatGPT.
+const REPLY_ACTIVITY_ACTION: usize = usize::MAX - 2;
+
+fn trace_follow_up(
+    state: &mut Signal<AppState>,
+    request_id: i64,
+    text: &str,
+    phase: &str,
+) {
+    let action = services::task_history::Action {
+        id: FOLLOW_UP_ACTION,
+        tool: "reply_follow_up".into(),
+        arguments: serde_json::json!({
+            "title": "Дополнительный ответ",
+        }),
+        output: serde_json::json!({"result": text}),
+        state: phase.into(),
+        ..Default::default()
+    };
+    let mut value = state.write();
+    let actions =
+        value.action_history.entry(request_id).or_default();
+    if let Some(previous) = actions
+        .iter_mut()
+        .find(|action| action.id == FOLLOW_UP_ACTION)
+    {
+        *previous = action;
+    } else {
+        actions.push(action);
+    }
+}
+
+/// Не публикует дополнительную реплику, подготовленную до нового сообщения пользователя.
 async fn send_follow_ups(
-    mut state: Signal<AppState>,
+    state: Signal<AppState>,
     store: &Store,
     chat: i64,
     request_id: i64,
     config: services::generation::Configuration,
     token: &CancellationToken,
-) -> Result<()> {
-    use services::reply_series::{
-        self, MAX_PENDING, MAX_REPLIES, MAX_REVISIONS,
-    };
+) -> Result<usize> {
+    use services::reply_series::{self, MAX_REPLIES};
+    let mut sent = 0usize;
     for _ in 1..MAX_REPLIES {
         let started = std::time::Instant::now();
-        let mut draft = None;
-        let mut published = false;
-        for _ in 0..MAX_REVISIONS {
-            if token.is_cancelled() {
-                return Ok(());
-            }
-            let (revision, history, pending) = {
-                let value = state.read();
-                (
-                    value.history_revision,
-                    value.messages.clone(),
-                    value
-                        .message_queue
-                        .iter()
-                        .copied()
-                        .collect::<Vec<_>>(),
-                )
-            };
-            // При большой очереди обрабатываем запросы по порядку, без короткого обзора всех тем.
-            if pending.len() > MAX_PENDING {
-                return Ok(());
-            }
-            let allowed = history
-                .iter()
-                .filter(|message| {
-                    pending.contains(&message.id)
-                        && reply_series::can_cover(message)
-                })
-                .map(|message| message.id)
-                .collect::<Vec<_>>();
-            let mut messages = reply_series::prompt(
-                &history,
-                request_id,
-                &pending,
-                draft.as_ref(),
-            );
-            let code_store = store.clone();
-            let (history, code_context) = services::runtime::blocking(move || {
-                let context = services::code_blocks::model_context(&code_store, chat, &history)?;
+        if token.is_cancelled()
+            || !state.peek().message_queue.is_empty()
+        {
+            break;
+        }
+        let (revision, history) = {
+            let value = state.peek();
+            (
+                value.history_revision,
+                reply_series::model_history(
+                    &value.messages,
+                    &value.requests.replies,
+                ),
+            )
+        };
+        let mut messages = reply_series::prompt(
+            &history,
+            request_id,
+            &[],
+            None,
+        );
+        let code_store = store.clone();
+        let (history, code_context) =
+            services::runtime::blocking(move || {
+                let context =
+                    services::code_blocks::model_context(
+                        &code_store,
+                        chat,
+                        &history,
+                    )?;
                 Ok((history, context))
-            }).await?;
-            services::code_blocks::attach_model_context(
-                &mut messages,
-                &code_context,
-            );
-            let (tx, _) =
-                tokio::sync::mpsc::unbounded_channel();
-            let config = config.clone();
-            let request_token = token.clone();
-            let output =
-                services::runtime::background(async move {
-                    services::generation::reply(
-                        config,
-                        messages,
-                        request_token,
-                        tx,
-                    )
-                    .await
-                })
-                .await?;
-            draft = reply_series::decide(
-                &output, draft, &allowed,
-            )?;
-            if token.is_cancelled() {
-                return Ok(());
-            }
-            // От проверки до записи нет await: обработчик отправки не может вмешаться
-            // между публикацией ответа и снятием отвеченных уточнений с очереди.
-            if state.peek().history_revision != revision {
-                continue;
-            }
-            let Some(answer) = draft else { return Ok(()) };
-            if history.iter().any(|message| {
-                message.role == "ai"
-                    && message.content.trim() == answer.text
-            }) {
-                return Ok(());
-            }
-            publish_reply(
-                state,
-                store,
-                chat,
-                &answer.text,
-                started,
-                None,
-            )?;
-            state
-                .write()
-                .message_queue
-                .retain(|id| !answer.covered.contains(id));
-            published = true;
+            })
+            .await?;
+        services::code_blocks::attach_model_context(
+            &mut messages,
+            &code_context,
+        );
+        let (tx, _) =
+            tokio::sync::mpsc::unbounded_channel();
+        let config = config.clone();
+        let request_token = token.clone();
+        let output =
+            services::runtime::background(async move {
+                services::generation::reply(
+                    config,
+                    messages,
+                    request_token,
+                    tx,
+                )
+                .await
+            })
+            .await;
+        if token.is_cancelled()
+            || state.peek().history_revision != revision
+        {
             break;
         }
-        if !published {
+        let output = output?;
+        let Some(answer) =
+            reply_series::decide(&output, None, &[])?
+        else {
+            break;
+        };
+        if history.iter().any(|message| {
+            message.role == "ai"
+                && message.content.trim() == answer.text
+        }) {
             break;
         }
+        publish_reply(
+            state,
+            store,
+            chat,
+            &answer.text,
+            started,
+            None,
+            |_, _| Ok(()),
+        )?;
+        sent += 1;
     }
-    Ok(())
+    Ok(sent)
 }

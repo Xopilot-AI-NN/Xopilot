@@ -98,6 +98,7 @@ pub fn save_settings(
 pub struct Control {
     pause: watch::Sender<bool>,
     inbox: Arc<Mutex<Inbox>>,
+    reasoning_ids: Arc<std::sync::atomic::AtomicUsize>,
 }
 impl Default for Control {
     /// Задаёт исходное состояние без запущенных действий.
@@ -105,6 +106,7 @@ impl Default for Control {
         Self {
             pause: watch::channel(false).0,
             inbox: Default::default(),
+            reasoning_ids: Default::default(),
         }
     }
 }
@@ -161,6 +163,15 @@ pub enum Event {
     NotesApplied {
         messages: Vec<advanced_xopilot::db::StoredMessage>,
         notes: Vec<String>,
+        ids: Vec<i64>,
+    },
+    Reasoning {
+        id: usize,
+        text: String,
+    },
+    ReasoningFinished {
+        id: usize,
+        state: &'static str,
     },
     ResetText,
     Text(String),
@@ -413,6 +424,41 @@ pub struct ContextData {
     pub control: Control,
     pub events: mpsc::UnboundedSender<Event>,
 }
+impl ContextData {
+    pub(super) async fn model_step<T>(
+        &self,
+        token: &CancellationToken,
+        request: impl std::future::Future<Output = Result<T>>,
+    ) -> Result<T> {
+        let id = 4_000_000
+            + self.control.reasoning_ids.fetch_add(
+                1,
+                std::sync::atomic::Ordering::Relaxed,
+            );
+        let events = self.events.clone();
+        let result = generation::Reasoning::scope(
+            move |text| {
+                let _ = events.send(Event::Reasoning {
+                    id,
+                    text: text.into(),
+                });
+            },
+            request,
+        )
+        .await;
+        let state = if token.is_cancelled() {
+            "interrupted"
+        } else if result.is_err() {
+            "failed"
+        } else {
+            "completed"
+        };
+        let _ = self
+            .events
+            .send(Event::ReasoningFinished { id, state });
+        result
+    }
+}
 /// Исполняет ограниченный цикл модели и инструментов с паузой, подтверждениями и защитой от повторов.
 pub async fn run(
     config: Configuration,
@@ -533,23 +579,25 @@ pub async fn run(
                     &logical, &goal,
                 );
         }
-        let _ =
-            context.events.send(Event::Progress(format!(
-                "Шаг {} · обдумываю действие",
-                step + 1
-            )));
+        let _ = context.events.send(Event::Progress(
+            format!("Шаг {} · запрос к модели", step + 1),
+        ));
         let (internal, mut chunks) =
             mpsc::unbounded_channel();
         let collector = tokio::spawn(async move {
             while chunks.recv().await.is_some() {}
         });
-        let answer = generation::reply(
-            config.clone(),
-            messages.clone(),
-            token.clone(),
-            internal,
-        )
-        .await;
+        let answer = context
+            .model_step(
+                &token,
+                generation::reply(
+                    config.clone(),
+                    messages.clone(),
+                    token.clone(),
+                    internal,
+                ),
+            )
+            .await;
         let _ = collector.await;
         let answer = answer?;
         if apply_notes(
@@ -666,6 +714,10 @@ pub async fn run(
                 messages.push(json!({"role":"assistant","content":answer}));
                 let mut stuck = false;
                 for call in calls {
+                    context
+                        .control
+                        .checkpoint(&token)
+                        .await?;
                     // Новое уточнение отменяет оставшиеся ещё не начатые действия этого шага.
                     if context
                         .control
@@ -676,10 +728,6 @@ pub async fn run(
                         break;
                     }
 
-                    context
-                        .control
-                        .checkpoint(&token)
-                        .await?;
                     let _ = context.events.send(
                         Event::Progress(format!(
                             "Шаг {} · {}",
@@ -1331,7 +1379,12 @@ mod protocol_tests {
 #[derive(Default)]
 struct Inbox {
     closed: bool,
-    notes: Vec<String>,
+    notes: Vec<Note>,
+}
+
+struct Note {
+    id: Option<i64>,
+    text: String,
 }
 
 /// Закрываю приём уточнений при любом выходе, включая ошибку модели и отмену.
@@ -1346,6 +1399,22 @@ impl Drop for ControlLifetime {
 impl Control {
     /// Принимаю уточнение без обрыва выполняющегося инструмента.
     pub fn submit(&self, text: &str) -> Result<()> {
+        self.push_note(None, text)
+    }
+
+    pub(crate) fn submit_saved(
+        &self,
+        id: i64,
+        text: &str,
+    ) -> Result<()> {
+        self.push_note(Some(id), text)
+    }
+
+    fn push_note(
+        &self,
+        id: Option<i64>,
+        text: &str,
+    ) -> Result<()> {
         ensure!(
             !text.trim().is_empty(),
             "Напишите уточнение"
@@ -1366,7 +1435,10 @@ impl Control {
             inbox.notes.len() < 20,
             "В задаче уже 20 ожидающих уточнений"
         );
-        inbox.notes.push(text.to_owned());
+        inbox.notes.push(Note {
+            id,
+            text: text.to_owned(),
+        });
         Ok(())
     }
     /// Исследователи разделяют паузу, но не забирают уточнения координатора.
@@ -1374,19 +1446,30 @@ impl Control {
         Self {
             pause: self.pause.clone(),
             inbox: Default::default(),
+            reasoning_ids: self.reasoning_ids.clone(),
         }
     }
     /// Возвращаю непринятые шагом сообщения для восстановления черновика.
     pub(super) fn pending_notes(&self) -> Vec<String> {
         self.inbox
             .lock()
-            .map(|i| i.notes.clone())
+            .map(|i| {
+                i.notes
+                    .iter()
+                    .map(|note| note.text.clone())
+                    .collect()
+            })
             .unwrap_or_default()
     }
     pub fn take_pending(&self) -> Vec<String> {
         self.inbox
             .lock()
-            .map(|mut i| std::mem::take(&mut i.notes))
+            .map(|mut i| {
+                i.notes
+                    .drain(..)
+                    .map(|note| note.text)
+                    .collect()
+            })
             .unwrap_or_default()
     }
     /// Один guard относится ко всей задаче, включая подготовку команды.
@@ -1429,15 +1512,35 @@ async fn apply_notes(
     }
     let store = context.store.clone();
     let chat = context.chat;
-    let saved = notes.clone();
+    let unsaved = notes
+        .iter()
+        .filter(|note| note.id.is_none())
+        .map(|note| note.text.clone())
+        .collect::<Vec<_>>();
+    let applied = notes
+        .iter()
+        .map(|note| note.text.clone())
+        .collect::<Vec<_>>();
+    let ids = notes
+        .iter()
+        .filter_map(|note| note.id)
+        .collect::<Vec<_>>();
+    let saved_ids = ids.clone();
+    let captured = applied.clone();
     let result = super::runtime::blocking(move || {
-        for note in &saved {
+        for note in &captured {
             if let Err(error)=super::user_memory::capture(&store,note) {
                 tracing::warn!("Не удалось сохранить память из уточнения: {error}");
             }
         }
         store.with(|db| {
-            for note in saved {
+            for id in saved_ids {
+                super::task_history::RequestStatus::Applying.save(db, id)?;
+            }
+            if unsaved.is_empty() {
+                return Ok(Vec::new());
+            }
+            for note in unsaved {
                 db.add_message_full(
                     chat,
                     "user",
@@ -1463,9 +1566,9 @@ async fn apply_notes(
             return Err(error);
         }
     };
-    let applied = notes.clone();
     for note in notes {
-        let message = json!({"role":"user","content":note});
+        let message =
+            json!({"role":"user","content":note.text});
         messages.push(message.clone());
         logical.push(message);
     }
@@ -1473,6 +1576,7 @@ async fn apply_notes(
     let _ = context.events.send(Event::NotesApplied {
         messages: history,
         notes: applied,
+        ids,
     });
     Ok(true)
 }
@@ -1522,7 +1626,9 @@ pub(crate) async fn chat_reply(
                 let _ = events.send(Event::Text(text));
             }
         });
-        let result = match &config {
+        let result = context
+            .model_step(&token, async {
+                match &config {
             Configuration::Api(api) if allow_inline => {
                 super::api_chat::generate_chat_reply(
                     api.clone(),
@@ -1541,7 +1647,9 @@ pub(crate) async fn chat_reply(
             )
             .await
             .map(Into::into),
-        };
+        }
+            })
+            .await;
         let _ = collector.await;
         let answer = result?;
         if !apply_notes(

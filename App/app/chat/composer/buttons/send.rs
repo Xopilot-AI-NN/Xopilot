@@ -6,22 +6,15 @@ use dioxus::prelude::*;
 
 /// Отправка остаётся доступной рядом с остановкой текущей серии.
 #[component]
-pub fn build_send_button() -> Element {
+pub fn build_send_button(has_draft: bool) -> Element {
     let state = use_context::<Signal<AppState>>();
     let value = state.read();
     let busy = value.busy;
-    let has_draft = !value.draft.text.trim().is_empty()
-        || !value.draft.files.is_empty();
-    let preparing = value.changing_chat || value.uploading;
+    let preparing = value.changing_chat
+        || value.uploading
+        || (value.live_active
+            && value.active_request.is_none());
     rsx! {
-        if busy {
-            brand::build_brand_button {
-                icon: "stop",
-                label: "Остановить ответ",
-                role: "danger",
-                onclick: move |_| state::cancel(state),
-            }
-        }
         if has_draft {
             brand::build_brand_button {
                 icon: "send_rounded",
@@ -29,11 +22,19 @@ pub fn build_send_button() -> Element {
                 role: "create",
                 disabled: preparing,
                 onclick: move |_| {
-                    spawn(async move {
+                    dioxus::core::spawn_forever(async move {
                         let result = state::send(state).await;
                         state::report(state, result);
                     });
                 },
+            }
+        }
+        if busy {
+            brand::build_brand_button {
+                icon: "stop",
+                label: "Остановить ответ",
+                role: "danger",
+                onclick: move |_| state::cancel(state),
             }
         }
     }

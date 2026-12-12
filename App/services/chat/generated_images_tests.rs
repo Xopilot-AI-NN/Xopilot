@@ -36,6 +36,7 @@ fn generated_attachment_survives_database_reopen_and_stays_out_of_model_input()
         ("Изображение создано.".into(), test_png()),
         2.0,
         &CancellationToken::new(),
+        &[],
     )?;
     let path = message.attachments[0].1.clone();
     drop(store);
@@ -76,7 +77,8 @@ fn failed_attachment_append_cleans_up_its_file()
             Some(-1),
             (String::new(), test_png()),
             0.0,
-            &CancellationToken::new()
+            &CancellationToken::new(),
+            &[],
         )
         .is_err()
     );

@@ -22,10 +22,11 @@ pub fn build_prompt() -> Element {
     let draft = state.read().draft.clone();
 
     let busy = state.read().busy;
+    let live_active = state.read().live_active;
     let image_model = image_prompt::model(&state.read());
     let images = image_model.is_some();
-    let has_prompt =
-        !draft.text.is_empty() || !draft.files.is_empty();
+    let has_prompt = !draft.text.trim().is_empty()
+        || !draft.files.is_empty();
     rsx! {
         div {
             class: "composer-area",
@@ -88,7 +89,7 @@ pub fn build_prompt() -> Element {
                             && !event.is_composing()
                         {
                             event.prevent_default();
-                            spawn(async move {
+                            dioxus::core::spawn_forever(async move {
                                 let result = state::send(state).await;
                                 state::report(state, result);
                             });
@@ -126,9 +127,24 @@ pub fn build_prompt() -> Element {
                         image_prompt::ImageControls { model: image_model }
                     } else {
                         super::voice::build_voice_button {}
-                        super::live::LiveButton {}
+                        if live_active || (!has_prompt && !busy) {
+                            super::live::LiveButton { visible: !has_prompt && !busy }
+                        }
                         if has_prompt || busy {
-                            send::build_send_button {}
+                            send::build_send_button { has_draft: has_prompt }
+                        }
+                        if !busy && !state.read().message_queue.is_empty() {
+                            button {
+                                class: "button",
+                                disabled: live_active || state.read().uploading || state.read().changing_chat,
+                                onclick: move |_| {
+                                    dioxus::core::spawn_forever(async move {
+                                        let result = state::send_pending(state).await;
+                                        state::report(state, result.map(|_| ()));
+                                    });
+                                },
+                                "Продолжить очередь"
+                            }
                         }
                     }
                 }

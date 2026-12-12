@@ -491,6 +491,7 @@ impl EventDecoder {
 
 #[derive(Default)]
 struct Usage {
+    finished: bool,
     prompt: Option<u64>,
     completion: Option<u64>,
     context_length: Option<u64>,
@@ -499,6 +500,10 @@ struct Usage {
 
 impl Usage {
     fn update(&mut self, value: &Value) {
+        self.finished |=
+            value["choices"][0]["finish_reason"]
+                .as_str()
+                .is_some_and(|reason| !reason.is_empty());
         let usage = &value["usage"];
         self.prompt =
             usage["prompt_tokens"].as_u64().or(self.prompt);
@@ -647,6 +652,7 @@ fn decode_event(
     };
     let data = data.trim();
     if data == "[DONE]" {
+        usage.finished = true;
         return Ok((None, true));
     }
     if data.is_empty() {
@@ -666,10 +672,39 @@ fn decode_event(
     usage.update(&value);
     let delta = &value["choices"][0]["delta"];
     inline.capture(delta)?;
+    report_reasoning(delta);
     Ok((
         delta["content"].as_str().map(str::to_owned),
         false,
     ))
+}
+
+fn report_reasoning(message: &Value) {
+    // llama.cpp, DeepSeek и совместимые прокси могут называть одно поле по-разному.
+    if let Some(text) = message["reasoning_content"]
+        .as_str()
+        .filter(|text| !text.is_empty())
+        .or_else(|| message["reasoning"].as_str())
+    {
+        super::generation::Reasoning::report(text);
+    } else if let Some(details) =
+        message["reasoning_details"].as_array()
+    {
+        for detail in details {
+            let text = match detail["type"].as_str() {
+                Some("reasoning.text") => {
+                    detail["text"].as_str()
+                }
+                Some("reasoning.summary") => {
+                    detail["summary"].as_str()
+                }
+                _ => None,
+            };
+            if let Some(text) = text {
+                super::generation::Reasoning::report(text);
+            }
+        }
+    }
 }
 
 fn is_google_ai_studio(url: &reqwest::Url) -> bool {
@@ -874,6 +909,7 @@ pub(crate) async fn generate_chat_reply(
         usage.update(&value);
         let message = &value["choices"][0]["message"];
         inline.capture(message)?;
+        report_reasoning(message);
         answer = message["content"]
             .as_str()
             .unwrap_or_default()
@@ -891,6 +927,10 @@ pub(crate) async fn generate_chat_reply(
                 let _ = updates.send(text);
             }
         }
+        ensure!(
+            usage.finished,
+            "Поток API завершился до конца ответа"
+        );
     }
     let image = inline.finish(&cancelled).await?;
     ensure!(

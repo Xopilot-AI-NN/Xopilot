@@ -75,7 +75,10 @@ pub fn reply_preview(
 
 /// Отображает сообщение, цитаты, длительность и доступные действия.
 #[component]
-pub fn build_message(message: StoredMessage) -> Element {
+pub fn build_message(
+    message: StoredMessage,
+    partial: Option<services::task_history::RequestStatus>,
+) -> Element {
     let state = use_context::<Signal<AppState>>();
     let mut state = state;
     let mut actions = use_signal(|| false);
@@ -275,8 +278,17 @@ pub fn build_message(message: StoredMessage) -> Element {
                     }
                 }
             } else {
-              div {
-                class: "message-footer",
+               div {
+                 class: "message-footer",
+                 if let Some(status) = partial {
+                     small { class: "notice",
+                         if status == services::task_history::RequestStatus::Interrupted {
+                             "Ответ остановлен · неполный ответ"
+                         } else {
+                             "Поток прерван · неполный ответ"
+                         }
+                     }
+                 }
                 if !user {
                     crate::app::chat::composer::live::build_speech_button {text:message.content.clone()}
                 } else {
