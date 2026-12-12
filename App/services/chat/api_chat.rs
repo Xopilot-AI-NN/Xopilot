@@ -1024,11 +1024,56 @@ pub(crate) async fn generate_chat_reply(
     updates: tokio::sync::mpsc::UnboundedSender<String>,
     allow_inline: bool,
 ) -> Result<ChatReply> {
+    receive_chat_reply(
+        config,
+        messages,
+        cancelled,
+        updates,
+        ReplyKind::Chat { allow_inline },
+    )
+    .await
+}
+
+pub(crate) async fn generate_follow_ups(
+    config: ApiConfig,
+    messages: Vec<Value>,
+    cancelled: CancellationToken,
+) -> Result<String> {
+    let (updates, _) =
+        tokio::sync::mpsc::unbounded_channel();
+    Ok(receive_chat_reply(
+        config,
+        messages,
+        cancelled,
+        updates,
+        ReplyKind::FollowUps,
+    )
+    .await?
+    .text)
+}
+
+enum ReplyKind {
+    Chat { allow_inline: bool },
+    FollowUps,
+}
+
+async fn receive_chat_reply(
+    config: ApiConfig,
+    messages: Vec<Value>,
+    cancelled: CancellationToken,
+    updates: tokio::sync::mpsc::UnboundedSender<String>,
+    kind: ReplyKind,
+) -> Result<ChatReply> {
     let config = config.validate()?;
     require_chat(&config)?;
+    let follow_ups = matches!(kind, ReplyKind::FollowUps);
     let client = super::http_client::builder()?
         .connect_timeout(Duration::from_secs(15))
-        .timeout(Duration::from_secs(600))
+        .timeout(Duration::from_secs(if follow_ups {
+            30
+        } else {
+            600
+        }))
         // Ключ API нельзя пересылать на адрес из редиректа.
         .redirect(reqwest::redirect::Policy::none())
         .build()?;
@@ -1050,9 +1095,13 @@ pub(crate) async fn generate_chat_reply(
     let request = request.build()?;
     let google = is_google_ai_studio(request.url());
     let started = Instant::now();
-    let response =
-        send_request(&client, request, google, &cancelled)
-            .await?;
+    let response = send_request(
+        &client,
+        request,
+        google && !follow_ups,
+        &cancelled,
+    )
+    .await?;
     let status = response.status();
     if google
         && status
@@ -1078,7 +1127,10 @@ pub(crate) async fn generate_chat_reply(
     let mut json_body = Vec::new();
     let mut usage = Usage::default();
     let mut inline = InlineImage {
-        allow: allow_inline,
+        allow: matches!(
+            kind,
+            ReplyKind::Chat { allow_inline: true }
+        ),
         encoded: None,
     };
     let tail = 'stream: loop {

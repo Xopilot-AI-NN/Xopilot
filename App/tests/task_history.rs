@@ -57,6 +57,24 @@ fn tool_cards_are_scoped_to_message_and_survive_reopening()
                     state: "running".into(),
                     ..Default::default()
                 },
+                Action {
+                    id: 3,
+                    tool: "model_reasoning".into(),
+                    output: json!({"result":"private"}),
+                    ..Default::default()
+                },
+                Action {
+                    id: 4,
+                    tool: "reply_follow_up".into(),
+                    ..Default::default()
+                },
+                Action {
+                    id: 5,
+                    tool: "model_step_v1".into(),
+                    state: "completed".into(),
+                    output: json!({"result":"public summary"}),
+                    ..Default::default()
+                },
             ],
         )
         .unwrap();
@@ -75,6 +93,17 @@ fn tool_cards_are_scoped_to_message_and_survive_reopening()
         "hello"
     );
     assert_eq!(history[&request][1].state, "interrupted");
+    assert_eq!(
+        history[&request]
+            .iter()
+            .map(|action| action.id)
+            .collect::<Vec<_>>(),
+        [1, 2, 5]
+    );
+    assert_eq!(
+        history[&request][2].output["result"],
+        "public summary"
+    );
     let other = store
         .with(|db| Ok(db.get_messages(second)?))
         .unwrap();

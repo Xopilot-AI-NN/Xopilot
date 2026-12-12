@@ -61,8 +61,11 @@ pub fn build_chat() -> Element {
         })
         .collect::<std::collections::HashSet<_>>();
     let active_request = value.active_request;
-    let active_work = active_request
-        .filter(|_| value.follow_up.is_none());
+    let follow_up = value
+        .follow_up
+        .as_ref()
+        .filter(|(_, token)| !token.is_cancelled())
+        .map(|(id, _)| *id);
     let stream_after = messages
         .iter()
         .rev()
@@ -435,10 +438,13 @@ pub fn build_chat() -> Element {
                                     small { class: "chat-request-status", "Уточнение обработано" }
                                 }
                             }
-                             if actions.get(&item.id).is_some_and(|actions| actions.iter().any(|action| action.is_work_log_entry())) || active_work == Some(item.id) {
+                             if follow_up == Some(item.id) {
+                                 small { class: "chat-request-status", role: "status", "Готовятся дополнительные реплики…" }
+                             }
+                             if actions.get(&item.id).is_some_and(|actions| !actions.is_empty()) || active_request == Some(item.id) {
                                 crate::app::tasks::action_card::build_action_cards {
                                     actions: actions.get(&item.id).cloned().unwrap_or_default(),
-                                     active: active_work == Some(item.id),
+                                     active: active_request == Some(item.id),
                                 }
                             }
                             if stream_after == Some(item.id) && !streaming.is_empty() {

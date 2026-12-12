@@ -186,9 +186,9 @@ const server = http.createServer(async (request, response) => {
         return;
     }
     if (latest === 'Проверка редактируемого кода') { jsonReply('Пример:\n\n```rhai\nprint(7);\n```\n\n```python\nprint(1)\n```'); return; }
-    if (process.env.XOPILOT_COMPOSER_STATUS_ONLY && system.includes('следующую отдельную реплику ИИ в мессенджере')) {
+    if (process.env.XOPILOT_COMPOSER_STATUS_ONLY && system.includes('дополнительные реплики ИИ в мессенджере')) {
         response.writeHead(200, {'Content-Type': 'application/json'});
-        response.end(JSON.stringify({choices: [{message: {content: '{"decision":"finish"}'}}], usage: {prompt_tokens: 40, completion_tokens: 5}}));
+        response.end(JSON.stringify({choices: [{message: {content: '{"replies":[]}'}}], usage: {prompt_tokens: 40, completion_tokens: 5}}));
         return;
     }
     if (latest.startsWith('Исправь блок кода Xopilot №')) { jsonReply('Предлагаю:\n\n```rhai\nprint(99);\n```'); return; }

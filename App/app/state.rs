@@ -26,7 +26,7 @@ pub struct AppState {
     pub message_queue: std::collections::VecDeque<i64>,
     pub requests: task_history::Requests,
     pub active_request: Option<i64>,
-    pub follow_up: Option<CancellationToken>,
+    pub follow_up: Option<(i64, CancellationToken)>,
     pub history_revision: u64,
     pub reply_jump: Option<i64>,
     pub changing_chat: bool,
@@ -265,7 +265,7 @@ impl AppState {
         self.requests
             .statuses
             .insert(message.id, RequestStatus::Queued);
-        if let Some(token) = &self.follow_up {
+        if let Some((_, token)) = &self.follow_up {
             token.cancel();
         }
         self.append_visible(message);
@@ -1076,6 +1076,8 @@ async fn send_one(
     let control = services::agent::Control::default();
     state.write().agent_control = Some(control.clone());
     let mut reply_saved = false;
+    let mut follow_config = None;
+    let mut generation = None;
     let result = async {
         let history = {
             let value = state.read();
@@ -1243,7 +1245,7 @@ async fn send_one(
                 }
             }
         }
-        let (outcome, metrics, mut totals) = match task.await {
+        let (outcome, metrics, totals) = match task.await {
             Ok(measured) => measured,
             Err(error) => (Err(error.into()), None, Default::default()),
         };
@@ -1270,102 +1272,21 @@ async fn send_one(
             set_request_statuses(&mut value, &requests, RequestStatus::Completed, Some(reply_id));
             value.streaming.clear();
         } else {
-            let reply_id = publish_reply(state, &store, id, &answer, started, repair_reply, |db, reply_id| {
+            let reply_id = publish_reply(state, &store, id, &answer, Some(started.elapsed().as_secs_f64()), repair_reply, |db, reply_id| {
                 RequestStatus::Completed.save_all(db, &requests, Some(reply_id))
             })?;
             set_request_statuses(&mut state.write(), &requests, RequestStatus::Completed, Some(reply_id));
         }
         reply_saved = true;
-        {
-            let mut value = state.write();
-            value.agent_control = None;
-            value.restore_queue();
-        }
-        if requests.len() == 1 && state.peek().message_queue.is_empty() && !state.peek().live_active {
-            let progress = "Проверяю, нужна ли дополнительная реплика…";
-            trace_follow_up(
-                &mut state,
-                request_id,
-                progress,
-                "running",
-            );
-            state.write().agent_progress = progress.into();
-            let follow_token = token.child_token();
-            state.write().follow_up = Some(follow_token.clone());
-            let mut follow_totals =
-                services::generation::metrics::Totals::default();
-            let follow_up = send_follow_ups(
-                state,
-                &store,
-                id,
-                request_id,
-                config,
-                &follow_token,
-                &mut follow_totals,
-            )
-            .await;
-            state.write().follow_up = None;
-            if follow_totals.present {
-                totals._merge(follow_totals);
-            }
-            match follow_up {
-                Ok(sent) => {
-                    let text = if token.is_cancelled() {
-                        "Проверка остановлена".into()
-                    } else if !state.peek().message_queue.is_empty() {
-                        "Проверка завершена: поступило новое сообщение".into()
-                    } else if sent == 0 {
-                        "Дополнительные ответы не требуются"
-                            .into()
-                    } else {
-                        format!("Дополнительных ответов: {sent}")
-                    };
-                    trace_follow_up(
-                        &mut state,
-                        request_id,
-                        &text,
-                        if token.is_cancelled() {
-                            "interrupted"
-                        } else {
-                            "completed"
-                        },
-                    );
-                }
-                Err(error) => {
-                    trace_follow_up(
-                        &mut state,
-                        request_id,
-                        &format!("{error:#}"),
-                        if token.is_cancelled() {
-                            "interrupted"
-                        } else {
-                            "failed"
-                        },
-                    );
-                    tracing::warn!(
-                        "Не удалось продолжить серию реплик: {error:#}"
-                );
-                }
-            }
-        }
-        if let Some(metrics) = metrics {
-            let mut value = state.write();
-            value.last_generation = Some(ChatGeneration {
-                chat: id,
-                model: model.clone(),
-                local,
-                elapsed: started.elapsed(),
-                metrics,
-                totals,
-            });
-            if totals.present {
-                value
-                    .session_usage
-                    .entry(id)
-                    .or_default()
-                    .add(&model, totals);
-            }
-        }
+        follow_config = (requests.len() == 1 && !state.peek().live_active).then_some(config);
+        generation = metrics.map(|metrics| ChatGeneration {
+            chat: id,
+            model,
+            local,
+            elapsed: started.elapsed(),
+            metrics,
+            totals,
+        });
         Ok(Some(answer))
     }.await;
     let cancelled = token.is_cancelled();
@@ -1403,7 +1324,7 @@ async fn send_one(
                     &store,
                     id,
                     &partial,
-                    started,
+                    Some(started.elapsed().as_secs_f64()),
                     None,
                     |db, reply_id| {
                         status.save_all(
@@ -1448,13 +1369,8 @@ async fn send_one(
         }
         actions.clone()
     };
-    let journal = services::runtime::blocking(move || {
-        task_history::save(&store, request_id, &actions)
-    })
-    .await;
     {
         let mut value = state.write();
-        value.cancelled = None;
         value.agent_control = None;
         value.agent_progress.clear();
         value.approval = None;
@@ -1462,9 +1378,67 @@ async fn send_one(
         value.active_request = None;
         value.restore_queue();
     }
+    let journal_store = store.clone();
+    let journal = services::runtime::blocking(move || {
+        task_history::save(
+            &journal_store,
+            request_id,
+            &actions,
+        )
+    })
+    .await;
+    let mut follow_totals =
+        services::generation::metrics::Totals::default();
+    if let Some(config) = follow_config
+        && journal.is_ok()
+        && !token.is_cancelled()
+        && state.peek().message_queue.is_empty()
+    {
+        let follow_token = token.child_token();
+        state.write().follow_up =
+            Some((request_id, follow_token.clone()));
+        if let Err(error) = send_follow_ups(
+            state,
+            &store,
+            id,
+            request_id,
+            config,
+            &follow_token,
+            &mut follow_totals,
+        )
+        .await
+        {
+            tracing::warn!(
+                "Не удалось продолжить серию реплик: {error:#}"
+            );
+        }
+    }
+    {
+        let mut value = state.write();
+        value.follow_up = None;
+        value.cancelled = None;
+        if let Some(mut generation) = generation {
+            generation.totals._merge(follow_totals);
+            if generation.totals.present {
+                value
+                    .session_usage
+                    .entry(id)
+                    .or_default()
+                    .add(
+                        &generation.model,
+                        generation.totals,
+                    );
+            }
+            value.last_generation = Some(generation);
+        }
+    }
     saved?;
     journal?;
-    if cancelled { Ok(None) } else { result }
+    if token.is_cancelled() {
+        Ok(None)
+    } else {
+        result
+    }
 }
 
 /// Отмечает ожидание решения в карточке и однократно отвечает запросу подтверждения.
@@ -1532,7 +1506,7 @@ fn publish_reply(
     store: &Store,
     chat: i64,
     answer: &str,
-    started: std::time::Instant,
+    elapsed_seconds: Option<f64>,
     repair_reply: Option<i64>,
     on_saved: impl FnOnce(
         &advanced_xopilot::db::Database,
@@ -1550,7 +1524,7 @@ fn publish_reply(
             answer,
             repair_reply,
             &[],
-            Some(started.elapsed().as_secs_f64()),
+            elapsed_seconds,
             false,
             |id| on_saved(db, id),
         )
@@ -1621,39 +1595,8 @@ fn update_team(
     }
 }
 
-/// Карточка подготовки дополнительной реплики остаётся в журнале текущего запроса.
-const FOLLOW_UP_ACTION: usize = usize::MAX - 1;
 /// Итоговая карточка этапов ответа: краткая сводка, как в ChatGPT.
 const REPLY_ACTIVITY_ACTION: usize = usize::MAX - 2;
-
-fn trace_follow_up(
-    state: &mut Signal<AppState>,
-    request_id: i64,
-    text: &str,
-    phase: &str,
-) {
-    let action = services::task_history::Action {
-        id: FOLLOW_UP_ACTION,
-        tool: "reply_follow_up".into(),
-        arguments: serde_json::json!({
-            "title": "Дополнительный ответ",
-        }),
-        output: serde_json::json!({"result": text}),
-        state: phase.into(),
-        ..Default::default()
-    };
-    let mut value = state.write();
-    let actions =
-        value.action_history.entry(request_id).or_default();
-    if let Some(previous) = actions
-        .iter_mut()
-        .find(|action| action.id == FOLLOW_UP_ACTION)
-    {
-        *previous = action;
-    } else {
-        actions.push(action);
-    }
-}
 
 /// Не публикует дополнительную реплику, подготовленную до нового сообщения пользователя.
 async fn send_follow_ups(
@@ -1664,95 +1607,71 @@ async fn send_follow_ups(
     config: services::generation::Configuration,
     token: &CancellationToken,
     totals: &mut services::generation::metrics::Totals,
-) -> Result<usize> {
-    use services::reply_series::{self, MAX_REPLIES};
-    let mut sent = 0usize;
-    for _ in 1..MAX_REPLIES {
-        let started = std::time::Instant::now();
-        if token.is_cancelled()
-            || !state.peek().message_queue.is_empty()
-        {
-            break;
-        }
-        let (revision, history) = {
-            let value = state.peek();
-            (
-                value.history_revision,
-                reply_series::model_history(
-                    &value.messages,
-                    &value.requests.replies,
-                ),
-            )
-        };
-        let mut messages = reply_series::prompt(
-            &history,
-            request_id,
-            &[],
-            None,
+) -> Result<()> {
+    use services::{generation, reply_series};
+    let (revision, history, links) = {
+        let value = state.peek();
+        (
+            value.history_revision,
+            value.messages.clone(),
+            value.requests.replies.clone(),
+        )
+    };
+    let current = || {
+        !token.is_cancelled()
+            && state.peek().history_revision == revision
+    };
+    let code_store = store.clone();
+    let prepared = services::runtime::blocking(move || {
+        let history =
+            reply_series::model_history(&history, &links);
+        let mut messages = reply_series::batch_prompt(
+            &history, request_id,
         );
-        let code_store = store.clone();
-        let (history, code_context) =
-            services::runtime::blocking(move || {
-                let context =
-                    services::code_blocks::model_context(
-                        &code_store,
-                        chat,
-                        &history,
-                    )?;
-                Ok((history, context))
-            })
-            .await?;
+        let context = services::code_blocks::model_context(
+            &code_store,
+            chat,
+            &history,
+        )?;
         services::code_blocks::attach_model_context(
             &mut messages,
-            &code_context,
+            &context,
         );
-        let (tx, _) =
-            tokio::sync::mpsc::unbounded_channel();
-        let config = config.clone();
-        let request_token = token.clone();
-        let (output, _, call_totals) =
-            services::runtime::background(async move {
-                services::generation::metrics::measure(
-                    services::generation::reply(
-                        config,
-                        messages,
-                        request_token,
-                        tx,
-                    ),
-                )
-                .await
-            })
-            .await;
-        if call_totals.present {
-            totals._merge(call_totals);
-        }
-        if token.is_cancelled()
-            || state.peek().history_revision != revision
-        {
-            break;
-        }
-        let output = output?;
-        let Some(answer) =
-            reply_series::decide(&output, None, &[])?
-        else {
-            break;
-        };
-        if history.iter().any(|message| {
-            message.role == "ai"
-                && message.content.trim() == answer.text
-        }) {
-            break;
-        }
+        Ok((history, messages))
+    })
+    .await;
+    if !current() {
+        return Ok(());
+    }
+    let (history, messages) = prepared?;
+    let request_token = token.clone();
+    let (answers, _, call_totals) = services::runtime::background(
+        generation::metrics::measure(async move {
+            let output = match config {
+                generation::Configuration::Api(api) => services::api_chat::generate_follow_ups(api, messages, request_token).await,
+                local => {
+                    let (tx, _) = tokio::sync::mpsc::unbounded_channel();
+                    generation::reply(local, messages, request_token, tx).await
+                }
+            }?;
+            reply_series::batch_replies(&output, &history)
+        })
+    ).await;
+    totals._merge(call_totals);
+    if !current() {
+        return Ok(());
+    }
+    // Публикуем в порядке модели без await между репликами, чтобы пользовательская отправка не вклинилась.
+    for answer in answers? {
         publish_reply(
             state,
             store,
             chat,
-            &answer.text,
-            started,
+            &answer,
+            None,
             None,
             |_, _| Ok(()),
         )?;
-        sent += 1;
     }
-    Ok(sent)
+    Ok(())
 }

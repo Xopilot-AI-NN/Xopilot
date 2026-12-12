@@ -51,13 +51,14 @@ async function mock(system, messages, reply, response) {
         }
         return true;
     }
-    if (system.includes('следующую отдельную реплику ИИ в мессенджере')) {
+    if (system.includes('дополнительные реплики ИИ в мессенджере')) {
         const context = JSON.parse(input.split('\n', 1)[0]);
-        const plan = (decision, extra = {}) => reply(JSON.stringify({decision, ...extra}));
+        const batch = (...replies) => reply(JSON.stringify({replies}));
         const request = context.request?.text;
         const last = context.visible_history.at(-1)?.text;
         if (request === multi) {
-            plan('send', {text: last === 'Первый совет.' ? 'Второй совет.' : 'Третий совет.', covered: []});
+            assert.equal(last, 'Первый совет.');
+            batch('Второй совет.', 'Третий совет.');
             return true;
         }
         if ([unit, topic, obsolete].includes(request) && !context.draft && context.incoming.length === 0 &&
@@ -65,10 +66,10 @@ async function mock(system, messages, reply, response) {
             await holdDraft();
             const text = request === unit ? 'Для ускорения выбери CUDA.' :
                 request === topic ? 'Для сборки проверь журнал компилятора.' : 'Загрузи видео.';
-            plan('send', {text, covered: []});
+            if (!response.destroyed) batch(text);
             return true;
         }
-        plan('finish');
+        batch();
         return true;
     }
     const answers = new Map([
@@ -109,11 +110,17 @@ async function run({evaluate, wait, click, input, check, until, start, stop, req
         await send(request);
         for (let attempt = 0; !draftStarted && attempt < 75; attempt++) await wait(40);
         assert(draftStarted, 'Модель не начала готовить отдельную реплику');
+        await check('Статус реплик отдельно от закрытого журнала', "return [...document.querySelectorAll('.chat-request-status')].some(node=>node.textContent.includes('Готовятся дополнительные реплики')) && document.querySelector('.chat-work-log:not([open])') && !document.querySelector('.chat-work-log .agent-inline-label');");
+        const nextStart = requests.length;
         try {
             await send(followUp);
             await check('Реплика записана, пока готовится черновик: ' + followUp,
                 `return [...document.querySelectorAll('.message-turn .user .message-bubble')].at(0)?.innerText === ${JSON.stringify(followUp)} &&
                     document.querySelector('#chat-prompt').value === '';`);
+            const startedNext = () => requests.slice(nextStart)
+                .some(request => request.messages.at(-1)?.content === followUp);
+            for (let attempt = 0; !startedNext() && attempt < 40; attempt++) await wait(40);
+            assert(startedNext(), 'Новый запрос не должен ждать окончания отменённого черновика');
         } finally {
             releaseDraft();
         }
@@ -166,10 +173,17 @@ async function run({evaluate, wait, click, input, check, until, start, stop, req
     assert.deepEqual(await replies(), ['Проверь формат ролика.', 'Хорошо, остановимся.']);
 
     await freshChat();
+    begin = requests.length;
     await send(multi);
     await idle();
     assert.deepEqual(await replies(), ['Первый совет.', 'Второй совет.', 'Третий совет.']);
     await check('Серия завершилась на третьей отдельной реплике', "return document.querySelectorAll('.message-turn .assistant').length === 3;");
+    assert.equal(requests.length - begin, 2, 'Две дополнительные реплики должны приходить одним запросом');
+    await send(question);
+    await idle();
+    const afterBatch = requests.findLast(request => request.messages.at(-1).content === question);
+    assert.deepEqual(afterBatch.messages.slice(-5).map(message => message.content),
+        [multi, 'Первый совет.', 'Второй совет.', 'Третий совет.', question]);
 
     await freshChat();
     await check('Пустой черновик показывает Live', "return !!document.querySelector('.composer-tools .live-toggle');");

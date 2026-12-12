@@ -29,6 +29,11 @@ async function checkAgentActivity({root,evaluate,wait,click,input,close,check,un
     await check('Пауза удерживает следующие действия агента',"return !document.querySelector('.agent-approval')&&!![...document.querySelectorAll('button')].find(x=>x.innerText==='Продолжить');");
     assert.equal(fs.readFileSync(path.join(project,'example.txt'),'utf8'),'До действий агента');
     await click('Продолжить');await until("return !!document.querySelector('.agent-approval');",'Нет подтверждения записи');
+    await check('Журнал показывает чтение и ожидание записи конкретного файла', `
+        const read = document.querySelector('.agent-action[data-tool=read_project_file][data-state=completed]');
+        const write = document.querySelector('.agent-action[data-tool=write_project_file][data-state=approval]');
+        return read?.textContent.includes('example.txt') && write?.textContent.includes('example.txt');
+    `);
     await check('Подтверждение показывает конкретную запись до изменения файла',"return document.querySelector('.approval-details').innerText.includes('example.txt')&&document.querySelector('.approval-details').innerText.includes('Изменено агентом');");
     assert.equal(fs.readFileSync(path.join(project,'example.txt'),'utf8'),'До действий агента');
     await click('Разрешить действие');await until("return !document.querySelector('button[title=\"Остановить ответ\"]');",'Агент не завершился');
@@ -39,13 +44,16 @@ async function checkAgentActivity({root,evaluate,wait,click,input,close,check,un
     assert.equal(fs.readFileSync(path.join(project,'example.txt'),'utf8'),'Изменено агентом');
     await check('Отказ оставляет файл нетронутым',"return document.querySelector('.message.assistant').innerText.includes('Действие отклонено');");
     await check('Действия сохраняются в ленте без уведомления «Ответ готов»', `
-        const action=document.querySelector('.messages .agent-action[data-state=completed]');
+        const action=document.querySelector('.agent-action[data-tool=read_project_file][data-state=completed]');
         return !!action&&!action.open&&!action.querySelector('.action-technical').open
+            && !!document.querySelector('.agent-action[data-tool=write_project_file][data-state=completed]')
+            && !!document.querySelector('.agent-action[data-tool=write_project_file][data-state=failed]')
             && !document.querySelector('.composer-area .task-completion,.agent-inline');
     `);
-    await evaluate("setTimeout(()=>{const card=document.querySelector('.messages .agent-action[data-state=completed]');card.closest('.chat-work-log').open=true;card.open=true;card.querySelector('.action-technical summary').click();},0);return true;");
-    await until("const details=document.querySelector('.messages .agent-action[data-state=completed] .action-technical');return details?.open&&!!details.querySelector('pre').getClientRects().length;", 'Технические детали действия не раскрылись');
-    await evaluate("document.querySelector('.messages .agent-action[data-state=completed]').open=false;return true;");
+    const readCard = '.agent-action[data-tool=read_project_file][data-state=completed]';
+    await evaluate(`setTimeout(()=>{const card=document.querySelector('${readCard}');card.closest('.chat-work-log').open=true;card.open=true;card.querySelector('.action-technical summary').click();},0);return true;`);
+    await until(`const details=document.querySelector('${readCard} .action-technical');return details?.open&&!!details.querySelector('pre').getClientRects().length;`, 'Технические детали действия не раскрылись');
+    await evaluate(`document.querySelector('${readCard}').open=false;return true;`);
     screenshot('desktop-agent-actions');
     await click('Режим агента');await click('Обычный чат');
 }
