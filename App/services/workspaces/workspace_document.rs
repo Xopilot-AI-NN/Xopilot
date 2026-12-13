@@ -43,6 +43,10 @@ pub fn save(
 #[cfg(target_os = "linux")]
 pub(super) use linux::valid_path;
 #[cfg(target_os = "linux")]
+pub(crate) use linux::{
+    FileChange, change, list_tree, preview_html,
+};
+#[cfg(target_os = "linux")]
 pub use linux::{list, open, save};
 
 #[cfg(target_os = "linux")]
@@ -85,6 +89,19 @@ mod linux {
 
     /// Список ограничен по глубине и числу просмотренных записей, включая отсеянные.
     pub fn list(root: &Path) -> Result<Vec<String>> {
+        scan(root, false)
+    }
+
+    pub(crate) fn list_tree(
+        root: &Path,
+    ) -> Result<Vec<String>> {
+        scan(root, true)
+    }
+
+    fn scan(
+        root: &Path,
+        folders: bool,
+    ) -> Result<Vec<String>> {
         let project = ProjectRoot::new(root)?;
         let dir =
             project.resolve(".", libc::O_DIRECTORY)?;
@@ -97,6 +114,7 @@ mod linux {
             0,
             &mut remaining,
             &mut files,
+            folders,
         )?;
         project.verify_root(root)?;
         files.sort_unstable();
@@ -110,6 +128,7 @@ mod linux {
         depth: usize,
         remaining: &mut usize,
         files: &mut Vec<String>,
+        folders: bool,
     ) -> Result<()> {
         let mut entries = Directory::new(
             project.open_pinned(dir, libc::O_DIRECTORY)?,
@@ -148,6 +167,9 @@ mod linux {
                         | "__pycache__"
                 )
             {
+                if folders {
+                    files.push(format!("{path}/"));
+                }
                 walk(
                     project,
                     &child,
@@ -155,8 +177,121 @@ mod linux {
                     depth + 1,
                     remaining,
                     files,
+                    folders,
                 )?;
             }
+        }
+        Ok(())
+    }
+
+    pub(crate) enum FileChange {
+        CreateFile,
+        CreateFolder,
+        Rename(String),
+        Delete,
+    }
+
+    /// Mutate a single directory entry; renames never replace files and removal isn't recursive.
+    pub(crate) fn change(
+        root: &Path,
+        path: &str,
+        change: FileChange,
+    ) -> Result<()> {
+        ensure!(
+            valid_path(path),
+            "Некорректный путь проекта"
+        );
+        let project = ProjectRoot::new(root)?;
+        let (parent, name) =
+            path.rsplit_once('/').unwrap_or((".", path));
+        let directory =
+            project.resolve(parent, libc::O_DIRECTORY)?;
+        let fd = directory.as_raw_fd();
+        let name = CString::new(name)?;
+        let is_folder = match &change {
+            FileChange::Rename(_) | FileChange::Delete => {
+                let stat =
+                    fstat(&project.resolve(path, 0)?)?;
+                let folder = stat.st_mode & libc::S_IFMT
+                    == libc::S_IFDIR;
+                ensure!(
+                    folder || is_single_regular(&stat),
+                    "Нужен обычный файл или папка без ссылок"
+                );
+                folder
+            }
+            _ => false,
+        };
+        let current =
+            project.resolve(parent, libc::O_DIRECTORY)?;
+        ensure!(
+            same_inode(
+                &fstat(&directory)?,
+                &fstat(&current)?
+            ),
+            "Родительская папка изменилась"
+        );
+        project.verify_root(root)?;
+        let result = match change {
+            FileChange::CreateFile => {
+                // SAFETY: fd and C string are valid; no symlinks are followed or files replaced.
+                let raw = unsafe {
+                    libc::openat(
+                        fd,
+                        name.as_ptr(),
+                        libc::O_WRONLY
+                            | libc::O_CREAT
+                            | libc::O_EXCL
+                            | libc::O_NOFOLLOW
+                            | libc::O_CLOEXEC,
+                        0o644,
+                    )
+                };
+                if raw < 0 {
+                    return Err(io::Error::last_os_error())
+                        .context(
+                            "Не удалось создать файл",
+                        );
+                }
+                drop(unsafe { File::from_raw_fd(raw) });
+                0
+            }
+            FileChange::CreateFolder => unsafe {
+                libc::mkdirat(fd, name.as_ptr(), 0o755)
+            },
+            FileChange::Rename(new) => {
+                ensure!(
+                    !new.contains('/') && valid_path(&new),
+                    "Введите новое имя без пути"
+                );
+                let new = CString::new(new)?;
+                unsafe {
+                    libc::renameat2(
+                        fd,
+                        name.as_ptr(),
+                        fd,
+                        new.as_ptr(),
+                        libc::RENAME_NOREPLACE,
+                    )
+                }
+            }
+            FileChange::Delete => unsafe {
+                libc::unlinkat(
+                    fd,
+                    name.as_ptr(),
+                    if is_folder {
+                        libc::AT_REMOVEDIR
+                    } else {
+                        0
+                    },
+                )
+            },
+        };
+        if result != 0 {
+            return Err(io::Error::last_os_error())
+                .context(
+                    "Не удалось изменить запись проекта",
+                );
         }
         Ok(())
     }
@@ -204,6 +339,41 @@ mod linux {
             // SAFETY: DIR и его fd принадлежат только этому объекту.
             unsafe { libc::closedir(self.0.as_ptr()) };
         }
+    }
+
+    pub(crate) fn preview_html(
+        root: &Path,
+        path: &str,
+    ) -> Result<String> {
+        let ext = Path::new(path)
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .unwrap_or_default();
+        ensure!(
+            valid_path(path)
+                && (ext.eq_ignore_ascii_case("html")
+                    || ext.eq_ignore_ascii_case("htm")),
+            "Выберите HTML-файл проекта"
+        );
+        let project = ProjectRoot::new(root)?;
+        let (target, version) =
+            project.regular_file(path)?;
+        let bytes = project.read_bytes(
+            path,
+            &target,
+            &version,
+            MAX_FILE as usize,
+        )?;
+        project.verify_root(root)?;
+        let html = String::from_utf8(bytes)
+            .context("HTML должен быть в UTF-8")?;
+        // Static preview never executes project scripts, forms, redirects, or embeds.
+        Ok(ammonia::Builder::default()
+            .rm_clean_content_tags(["style"])
+            .add_tags(["style"])
+            .add_generic_attributes(["style"])
+            .clean(&html)
+            .to_string())
     }
 
     pub fn open(
@@ -996,6 +1166,102 @@ mod linux {
                     "wrote {path:?}"
                 );
             }
+        }
+
+        #[test]
+        fn tree_mutations_do_not_overwrite_or_follow_links()
+        {
+            use std::os::unix::fs::symlink;
+            let root = tempfile::tempdir().unwrap();
+            change(
+                root.path(),
+                "empty",
+                FileChange::CreateFolder,
+            )
+            .unwrap();
+            assert!(
+                list_tree(root.path())
+                    .unwrap()
+                    .contains(&"empty/".into())
+            );
+            change(
+                root.path(),
+                "empty/a.txt",
+                FileChange::CreateFile,
+            )
+            .unwrap();
+            assert!(
+                change(
+                    root.path(),
+                    "empty",
+                    FileChange::Delete
+                )
+                .is_err()
+            );
+            assert!(
+                change(
+                    root.path(),
+                    "empty/a.txt",
+                    FileChange::CreateFile
+                )
+                .is_err()
+            );
+            change(
+                root.path(),
+                "empty/a.txt",
+                FileChange::Rename("b.txt".into()),
+            )
+            .unwrap();
+            symlink("/tmp", root.path().join("link"))
+                .unwrap();
+            assert!(
+                change(
+                    root.path(),
+                    "link/no-access.txt",
+                    FileChange::CreateFile
+                )
+                .is_err()
+            );
+            assert!(
+                change(
+                    root.path(),
+                    "../bad",
+                    FileChange::CreateFolder
+                )
+                .is_err()
+            );
+            change(
+                root.path(),
+                "empty/b.txt",
+                FileChange::Delete,
+            )
+            .unwrap();
+            change(
+                root.path(),
+                "empty",
+                FileChange::Delete,
+            )
+            .unwrap();
+            assert!(!root.path().join("empty").exists());
+        }
+
+        #[test]
+        fn static_preview_reads_html_but_drops_active_content()
+         {
+            let root = tempfile::tempdir().unwrap();
+            fs::write(root.path().join("index.html"), "<!doctype html><meta http-equiv=refresh content=0><h1>Preview</h1><script>alert(1)</script>").unwrap();
+            let html =
+                preview_html(root.path(), "index.html")
+                    .unwrap();
+            assert!(
+                html.contains("Preview")
+                    && !html.contains("script")
+                    && !html.contains("refresh")
+            );
+            assert!(
+                preview_html(root.path(), "../index.html")
+                    .is_err()
+            );
         }
 
         #[test]

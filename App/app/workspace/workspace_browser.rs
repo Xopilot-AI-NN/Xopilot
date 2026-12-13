@@ -183,23 +183,6 @@ pub fn build_workspaces_dialog() -> Element {
         })
         .unwrap_or_default();
 
-    #[cfg(target_os = "linux")]
-    let runs = {
-        let revision = app.session_revision;
-        rsx! {
-            for workspace in project.iter() {
-                super::project_runs::ProjectRuns {
-                    key: "{revision}:{active:?}:{workspace.id}:{workspace.folder}",
-                    chat: active,
-                    workspace: workspace.id.clone(),
-                    folder: workspace.folder.clone(),
-                }
-            }
-        }
-    };
-    #[cfg(not(target_os = "linux"))]
-    let runs = rsx! {};
-
     rsx! {
         style { {STYLES} }
         div {
@@ -683,7 +666,7 @@ pub fn build_workspaces_dialog() -> Element {
                             }
                         }
                         if section == Section::Runtime {
-                            if cfg!(target_os = "linux") { {runs} }
+                            if cfg!(target_os = "linux") { p { class: "workspaces-empty", "Откройте чат этого проекта, затем вкладку «Запуск / Терминал» в рабочей панели." } }
                             else { p { class: "workspaces-empty", "Изолированный Runtime доступен на Linux." } }
                         }
                     }

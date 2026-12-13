@@ -862,42 +862,47 @@ impl GeminiThoughts {
     }
 }
 
+#[path = "reasoning.rs"]
+pub mod reasoning;
+
+pub(crate) fn reasoning_control(
+    config: &ApiConfig,
+) -> Option<reasoning::Control> {
+    let url =
+        reqwest::Url::parse(&endpoint(config)).ok()?;
+    reasoning::Control::for_chat(&url, &config.model)
+}
+
 fn request_gemini_summaries(
     url: &reqwest::Url,
     body: &mut Value,
 ) -> Option<GeminiThoughts> {
     let model = body["model"].as_str().unwrap_or_default();
-    let model =
-        model.strip_prefix("models/").unwrap_or(model);
-    let supports_thinking = [
-        "gemini-2.5-",
-        "gemini-3-",
-        "gemini-3.",
-        "gemini-4-",
-        "gemini-4.",
-    ]
-    .iter()
-    .any(|prefix| model.starts_with(prefix))
-        || matches!(
-            model,
-            "gemini-flash-latest"
-                | "gemini-flash-lite-latest"
-                | "gemini-pro-latest"
-        );
-    let specialized =
-        ["-image", "-tts", "-native-audio", "-live"]
-            .iter()
-            .any(|suffix| model.contains(suffix));
     if url.scheme() != "https"
         || !is_google_ai_studio(url)
-        || !supports_thinking
-        || specialized
+        || !reasoning::gemini_summaries(model)
     {
         return None;
     }
-    // Задаём только выдачу сводки. Глубина/бюджет остаются настройками модели Google.
-    body["extra_body"] = json!({"google":{"thinking_config":{"include_thoughts":true}}});
+    body["extra_body"]["google"]["thinking_config"]["include_thoughts"] =
+        json!(true);
     Some(GeminiThoughts::default())
+}
+
+fn configure_chat_reasoning(
+    url: &reqwest::Url,
+    body: &mut Value,
+    effort: Option<reasoning::Effort>,
+) -> Option<GeminiThoughts> {
+    if let Some(effort) = effort
+        && let Some(control) = reasoning::Control::for_chat(
+            url,
+            body["model"].as_str().unwrap_or_default(),
+        )
+    {
+        control.apply(body, effort);
+    }
+    request_gemini_summaries(url, body)
 }
 
 fn report_reasoning_summary(message: &Value) {
@@ -1016,7 +1021,7 @@ pub async fn generate_reply(
     updates: tokio::sync::mpsc::UnboundedSender<String>,
 ) -> Result<String> {
     Ok(generate_chat_reply(
-        config, messages, cancelled, updates, false,
+        config, messages, cancelled, updates, false, None,
     )
     .await?
     .text)
@@ -1123,6 +1128,7 @@ pub(crate) async fn generate_chat_reply(
     cancelled: CancellationToken,
     updates: tokio::sync::mpsc::UnboundedSender<String>,
     allow_inline: bool,
+    metrics: Option<&metrics::Accumulator>,
 ) -> Result<ChatReply> {
     receive_chat_reply(
         config,
@@ -1130,6 +1136,7 @@ pub(crate) async fn generate_chat_reply(
         cancelled,
         updates,
         ReplyKind::Chat { allow_inline },
+        metrics,
     )
     .await
 }
@@ -1138,6 +1145,7 @@ pub(crate) async fn generate_follow_ups(
     config: ApiConfig,
     messages: Vec<Value>,
     cancelled: CancellationToken,
+    metrics: Option<&metrics::Accumulator>,
 ) -> Result<String> {
     let (updates, _) =
         tokio::sync::mpsc::unbounded_channel();
@@ -1147,6 +1155,7 @@ pub(crate) async fn generate_follow_ups(
         cancelled,
         updates,
         ReplyKind::FollowUps,
+        metrics,
     )
     .await?
     .text)
@@ -1163,6 +1172,7 @@ async fn receive_chat_reply(
     cancelled: CancellationToken,
     updates: tokio::sync::mpsc::UnboundedSender<String>,
     kind: ReplyKind,
+    metrics: Option<&metrics::Accumulator>,
 ) -> Result<ChatReply> {
     let config = config.validate()?;
     require_chat(&config)?;
@@ -1177,23 +1187,37 @@ async fn receive_chat_reply(
         // Ключ API нельзя пересылать на адрес из редиректа.
         .redirect(reqwest::redirect::Policy::none())
         .build()?;
-    let estimate = metrics::enabled()
-        .then(|| metrics::estimate_input(&messages));
     let url = reqwest::Url::parse(&endpoint(&config))?;
     let mut body =
         json!({"model": config.model, "stream": true});
     body["messages"] = Value::Array(messages);
-    if estimate.is_some() && supports_usage_option(&url) {
+    if metrics.is_some() && supports_usage_option(&url) {
         body["stream_options"] =
             json!({"include_usage": true});
     }
     let gemini = if !follow_ups
         && super::generation::ReasoningSummary::enabled()
     {
-        request_gemini_summaries(&url, &mut body)
+        configure_chat_reasoning(
+            &url,
+            &mut body,
+            super::generation::ReasoningSummary::effort(),
+        )
     } else {
         None
     };
+    let measured = metrics.map(|accumulator| {
+        let messages = body["messages"]
+            .as_array()
+            .map_or(&[][..], Vec::as_slice);
+        let tools = body["tools"]
+            .as_array()
+            .map_or(&[][..], Vec::as_slice);
+        (
+            accumulator,
+            metrics::estimate_input(messages, tools),
+        )
+    });
     let mut request = client.post(url).json(&body);
     drop(body);
     if !config.key.is_empty() {
@@ -1239,7 +1263,7 @@ async fn receive_chat_reply(
         gemini,
     )
     .await?;
-    if let Some(estimate) = estimate {
+    if let Some((accumulator, estimate)) = measured {
         let context = usage.prompt.map_or(
             ContextTokens::EstimatedText(estimate),
             ContextTokens::Input,
@@ -1268,7 +1292,7 @@ async fn receive_chat_reply(
                     exact: false,
                 })
             });
-        metrics::record(Metrics {
+        accumulator.record(Metrics {
             context,
             limit: usage.context_length,
             rate,
@@ -1391,6 +1415,87 @@ mod tests {
     use super::*;
 
     #[test]
+    fn chat_reasoning_sets_supported_provider_parameters_only()
+     {
+        use reasoning::Effort::{High, Low, Medium};
+        let google = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions".parse().unwrap();
+        let openai =
+            "https://api.openai.com/v1/chat/completions"
+                .parse()
+                .unwrap();
+        let compatible =
+            "https://example.com/v1/chat/completions"
+                .parse()
+                .unwrap();
+        for (url, model, effort, options) in [
+            (
+                &google,
+                "gemini-2.5-flash",
+                Some(Medium),
+                json!({"include_thoughts":true,"thinking_budget":8192}),
+            ),
+            (
+                &google,
+                "gemini-3.1-pro-preview",
+                Some(High),
+                json!({"include_thoughts":true,"thinking_level":"high"}),
+            ),
+            (
+                &google,
+                "gemini-3-pro-preview",
+                Some(Medium),
+                json!({"include_thoughts":true}),
+            ),
+            (
+                &google,
+                "gemini-3-pro-preview",
+                None,
+                json!({"include_thoughts":true}),
+            ),
+            (
+                &google,
+                "gemini-2.5-flash-image",
+                Some(Low),
+                Value::Null,
+            ),
+            (
+                &compatible,
+                "gemini-3.1-pro-preview",
+                Some(High),
+                Value::Null,
+            ),
+        ] {
+            let mut body = json!({"model":model});
+            configure_chat_reasoning(
+                url, &mut body, effort,
+            );
+            assert_eq!(
+                body["extra_body"]["google"]["thinking_config"],
+                options
+            );
+            assert!(body.get("reasoning_effort").is_none());
+        }
+        for (model, expected) in [
+            ("gpt-5.4-mini-2026-03-17", Some("low")),
+            ("gpt-5.3-chat-latest", None),
+            ("gpt-4.1", None),
+            ("-20", None),
+        ] {
+            let mut body = json!({"model":model});
+            configure_chat_reasoning(
+                &openai,
+                &mut body,
+                Some(Low),
+            );
+            assert_eq!(
+                body["reasoning_effort"].as_str(),
+                expected
+            );
+            assert!(body.get("extra_body").is_none());
+        }
+    }
+
+    #[test]
     fn gemini_summary_request_targets_only_supported_google_chat()
      {
         let google = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
@@ -1464,6 +1569,7 @@ mod tests {
                 reqwest::get(format!("http://{address}"))
                     .await?;
             ReasoningSummary::scope(
+                None,
                 move |text| {
                     let _ =
                         summaries.send(text.to_string());
@@ -1532,6 +1638,7 @@ mod tests {
             let (summaries, mut summary_rx) =
                 tokio::sync::mpsc::unbounded_channel();
             let reply = ReasoningSummary::scope(
+                None,
                 move |text| {
                     let _ =
                         summaries.send(text.to_string());
@@ -1562,6 +1669,7 @@ mod tests {
         let (summaries, mut received) =
             tokio::sync::mpsc::unbounded_channel();
         super::super::generation::ReasoningSummary::scope(
+            None,
             move |text| { let _ = summaries.send(text.to_owned()); },
             async {
                 let mut usage = Usage::default();
@@ -2117,6 +2225,44 @@ mod tests {
                 stream.write_all(response.as_bytes()).await;
         });
         address
+    }
+
+    #[tokio::test]
+    async fn usage_is_recorded_once_per_reply_across_model_steps()
+     {
+        let usage = metrics::Accumulator::default();
+        let sse = concat!(
+            "data: {\"choices\":[{\"delta\":{\"content\":\"Step one\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":1}}\n\n",
+            "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":3}}\n\n",
+            "data: [DONE]\n\n",
+        );
+        let json = r#"{"choices":[{"message":{"content":"Step two"}}],"usage":{"prompt_tokens":20,"completion_tokens":5}}"#;
+        for (kind, body) in [
+            ("text/event-stream", sse),
+            ("application/json", json),
+        ] {
+            let address =
+                spawn_reply(200, kind, body).await;
+            let accumulator = usage.clone();
+            tokio::spawn(async move {
+                let (updates, _) = tokio::sync::mpsc::unbounded_channel();
+                generate_chat_reply(
+                    config(&format!("http://{address}/v1"), "m", ""),
+                    vec![json!({"role":"user","content":"Next step"})],
+                    CancellationToken::new(), updates, false, Some(&accumulator),
+                ).await.unwrap()
+            }).await.unwrap();
+        }
+        let (last, totals) = usage.snapshot();
+        assert_eq!(
+            (totals.calls, totals.input, totals.output),
+            (2, 30, 8)
+        );
+        assert!(totals.exact());
+        assert!(matches!(
+            last.unwrap().context,
+            ContextTokens::Input(20)
+        ));
     }
 
     #[tokio::test]

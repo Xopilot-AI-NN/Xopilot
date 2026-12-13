@@ -8,6 +8,7 @@ use dioxus::prelude::*;
 pub fn build_brand_button(
     icon: String,
     label: String,
+    #[props(default)] shortcut: Option<&'static str>,
     #[props(default = "navigate".into())] role: String,
     #[props(default = 40)] size: u16,
     #[props(default)] disabled: bool,
@@ -18,8 +19,9 @@ pub fn build_brand_button(
             class: "brand-button tone-{role}",
             style: "--button-size:{size}px",
             r#type: "button",
-            title: "{label}",
+            title: shortcut.map_or_else(|| label.clone(), |keys| format!("{label} ({keys})")),
             "aria-label": "{label}",
+            "aria-keyshortcuts": shortcut.map(|keys| keys.replace("Ctrl+", "Control+")),
             disabled,
             onclick: move |event| onclick.call(event),
             icons::build_icon {

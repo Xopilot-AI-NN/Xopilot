@@ -22,6 +22,7 @@ pub fn build_personalizations(
     let editor_form = use_signal(|| None);
     let mut saving = use_signal(|| false);
     let mut language = use_signal(|| "ru".to_owned());
+    let mut auto_chat_title = use_signal(|| true);
     let mut status = use_signal(String::new);
     let mut loaded = use_signal(|| false);
     let mut backend = use_signal(|| "auto".to_string());
@@ -51,7 +52,7 @@ pub fn build_personalizations(
                     .unwrap_or_else(|| "auto".into()))
             })?;
             backend.set(selected_backend);
-            let (personal, saved_language) =
+            let (personal, saved_language, saved_auto_title) =
                 services::runtime::blocking(move || {
                     store.with(|db| {
                         Ok((
@@ -63,6 +64,11 @@ pub fn build_personalizations(
                                 "response_language",
                             )?
                             .unwrap_or_else(|| "ru".into()),
+                            db.get_setting(
+                                services::chat_title::SETTING_KEY,
+                            )?
+                            .as_deref()
+                                != Some("false"),
                         ))
                     })
                 })
@@ -70,6 +76,7 @@ pub fn build_personalizations(
             saved_memory.set(personal.clone());
             memory.set(personal);
             language.set(saved_language);
+            auto_chat_title.set(saved_auto_title);
             loaded.set(true);
             Ok(())
         }
@@ -252,6 +259,59 @@ pub fn build_personalizations(
                             state::report(state, result);
                         });
                     },
+                }
+            }
+            div {
+                class: "preference-row",
+                div {
+                    class: "preference-heading",
+                    span {
+                        class: "preference-icon tone-ai",
+                        icons::build_icon {
+                            name: "edit_note",
+                        }
+                    }
+                    span {
+                        class: "catalog-copy",
+                        strong {
+                            "Автоназвание чата"
+                        }
+                        small {
+                            "Генерировать короткое название по первому сообщению в чате"
+                        }
+                    }
+                }
+                label {
+                    class: "row",
+                    input {
+                        id: "auto-chat-title-toggle",
+                        r#type: "checkbox",
+                        checked: *auto_chat_title.read(),
+                        onchange: move |event| {
+                            let enabled = event.checked();
+                            auto_chat_title.set(enabled);
+                            spawn(async move {
+                                let result = async {
+                                    let store = state::store(state)?;
+                                    services::runtime::blocking(move || {
+                                        services::chat_title::set_enabled(&store, enabled)
+                                    })
+                                    .await?;
+                                    status.set(if enabled {
+                                        "Автоназвание чата включено".into()
+                                    } else {
+                                        "Автоназвание чата выключено".into()
+                                    });
+                                    Ok(())
+                                }
+                                .await;
+                                state::report(state, result);
+                            });
+                        },
+                    }
+                    span {
+                        if *auto_chat_title.read() { "Включено" } else { "Выключено" }
+                    }
                 }
             }
             {editor}

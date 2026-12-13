@@ -4,7 +4,9 @@ pub const STYLES: &str = concat!(
     "\n",
     include_str!("../chat/messages/code_block.css"),
     "\n",
-    include_str!("../tasks/work_log.css")
+    include_str!("../tasks/work_log.css"),
+    "\n",
+    include_str!("../tasks/team_card.css")
 );
 pub const THEMES: &[(&str, &str)] = &[
     ("light", "Аква · светлая"),

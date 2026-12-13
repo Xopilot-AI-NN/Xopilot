@@ -22,6 +22,7 @@ tokio::task_local! {
 
 /// Отдельный канал только для публичных сводок провайдера.
 pub(crate) struct ReasoningSummary {
+    effort: Option<api_chat::reasoning::Effort>,
     send: Box<dyn Fn(&str) + Send + Sync>,
     remaining: Mutex<usize>,
 }
@@ -31,13 +32,23 @@ impl ReasoningSummary {
         SUMMARY.try_with(|_| ()).is_ok()
     }
 
+    pub(crate) fn effort()
+    -> Option<api_chat::reasoning::Effort> {
+        SUMMARY
+            .try_with(|scope| scope.effort)
+            .ok()
+            .flatten()
+    }
+
     pub(crate) async fn scope<T>(
+        effort: Option<api_chat::reasoning::Effort>,
         send: impl Fn(&str) + Send + Sync + 'static,
         future: impl Future<Output = T>,
     ) -> T {
         SUMMARY
             .scope(
                 Self {
+                    effort,
                     send: Box::new(send),
                     remaining: Mutex::new(32 * 1024),
                 },
@@ -150,12 +161,21 @@ pub async fn reply(
     token: CancellationToken,
     updates: tokio::sync::mpsc::UnboundedSender<String>,
 ) -> Result<String> {
+    reply_measured(config, messages, token, updates, None).await
+}
+
+pub(crate) async fn reply_measured(
+    config: Configuration,
+    messages: Vec<Value>,
+    token: CancellationToken,
+    updates: tokio::sync::mpsc::UnboundedSender<String>,
+    metrics: Option<&metrics::Accumulator>,
+) -> Result<String> {
     match config {
         Configuration::Api(config) => {
-            api_chat::generate_reply(
-                config, messages, token, updates,
-            )
-            .await
+            Ok(api_chat::generate_chat_reply(
+                config, messages, token, updates, false, metrics,
+            ).await?.text)
         }
         Configuration::Local { path, backend } => {
             let messages =
@@ -193,6 +213,7 @@ pub async fn reply(
                 messages.clone(),
                 token.clone(),
                 updates.clone(),
+                metrics,
             )
             .await;
             if automatic
@@ -212,6 +233,7 @@ pub async fn reply(
                     messages,
                     token,
                     updates,
+                    metrics,
                 )
                 .await;
                 super::compute::set(
@@ -236,6 +258,7 @@ async fn attempt(
     messages: Vec<Value>,
     token: CancellationToken,
     updates: tokio::sync::mpsc::UnboundedSender<String>,
+    metrics: Option<&metrics::Accumulator>,
 ) -> (Result<String>, bool) {
     let (tx, mut rx) =
         tokio::sync::mpsc::unbounded_channel::<String>();
@@ -247,9 +270,7 @@ async fn attempt(
         }
         emitted
     });
-    let measuring = metrics::enabled();
-    let estimated_input = measuring
-        .then(|| metrics::estimate_input(&messages));
+    let measured = metrics.map(|accumulator| (accumulator, metrics::estimate_input(&messages, &[])));
     let result = super::runtime::blocking(move || {
         super::litert::generate_measured(
             path,
@@ -263,7 +284,7 @@ async fn attempt(
     .await;
     let emitted = relay.await.unwrap_or(true);
     let result = result.map(|(answer, tokens, elapsed)| {
-        if let Some(estimated) = estimated_input {
+        if let Some((accumulator, estimated)) = measured {
             let context = tokens.map_or(
                 metrics::ContextTokens::EstimatedText(
                     estimated,
@@ -274,7 +295,7 @@ async fn attempt(
                 },
             );
             let output = metrics::estimate_text(&answer);
-            metrics::record(metrics::Metrics {
+            accumulator.record(metrics::Metrics {
                 context,
                 limit: Some(LOCAL_CONTEXT_LIMIT),
                 rate: metrics::Rate::observed(

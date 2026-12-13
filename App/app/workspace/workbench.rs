@@ -60,10 +60,10 @@ pub(crate) fn WorkspaceFrame(
     rsx! {
         div { class: "workbench-frame", "data-mode": mode,
             div { class: "workbench-grid",
+                div { class: "workbench-chat", {children} }
                 if let Some((key, project)) = project {
                     WorkspacePanels { key: "{key}", workspace: project }
                 }
-                div { class: "workbench-chat", {children} }
             }
             style { {include_str!("workspace.css")} }
         }
@@ -214,16 +214,18 @@ impl Buffer {
 #[derive(Clone, Copy, PartialEq)]
 enum Pane {
     Files,
-    Chat,
     Editor,
+    Runs,
+    Preview,
 }
 
 impl Pane {
     fn id(self) -> &'static str {
         match self {
             Self::Files => "files",
-            Self::Chat => "chat",
             Self::Editor => "editor",
+            Self::Runs => "runs",
+            Self::Preview => "preview",
         }
     }
 }
@@ -808,7 +810,7 @@ fn WorkspacePanels(workspace: Workspace) -> Element {
     let status = use_hook(|| watch::channel(None).0);
     let buffers =
         use_signal(HashMap::<String, Buffer>::new);
-    let pane = use_signal(|| Pane::Chat);
+    let pane = use_signal(|| Pane::Files);
     let bench = use_context_provider(|| Bench {
         scope: current_scope_id(),
         state,
@@ -858,6 +860,25 @@ fn WorkspacePanels(workspace: Workspace) -> Element {
             }
         }
     });
+    let pending = use_memo(move || {
+        state.read().workspace_file.clone()
+    });
+    use_effect({
+        let mut bench = bench.clone();
+        move || {
+            if layout.read().is_none() {
+                return;
+            }
+            let Some((chat, path)) = pending() else {
+                return;
+            };
+            if state.peek().active == Some(chat) {
+                let mut state = state;
+                state.write().workspace_file = None;
+                bench.activate(path, true);
+            }
+        }
+    });
     let watched = use_memo(move || {
         let mut paths = layout
             .read()
@@ -892,32 +913,25 @@ fn WorkspacePanels(workspace: Workspace) -> Element {
         (value.workspace_unsaved, value.workspace_locked())
     };
     let retry = bench.clone();
-    let mut left = bench.clone();
-    let mut right = bench.clone();
+    let (active_chat, session) = {
+        let app = state.read();
+        (app.active, app.session_revision)
+    };
     rsx! {
         div { class: "workbench-panels", "data-pane": pane.read().id(),
+            style: current_layout.as_ref().map(|layout| format!("--workspace-panel-width: {}px", if *pane.read() == Pane::Files { layout.files_width } else { layout.editor_width })),
             header { class: "workbench-toolbar",
                 strong { title: "{workspace.name}", "{workspace.name}" }
                 if let Some(layout) = current_layout.as_ref() {
-                    div { class: "workbench-wide-switch", role: "group", "aria-label": "Панели проекта",
-                        button { r#type: "button", "aria-pressed": layout.files_open.to_string(),
-                            onclick: move |_| left.change_layout(|layout| layout.files_open = !layout.files_open),
-                            "Файлы"
-                        }
-                        button { r#type: "button", "aria-pressed": layout.editor_open.to_string(),
-                            onclick: move |_| right.change_layout(|layout| layout.editor_open = !layout.editor_open),
-                            "Редактор"
-                        }
-                    }
-                    ExternalEditorControls { active: layout.active.clone(), locked }
-                    div { class: "workbench-narrow-switch", role: "group", "aria-label": "Показать панель",
-                        for (target, label) in [(Pane::Files, "Файлы"), (Pane::Chat, "Чат"), (Pane::Editor, "Редактор")] {
+                    div { class: "workbench-switch", role: "group", "aria-label": "Рабочая панель проекта",
+                        for (target, label) in [(Pane::Files, "Файлы"), (Pane::Editor, "Редактор"), (Pane::Runs, "Запуск / Терминал"), (Pane::Preview, "Превью")] {
                             button { r#type: "button", "aria-pressed": (*pane.read() == target).to_string(),
                                 onclick: move |_| { let mut pane = pane; pane.set(target); },
                                 "{label}"
                             }
                         }
                     }
+                    if *pane.read() == Pane::Editor { ExternalEditorControls { active: layout.active.clone(), locked } }
                 }
                 if dirty {
                     span { class: "workbench-dirty", role: "status", "Есть несохранённые файлы" }
@@ -953,6 +967,93 @@ fn WorkspacePanels(workspace: Workspace) -> Element {
             if current_layout.is_some() {
                 FilePanel {}
                 EditorPanel {}
+                if *pane.read() == Pane::Runs {
+                    super::project_runs::ProjectRuns { key: "{session}:{active_chat:?}", chat: active_chat, workspace: workspace.id.clone(), folder: workspace.folder.clone() }
+                }
+                if *pane.read() == Pane::Preview { WorkspacePreview {} }
+            }
+        }
+    }
+}
+
+#[derive(Clone, PartialEq)]
+enum PreviewDocument {
+    Server(String),
+    Html(String),
+}
+
+#[component]
+fn WorkspacePreview() -> Element {
+    let bench = use_context::<Bench>();
+    let mut port = use_signal(String::new);
+    let mut file = use_signal(|| "index.html".to_owned());
+    let mut showing =
+        use_signal(|| None::<(u64, PreviewDocument)>);
+    let mut serial = use_signal(|| 0u64);
+    let mut error = use_signal(|| None::<String>);
+    let mut loading = use_signal(|| false);
+    let source = showing.read().clone();
+    let server = source.as_ref().and_then(|(_, item)| {
+        if let PreviewDocument::Server(url) = item {
+            Some(url.clone())
+        } else {
+            None
+        }
+    });
+    rsx! {
+        section { class: "workbench-preview", "aria-label": "Превью проекта",
+            label { class: "field", "Порт локального сервера (127.0.0.1)"
+                input { value: "{port}", placeholder: "5173", inputmode: "numeric", oninput: move |event| port.set(event.value()) }
+            }
+            label { class: "field", "Или HTML-файл в папке проекта"
+                input { value: "{file}", oninput: move |event| file.set(event.value()) }
+            }
+            div { class: "row workspaces-actions",
+                button { r#type: "button", disabled: *loading.read(),
+                    onclick: move |_| {
+                        if *loading.peek() { return; }
+                        error.set(None);
+                        let port_text = port.peek().trim().to_owned();
+                        let update = serial.peek().wrapping_add(1);
+                        serial.set(update);
+                        if !port_text.is_empty() {
+                            match port_text.parse::<u16>() {
+                                Ok(port) if port != 0 => showing.set(Some((update, PreviewDocument::Server(format!("http://127.0.0.1:{port}/"))))),
+                                _ => error.set(Some("Введите порт от 1 до 65535".into())),
+                            }
+                            return;
+                        }
+                        let file = file.peek().trim().to_owned();
+                        let root = bench.root();
+                        loading.set(true);
+                        spawn(async move {
+                            let result = blocking(move || workspace_document::preview_html(&root?, &file)).await;
+                            loading.set(false);
+                            match result {
+                                Ok(text) => showing.set(Some((update, PreviewDocument::Html(text)))),
+                                Err(err) => error.set(Some(format!("{err:#}"))),
+                            }
+                        });
+                    },
+                    "Открыть / обновить"
+                }
+                if let Some(url) = server {
+                    button { r#type: "button",
+                        onclick: move |_| if let Err(err) = crate::services::platform_links::open(&url) { error.set(Some(format!("{err:#}"))); },
+                        "Открыть в браузере"
+                    }
+                }
+            }
+            if let Some(err) = error.read().as_ref() { p { role: "alert", "{err}" } }
+            if matches!(source, Some((_, PreviewDocument::Server(_)))) {
+                small { "Во встроенном превью скрипты отключены. Для интерактивного просмотра откройте сервер в браузере." }
+            }
+            if let Some((revision, item)) = source {
+                match item {
+                    PreviewDocument::Server(url) => rsx! { iframe { key: "{revision}", title: "Локальный сервер", src: "{url}", "sandbox": "", referrerpolicy: "no-referrer" } },
+                    PreviewDocument::Html(text) => rsx! { iframe { key: "{revision}", title: "Статический HTML проекта", "sandbox": "", referrerpolicy: "no-referrer",
+                        srcdoc: format!("<!doctype html><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'\">{text}") } },
+                }
             }
         }
     }
@@ -1045,6 +1146,16 @@ struct FileTree {
 impl FileTree {
     fn add(&mut self, path: &str) {
         let mut node = self;
+        if let Some(folder) = path.strip_suffix('/') {
+            for part in folder.split('/') {
+                node = Rc::make_mut(
+                    node.folders
+                        .entry(part.to_owned())
+                        .or_default(),
+                );
+            }
+            return;
+        }
         if let Some((parent, _)) = path.rsplit_once('/') {
             for part in parent.split('/') {
                 node = Rc::make_mut(
@@ -1066,6 +1177,7 @@ fn file_name(path: &str) -> &str {
 fn TreeRows(
     tree: Rc<FileTree>,
     active: Option<String>,
+    parent: String,
 ) -> Element {
     rsx! {
         ul { class: "workbench-tree",
@@ -1073,13 +1185,20 @@ fn TreeRows(
                 li { key: "folder:{name}",
                     details { open: true,
                         summary { "{name}" }
-                        TreeRows { tree: folder.clone(), active: active.clone() }
+                        {
+                            let path = join_path(&parent, name);
+                            rsx! {
+                                TreeActions { path: path.clone(), folder: true }
+                                TreeRows { tree: folder.clone(), active: active.clone(), parent: path }
+                            }
+                        }
                     }
                 }
             }
             for path in &tree.files {
                 li { key: "file:{path}",
                     FileLink { path: path.clone(), current: active.as_ref() == Some(path), full: false }
+                    TreeActions { path: path.clone(), folder: false }
                 }
             }
         }
@@ -1107,18 +1226,73 @@ fn FileLink(
     }
 }
 
+fn join_path(parent: &str, name: &str) -> String {
+    if parent.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{parent}/{name}")
+    }
+}
+
+#[derive(Clone, PartialEq)]
+enum TreeEdit {
+    Create(String, bool),
+    Rename(String),
+    Delete(String),
+}
+
+#[component]
+fn TreeActions(path: String, folder: bool) -> Element {
+    let mut edit =
+        use_context::<Signal<Option<TreeEdit>>>();
+    let bench = use_context::<Bench>();
+    let disabled = edit.read().is_some()
+        || bench.state.read().workspace_locked();
+    let add_file = path.clone();
+    let add_dir = path.clone();
+    let rename = path.clone();
+    rsx! {
+        details { class: "workbench-tree-actions",
+            summary { "Действия · {file_name(&path)}" }
+            div { class: "row workspaces-actions",
+                if folder {
+                    button { r#type: "button", disabled, onclick: move |_| edit.set(Some(TreeEdit::Create(add_file.clone(), false))), "Новый файл" }
+                    button { r#type: "button", disabled, onclick: move |_| edit.set(Some(TreeEdit::Create(add_dir.clone(), true))), "Новая папка" }
+                }
+                button { r#type: "button", disabled, onclick: move |_| edit.set(Some(TreeEdit::Rename(rename.clone()))), "Переименовать" }
+                button { r#type: "button", disabled, onclick: move |_| edit.set(Some(TreeEdit::Delete(path.clone()))), "Удалить…" }
+            }
+        }
+    }
+}
+
 #[component]
 fn FilePanel() -> Element {
     let bench = use_context::<Bench>();
     let mut query = use_signal(String::new);
+    let mut edit = use_context_provider(|| {
+        Signal::new(None::<TreeEdit>)
+    });
+    let mut name = use_signal(String::new);
+    let mut error = use_signal(|| None::<String>);
+    let revision = use_memo({
+        let app = bench.state;
+        move || app.read().workspace_files_revision
+    });
+    use_effect(move || {
+        let _ = edit.read();
+        name.set(String::new());
+        error.set(None);
+    });
     let mut files = use_resource({
         let bench = bench.clone();
         move || {
+            let _ = revision();
             let root = bench.root();
             async move {
                 let started = Instant::now();
                 let result = blocking(move || {
-                    workspace_document::list(&root?)
+                    workspace_document::list_tree(&root?)
                 })
                 .await;
                 if let Ok(files) = &result {
@@ -1145,6 +1319,37 @@ fn FilePanel() -> Element {
     };
     let active = layout.active.clone();
     let mut width = bench.clone();
+    let worker = bench.clone();
+    let app = bench.state.read();
+    let blocked = app.workspace_locked()
+        || app.workspace_unsaved
+        || app.busy;
+    let mut modified = Vec::<String>::new();
+    for message in app
+        .messages
+        .iter()
+        .rev()
+        .filter(|msg| msg.role == "user")
+    {
+        if let Some(actions) =
+            app.action_history.get(&message.id)
+        {
+            for action in actions.iter().rev() {
+                if action.state == "completed"
+                    && action.tool == "write_project_file"
+                    && let Some(path) =
+                        action.arguments["path"].as_str()
+                    && !modified
+                        .iter()
+                        .any(|entry| entry == path)
+                    && modified.len() < 8
+                {
+                    modified.push(path.to_owned());
+                }
+            }
+        }
+    }
+    drop(app);
     rsx! {
         aside { class: "workbench-files", "aria-label": "Файлы проекта",
             "data-open": layout.files_open.to_string(),
@@ -1154,11 +1359,80 @@ fn FilePanel() -> Element {
                     value: query.read().clone(), oninput: move |event| query.set(event.value()),
                 }
                 button { r#type: "button", onclick: move |_| files.restart(), "Обновить список" }
+                button { r#type: "button", disabled: blocked || edit.read().is_some(), onclick: move |_| edit.set(Some(TreeEdit::Create(String::new(), false))), "Новый файл" }
+                button { r#type: "button", disabled: blocked || edit.read().is_some(), onclick: move |_| edit.set(Some(TreeEdit::Create(String::new(), true))), "Новая папка" }
+            }
+            if let Some(operation) = edit.read().clone() {
+                form { class: "workbench-file-edit",
+                    onsubmit: move |event| {
+                        event.prevent_default();
+                        let state = worker.state;
+                        if state.peek().workspace_unsaved || state.peek().busy { return; }
+                        let Some(guard) = WorkspaceWrite::begin(state) else { return; };
+                        let mut bench = worker.clone();
+                        let root = bench.root();
+                        let new_name = name.peek().trim().to_owned();
+                        let operation = operation.clone();
+                        error.set(None);
+                        spawn(async move {
+                            let result = blocking(move || {
+                                use workspace_document::FileChange;
+                                if !matches!(operation, TreeEdit::Delete(_)) {
+                                    anyhow::ensure!(!new_name.is_empty() && !new_name.contains('/'), "Введите имя без пути");
+                                }
+                                let (path, change, invalidate) = match operation {
+                                    TreeEdit::Create(parent, directory) => (join_path(&parent, &new_name), if directory { FileChange::CreateFolder } else { FileChange::CreateFile }, false),
+                                    TreeEdit::Rename(path) => (path, FileChange::Rename(new_name), true),
+                                    TreeEdit::Delete(path) => (path, FileChange::Delete, true),
+                                };
+                                workspace_document::change(&root?, &path, change)?;
+                                Ok(invalidate.then_some(path))
+                            }).await;
+                            match result {
+                                Ok(affected) => {
+                                    if let Some(path) = affected {
+                                        let prefix = format!("{path}/");
+                                        let affected = |item: &str| item == path || item.starts_with(&prefix);
+                                        let tabs = bench.layout.peek().as_ref().map(|layout| layout.tabs.iter().filter(|tab| affected(tab)).cloned().collect::<Vec<_>>()).unwrap_or_default();
+                                        for tab in tabs { bench.close(&tab); }
+                                        bench.change_layout(|layout| layout.recent.retain(|entry| !affected(entry)));
+                                    }
+                                    files.restart();
+                                    edit.set(None);
+                                }
+                                Err(err) => error.set(Some(format!("{err:#}"))),
+                            }
+                            drop(guard);
+                        });
+                    },
+                    match edit.read().as_ref() {
+                        Some(TreeEdit::Delete(path)) => rsx! { p { "Удалить «{path}»? Удаляются только файлы и пустые папки." } },
+                        Some(TreeEdit::Rename(path)) => rsx! { label { class: "field", "Новое имя для «{path}»"
+                            input { value: "{name}", required: true, oninput: move |event| name.set(event.value()) } } },
+                        _ => rsx! { label { class: "field", "Имя новой записи"
+                            input { value: "{name}", required: true, oninput: move |event| name.set(event.value()) } } },
+                    }
+                    if let Some(message) = error.read().as_ref() { p { role: "alert", "{message}" } }
+                    if blocked { p { role: "status", "Завершите генерацию и сохраните файлы перед изменением дерева." } }
+                    div { class: "row workspaces-actions",
+                        button { r#type: "submit", disabled: blocked, if matches!(edit.read().as_ref(), Some(TreeEdit::Delete(_))) { "Удалить" } else { "Сохранить" } }
+                        button { r#type: "button", disabled: bench.state.read().writing_workspace, onclick: move |_| edit.set(None), "Отмена" }
+                    }
+                }
             }
             WidthControl { label: "Ширина панели файлов", value: layout.files_width, limits: FILES_WIDTH,
                 onchange: move |value| width.change_layout(|layout| layout.files_width = value),
             }
             div { class: "workbench-file-scroll",
+                if !modified.is_empty() {
+                    details { open: true, class: "workbench-recent", summary { "Изменённые агентом" }
+                        ul { class: "workbench-tree",
+                            for path in modified {
+                                li { key: "{path}", FileLink { path: path.clone(), current: active.as_ref() == Some(&path), full: true } }
+                            }
+                        }
+                    }
+                }
                 if !layout.recent.is_empty() {
                     details { open: true, class: "workbench-recent",
                         summary { "Недавние" }
@@ -1173,7 +1447,7 @@ fn FilePanel() -> Element {
                 }
                 match content.as_ref() {
                     Some(Ok(paths)) => {
-                        let mut matches = paths.iter().filter(|path| search.is_empty() || file_name(path).to_lowercase().contains(&search));
+                        let mut matches = paths.iter().filter(|path| search.is_empty() || (!path.ends_with('/') && file_name(path).to_lowercase().contains(&search)));
                         let shown: Vec<_> = matches.by_ref().take(FILE_LIMIT).collect();
                         let truncated = matches.next().is_some();
                         let tree = if search.is_empty() && !shown.is_empty() {
@@ -1186,7 +1460,7 @@ fn FilePanel() -> Element {
                             if shown.is_empty() {
                                 p { class: "workbench-hint", "{empty}" }
                             } else if let Some(tree) = tree {
-                                TreeRows { tree, active: active.clone() }
+                                TreeRows { tree, active: active.clone(), parent: String::new() }
                             } else {
                                 ul { class: "workbench-tree",
                                     for path in shown {

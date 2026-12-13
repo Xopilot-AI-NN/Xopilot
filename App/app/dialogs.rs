@@ -15,7 +15,16 @@ use dioxus::prelude::*;
 #[component]
 pub fn build_overlay() -> Element {
     let state = use_context::<Signal<AppState>>();
-    match state.read().screen {
+    let (screen, from_settings) = use_memo(move || {
+        let app = state.read();
+        (
+            app.screen,
+            app.screen == Screen::Api
+                && app.dialog_history.last()
+                    == Some(&Screen::Settings),
+        )
+    })();
+    match screen {
         Screen::Chat => rsx! {},
         Screen::Settings => rsx! {
             settings::main::build_settings_dialog {
@@ -99,9 +108,6 @@ pub fn build_overlay() -> Element {
             }
         }
         Screen::Api => {
-            let from_settings =
-                state.read().dialog_history.last()
-                    == Some(&Screen::Settings);
             rsx! {
                 dialog::build_dialog {
                     title: "Подключение API",

@@ -35,6 +35,10 @@ pub(super) fn build_model_picker() -> Element {
     let app = state.read();
     let model = app.model.clone();
     let remote = !model.is_empty() && !app.model_local;
+    let model_label = model
+        .strip_prefix("models/")
+        .filter(|short| !short.is_empty())
+        .unwrap_or(&model);
     let locked =
         app.busy || app.live_active || app.uploading;
     drop(app);
@@ -102,7 +106,7 @@ pub(super) fn build_model_picker() -> Element {
                 if model.is_empty() {
                     span { class: "desktop-model-label", "Модель не выбрана" }
                     span { class: "mobile-model-label", "Модель" }
-                } else { "{model}" }
+                } else { "{model_label}" }
             }
             icons::build_icon { name: if *open.read() { "expand_less" } else { "expand_more" } }
         }

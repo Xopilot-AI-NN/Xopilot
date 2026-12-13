@@ -523,6 +523,11 @@ async fn send_action_saves_real_user_and_assistant_messages_and_clears_draft()
         stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\n\r\n{response}", response.len()).as_bytes()).await.unwrap();
     });
     let store = store();
+    // The mock server handles the reply, not a second request for a title.
+    xopilot::services::chat_title::set_enabled(
+        &store, false,
+    )
+    .unwrap();
     api_chat::save_configuration(
         &store,
         &api_chat::ApiConfig {

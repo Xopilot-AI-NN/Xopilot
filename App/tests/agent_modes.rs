@@ -778,6 +778,7 @@ async fn disabled_agent_skips_coordinator_and_tools()
 /// Настройки адаптивного агента переживают перезагрузку, а старые поля JSON не ломают чтение.
 #[test]
 fn advanced_preferences_survive_reload() -> Result<()> {
+    use xopilot::services::api_chat::reasoning::Effort;
     let directory = tempfile::tempdir()?;
     let store =
         Store::new(advanced_xopilot::db::Database::open(
@@ -802,12 +803,14 @@ fn advanced_preferences_survive_reload() -> Result<()> {
     let restored = agent::settings(&store, chat)?;
     assert_eq!(restored.depth, Depth::Maximum);
     assert_eq!(restored.verification, Some(Depth::Medium));
+    assert_eq!(restored.reasoning_effort, None);
     assert!(!restored.automatic);
     assert!(!restored.read_only);
     let settings = Settings {
         enabled: true,
         depth: Depth::High,
         verification: Some(Depth::Light),
+        reasoning_effort: Some(Effort::High),
         ..Default::default()
     };
     agent::save_settings(&store, chat, &settings)?;
@@ -815,6 +818,10 @@ fn advanced_preferences_survive_reload() -> Result<()> {
     assert!(restored.enabled);
     assert_eq!(restored.depth, Depth::High);
     assert_eq!(restored.verification, Some(Depth::Light));
+    assert_eq!(
+        restored.reasoning_effort,
+        Some(Effort::High)
+    );
     let control = agent::Control::default();
     control.submit("Ожидает шага")?;
     let lifetime = control.close_on_drop();

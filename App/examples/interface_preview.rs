@@ -1,14 +1,17 @@
 // Описание: Изолированный визуальный стенд. Не открывает пользовательскую базу и сеть.
 // dx build --desktop -p xopilot --example interface_preview
-// Бинарник принимает: empty, messages, drawer, settings, personalization, api, mobile.
+// Бинарник принимает: empty, messages, drawer, settings, personalization, api, mobile, work-log-dark.
 use advanced_xopilot::db::Database;
 use dioxus::prelude::*;
 use xopilot::{
     app::{
         main::build_window,
+        shared::static_assets::build_static_assets,
         state::{AppState, Screen},
     },
-    services::{chat_store, db::Store},
+    services::{
+        chat_store, db::Store, task_history::Action,
+    },
 };
 
 /// Запускает отдельный проверочный стенд без обращения к личной истории.
@@ -56,11 +59,17 @@ fn preview() -> Element {
             Database::open(":memory:", &"a".repeat(64))
                 .unwrap(),
         );
+        let work_log =
+            scenario_for_state == "work-log-dark";
         let snapshot = store.with(|db| {
             let id = db.create_chat(if scenario_for_state == "messages" { "Знакомство с Xopilot" } else { "Новый чат" })?;
             if scenario_for_state == "messages" {
                 db.add_message_full(id, "user", "Привет! Что ты умеешь?", None, None, &[], None)?;
                 db.add_message_full(id, "ai", "**Zephyr**\n\nПриветствую! Я ваш ассистент в Xopilot.\n\nЧем я могу быть полезен сегодня? У вас есть конкретный вопрос, задача или тема, которую вы хотели бы обсудить?", None, None, &[], Some(1.4))?;
+            }
+            if work_log {
+                db.add_message_full(id, "user", "Проверь структуру проекта и подготовь план улучшений.", None, None, &[], None)?;
+                db.add_message_full(id, "ai", "Проверка завершена. План и результаты специалистов доступны в журнале работы.", None, None, &[], Some(5.4))?;
             }
             chat_store::load(db, Some(id))
         }).unwrap();
@@ -83,8 +92,19 @@ fn preview() -> Element {
         };
         state.sidebar =
             scenario_for_state.ends_with("drawer");
-        if scenario_for_state == "dark" {
+        if scenario_for_state == "dark" || work_log {
             state.theme = "dark".into();
+        }
+        if work_log {
+            let request = state
+                .messages
+                .iter()
+                .find(|message| message.role == "user")
+                .unwrap()
+                .id;
+            state
+                .action_history
+                .insert(request, sample_actions());
         }
         Signal::new(state)
     });
@@ -107,6 +127,18 @@ fn preview() -> Element {
                 })
                 .await;
             }
+            if scenario == "work-log-dark" {
+                let result = document::eval(r#"
+                    const log = document.querySelector('.chat-work-log');
+                    if (!log) throw new Error('Ход работы не найден');
+                    log.open = true;
+                    log.querySelector('.team-card button[aria-expanded="false"]')?.click();
+                    await new Promise(requestAnimationFrame);
+                "#).await;
+                if let Err(error) = result {
+                    eprintln!("UI_QA_ERROR {error}");
+                }
+            }
             let metrics = document::eval(r#"
             await document.fonts.ready;
             const rect = selector => {
@@ -115,7 +147,7 @@ fn preview() -> Element {
                 const r=el.getBoundingClientRect(), s=getComputedStyle(el);
                 return {x:r.x,y:r.y,width:r.width,height:r.height,font:s.fontSize,background:s.backgroundColor,radius:s.borderRadius,display:s.display};
             };
-            return {viewport:[innerWidth,innerHeight],rail:rect('.navigation-rail'),header:rect('.chat-header'),main:rect('.main'),composer:rect('.composer'),title:rect('.empty h1'),drawer:rect('.drawer'),dialog:rect('.dialog'),materialIcons:document.fonts.check('20px MaterialIcons'),horizontalOverflow:document.documentElement.scrollWidth>innerWidth};
+            return {viewport:[innerWidth,innerHeight],rail:rect('.navigation-rail'),header:rect('.chat-header'),main:rect('.main'),composer:rect('.composer'),title:rect('.empty h1'),drawer:rect('.drawer'),dialog:rect('.dialog'),workLog:rect('.chat-work-log[open]'),teamDetails:rect('.team-card-details'),materialIcons:document.fonts.check('20px MaterialIcons'),horizontalOverflow:document.documentElement.scrollWidth>innerWidth};
         "#).await;
             match metrics {
                 Ok(value) => println!("UI_QA {value}"),
@@ -126,8 +158,43 @@ fn preview() -> Element {
         }
     });
     rsx! {
-        build_window {
-
-        }
+        build_window {}
+        build_static_assets {}
     }
+}
+
+fn sample_actions() -> Vec<Action> {
+    use serde_json::json;
+    vec![
+        Action {
+            id: 1,
+            tool: "adaptive_team_v1".into(),
+            state: "completed".into(),
+            output: json!({
+                "summary": "Координатор · результаты проверены",
+                "members": [
+                    {"role": "Обзор структуры", "task": "Найти модули, которые отвечают за интерфейс и ввод.", "state": "completed", "detail": "Найдены компоненты чата и композера"},
+                    {"role": "Проверка интерфейса", "task": "Проверить отступы карточек и перенос длинных строк.", "state": "completed", "detail": "Подготовлены рекомендации по вёрстке"}
+                ]
+            }),
+            ..Default::default()
+        },
+        Action {
+            id: 2,
+            tool: "model_step_v1".into(),
+            state: "completed".into(),
+            output: json!({"result": "Разделяю проверку структуры проекта и визуальную проверку интерфейса."}),
+            seconds: 2.2,
+            ..Default::default()
+        },
+        Action {
+            id: 3,
+            tool: "list_project_files".into(),
+            state: "completed".into(),
+            arguments: json!({"_agent": "Специалист 1"}),
+            output: json!({"ok": true, "files": ["App/app/chat/chat.rs", "App/app/tasks/action_card.rs"]}),
+            seconds: 0.4,
+            ..Default::default()
+        },
+    ]
 }

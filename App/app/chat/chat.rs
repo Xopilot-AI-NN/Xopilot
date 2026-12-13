@@ -27,15 +27,31 @@ pub fn build_chat() -> Element {
     let mut searching = use_signal(|| false);
     let mut bookmarks_only = use_signal(|| false);
     let mut popup = use_signal(|| false);
+    let mut scrolled_up = use_signal(|| false);
     let mut deleting = use_signal(|| false);
-    let value = state.read();
-    let messages = value.messages.clone();
-    let bookmarks = value.bookmarks.clone();
-    let actions = value.action_history.clone();
-    let statuses = value.requests.statuses.clone();
-    let incomplete = value
-        .requests
-        .replies
+    let history = use_memo(move || {
+        let value = state.read();
+        let actions = value
+            .messages
+            .iter()
+            .filter_map(|message| {
+                value.action_history.get(&message.id).map(
+                    |actions| (message.id, actions.clone()),
+                )
+            })
+            .collect::<std::collections::HashMap<_, _>>();
+        (
+            value.messages.clone(),
+            value.bookmarks.clone(),
+            actions,
+            value.requests.statuses.clone(),
+            value.requests.replies.clone(),
+        )
+    });
+    let history = history.read();
+    let (messages, bookmarks, actions, statuses, replies) =
+        &*history;
+    let incomplete = replies
         .iter()
         .filter_map(|(id, reply)| {
             statuses
@@ -54,18 +70,21 @@ pub fn build_chat() -> Element {
     let clarifications = messages
         .iter()
         .filter_map(|message| {
-            let reply =
-                value.requests.replies.get(&message.id)?;
+            let reply = replies.get(&message.id)?;
             (!replies_seen.insert(*reply))
                 .then_some(message.id)
         })
         .collect::<std::collections::HashSet<_>>();
-    let active_request = value.active_request;
-    let follow_up = value
-        .follow_up
-        .as_ref()
-        .filter(|(_, token)| !token.is_cancelled())
-        .map(|(id, _)| *id);
+    let (active_request, follow_up, busy) =
+        use_memo(move || {
+            let value = state.read();
+            let follow_up = value
+                .follow_up
+                .as_ref()
+                .filter(|(_, token)| !token.is_cancelled())
+                .map(|(id, _)| *id);
+            (value.active_request, follow_up, value.busy)
+        })();
     let stream_after = messages
         .iter()
         .rev()
@@ -76,30 +95,87 @@ pub fn build_chat() -> Element {
         .map(|message| message.id)
         .or(active_request);
 
-    let active = value.active;
-    let title = value
-        .chats
-        .iter()
-        .find(|c| Some(c.id) == active)
-        .map(|c| c.title.clone())
-        .unwrap_or_else(|| "Новый чат".into());
-    let workspace = if value.workspace_name.is_empty() {
-        "Все чаты".to_owned()
-    } else {
-        value.workspace_name.clone()
-    };
-    let streaming = value.streaming.clone();
-    let reply_jump = value.reply_jump;
-    let busy = value.busy;
-    drop(value);
-    use_effect(use_reactive((&active,), move |_| {
-        // Фильтр предыдущего чата не должен скрывать сообщения нового.
-        query.set(String::new());
-        searching.set(false);
-        bookmarks_only.set(false);
-        popup.set(false);
-        deleting.set(false);
-    }));
+    let header = use_memo(move || {
+        let value = state.read();
+        let active = value.active;
+        let title = value
+            .chats
+            .iter()
+            .find(|c| Some(c.id) == active)
+            .map(|c| c.title.clone())
+            .unwrap_or_else(|| "Новый чат".into());
+        let workspace = if value.workspace_name.is_empty() {
+            "Все чаты".to_owned()
+        } else {
+            value.workspace_name.clone()
+        };
+        let show_transfer = active.is_some()
+            && value.workspace.is_none()
+            && (super::edit_chat::project_hint(
+                &value.draft.text,
+            ) || value
+                .messages
+                .iter()
+                .rev()
+                .find(|msg| msg.role == "user")
+                .is_some_and(|msg| {
+                    super::edit_chat::project_hint(
+                        &msg.content,
+                    )
+                }));
+        let show_workspace = cfg!(target_os = "linux")
+            && value
+                .workspace
+                .as_ref()
+                .is_some_and(|w| !w.folder.is_empty());
+        let workspace_view = value.workspace_view;
+        let panel_locked = value.workspace_locked()
+            || (workspace_view && value.workspace_unsaved);
+        (
+            active,
+            title,
+            workspace,
+            show_transfer,
+            show_workspace,
+            workspace_view,
+            panel_locked,
+            value.reply_jump,
+        )
+    });
+    let (
+        active,
+        title,
+        workspace,
+        show_transfer,
+        show_workspace,
+        workspace_view,
+        panel_locked,
+        reply_jump,
+    ) = header();
+    let streaming =
+        use_memo(move || state.read().streaming.clone())();
+    let has_stream_text = !streaming.trim().is_empty();
+    let mut previous_chat = use_signal(|| active);
+    use_effect(use_reactive(
+        (&active,),
+        move |(active,)| {
+            // Фильтр предыдущего чата не должен скрывать сообщения нового.
+            query.set(String::new());
+            searching.set(false);
+            bookmarks_only.set(false);
+            popup.set(false);
+            deleting.set(false);
+            if previous_chat.peek().is_some()
+                && *previous_chat.peek() != active
+            {
+                scrolled_up.set(false);
+                document::eval(
+                    "const list = document.getElementById('chat-messages'); if (list) list.scrollTop = 0;",
+                );
+            }
+            previous_chat.set(active);
+        },
+    ));
     use_effect(use_reactive(
         (&reply_jump,),
         move |(target,)| {
@@ -119,11 +195,13 @@ pub fn build_chat() -> Element {
         .iter()
         .rev()
         .filter(|m| {
-            m.content.to_lowercase().contains(&needle)
+            (needle.is_empty()
+                || m.content
+                    .to_lowercase()
+                    .contains(&needle))
                 && (!*bookmarks_only.read()
                     || bookmarks.contains(&m.id))
         })
-        .cloned()
         .collect();
     #[cfg(all(
         feature = "desktop",
@@ -157,8 +235,10 @@ pub fn build_chat() -> Element {
             }
             div {
                 class: "header-title",
-                strong {
-                    "{title}"
+                button {
+                    class: "chat-title-edit", r#type: "button", title: "Редактировать чат", "aria-haspopup": "dialog",
+                    disabled: active.is_none(), onclick: move |_| state.write().chat_edit = active,
+                    strong { "{title}" }
                 }
                 small {
                     "{workspace}"
@@ -167,6 +247,18 @@ pub fn build_chat() -> Element {
             composer::metrics::ChatMetrics {}
             div {
                 class: "chat-header-actions",
+                if show_transfer {
+                    button { class: "plain-icon chat-header-action", title: "Перенести в проект", "aria-label": "Перенести в проект", "aria-haspopup": "dialog",
+                        onclick: move |_| state.write().chat_edit = active,
+                        icons::build_icon { name: "drive_file_move" }
+                    }
+                }
+                if show_workspace {
+                    button { class: "plain-icon chat-header-action", title: "Панель проекта", "aria-label": "Панель проекта", "aria-expanded": workspace_view,
+                        disabled: panel_locked, onclick: move |_| state.write().workspace_view = !workspace_view,
+                        icons::build_icon { name: "view_sidebar" }
+                    }
+                }
                 button {
                     id: "chat-search-toggle",
                     class: "plain-icon chat-header-action",
@@ -227,6 +319,13 @@ pub fn build_chat() -> Element {
                         role: "group",
                         "aria-label": "В этом чате",
                         span { class: "chat-menu-heading", "aria-hidden": "true", "В этом чате" }
+                        if active.is_some() {
+                            button { class: "popup-item", role: "menuitem", "aria-haspopup": "dialog",
+                                onclick: move |_| { popup.set(false); state.write().chat_edit = active; },
+                                icons::build_icon { name: "edit" }
+                                "Редактировать и перенести чат"
+                            }
+                        }
                         button {
                             class: "popup-item",
                             role: "menuitem",
@@ -377,6 +476,7 @@ pub fn build_chat() -> Element {
         }
         div {
             class: "chat-body",
+            crate::app::shared::components::reply_activity::ReplyTailEffects {}
             if *searching.read() && filtered.is_empty() && !busy {
                 div {
                     class: "empty search-empty",
@@ -416,10 +516,16 @@ pub fn build_chat() -> Element {
                 section {
                     class: "messages",
                     id: "chat-messages",
+                    tabindex: -1,
                     "aria-label": "Сообщения",
-                    if busy && active_request.is_none() && !streaming.is_empty() {
+                    onscroll: move |event| {
+                        // Bottom is zero in the column-reverse feed.
+                        let above_bottom = event.data().scroll_top() < -48.0;
+                        if *scrolled_up.peek() != above_bottom { scrolled_up.set(above_bottom); }
+                    },
+                    if busy && active_request.is_none() && has_stream_text {
                         crate::app::shared::components::reply_activity::build_reply_activity {
-                            text: streaming.clone(),
+                            text: streaming.clone(), request: None,
                         }
                     }
                     for item in filtered {
@@ -443,16 +549,33 @@ pub fn build_chat() -> Element {
                              }
                              if actions.get(&item.id).is_some_and(|actions| !actions.is_empty()) || active_request == Some(item.id) {
                                 crate::app::tasks::action_card::build_action_cards {
+                                    request_id: item.id,
                                     actions: actions.get(&item.id).cloned().unwrap_or_default(),
-                                     active: active_request == Some(item.id),
+                                    active: active_request == Some(item.id),
                                 }
                             }
-                            if stream_after == Some(item.id) && !streaming.is_empty() {
+                            if stream_after == Some(item.id) && has_stream_text {
                                 crate::app::shared::components::reply_activity::build_reply_activity {
-                                    text: streaming.clone(),
+                                    key: "{active_request:?}",
+                                    text: streaming.clone(), request: active.zip(active_request),
                                 }
                             }
                         }
+                    }
+                }
+                if *scrolled_up.read() {
+                    button {
+                        class: "chat-scroll-down button",
+                        title: "К последним сообщениям",
+                        onclick: move |_| {
+                            document::eval(r#"
+                                const list = document.getElementById('chat-messages');
+                                list?.focus({preventScroll:true});
+                                list?.scrollTo({top:0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'});
+                            "#);
+                        },
+                        icons::build_icon { name: "arrow_downward" }
+                        "Вниз"
                     }
                 }
             }

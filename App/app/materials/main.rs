@@ -17,21 +17,7 @@ pub fn build_materials() -> Element {
             let store = state::store(state)?;
             let items = crate::services::runtime::blocking(
                 move || {
-                    store.with(|db| {
-                        let mut files = Vec::new();
-                        for (id, _, _) in db.list_chats()? {
-                            for message in
-                                db.get_messages(id)?
-                            {
-                                files.extend(
-                                    message.attachments,
-                                );
-                            }
-                        }
-                        files.sort();
-                        files.dedup();
-                        Ok(files)
-                    })
+                    store.with(|db| Ok(db.list_materials()?))
                 },
             )
             .await?;

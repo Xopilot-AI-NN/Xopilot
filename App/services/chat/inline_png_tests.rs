@@ -83,6 +83,7 @@ async fn inline_png_image_only_json_response_survives_reopen_without_being_resen
         token.clone(),
         tx,
         true,
+        None,
     )
     .await?;
     server.await?;
@@ -143,6 +144,7 @@ async fn inline_png_sse_keeps_text_and_is_rejected_by_text_only_caller()
         CancellationToken::new(),
         tx,
         true,
+        None,
     )
     .await?;
     server.await?;

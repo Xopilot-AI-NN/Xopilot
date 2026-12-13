@@ -1,7 +1,7 @@
 // Файл: App/services/workspaces/workspaces.rs
 // Описание: Пространства с инструкциями, папкой и привязкой чатов.
 use super::db::{Store, read_json, write_json};
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 
@@ -177,11 +177,54 @@ pub(crate) fn assign_chat_in(
                     .any(|w| w.id == workspace_id),
             "Пространство удалено"
         );
-        state.chats.insert(
-            chat_id.to_string(),
-            workspace_id.into(),
-        );
+        if workspace_id == "all" {
+            state.chats.remove(&chat_id.to_string());
+        } else {
+            state.chats.insert(
+                chat_id.to_string(),
+                workspace_id.into(),
+            );
+        }
         Ok(())
+    })
+}
+
+pub(crate) enum Placement {
+    Ordinary,
+    Existing(String),
+    New(String),
+}
+
+/// Ограничивает смену названия и расположения одной транзакцией.
+pub(crate) fn edit_chat(
+    store: &Store,
+    chat: i64,
+    title: &str,
+    placement: Placement,
+) -> Result<Option<Workspace>> {
+    let title = title.trim();
+    ensure!(
+        !title.is_empty() && title.chars().count() <= 200,
+        "Введите название чата (до 200 символов)"
+    );
+    store.with(|db| {
+        db.rename_chat_with(chat, title, || {
+            let catalog = match placement {
+                Placement::Ordinary => assign_chat_in(db, chat, "all")?,
+                Placement::Existing(id) => assign_chat_in(db, chat, &id)?,
+                Placement::New(name) => {
+                    let name = name.trim();
+                    ensure!(!name.is_empty() && name.chars().count() <= 120, "Введите название пространства (до 120 символов)");
+                    update_workspaces(db, |catalog| {
+                        let id = uuid::Uuid::new_v4().to_string();
+                        catalog.chats.insert(chat.to_string(), id.clone());
+                        catalog.items.push(Workspace { id, name: name.into(), ..Workspace::default() });
+                        Ok(())
+                    })?
+                }
+            };
+            Ok::<_, anyhow::Error>(catalog.for_chat(chat).cloned())
+        })?.context("Чат уже удалён")
     })
 }
 
@@ -199,6 +242,66 @@ mod tests {
     use super::*;
     use advanced_xopilot::db::Database;
     use serde_json::json;
+
+    #[test]
+    fn title_and_placement_commit_together_and_detach_cleanly()
+     {
+        let store = Store::new(
+            Database::open(":memory:", "test-key").unwrap(),
+        );
+        let chat = store
+            .with(|db| Ok(db.create_chat("Before")?))
+            .unwrap();
+        assert!(
+            edit_chat(
+                &store,
+                chat,
+                "Should roll back",
+                Placement::Existing("missing".into())
+            )
+            .is_err()
+        );
+        let first = store
+            .with(|db| Ok(db.list_chats()?[0].1.clone()))
+            .unwrap();
+        assert_eq!(first, "Before");
+        let project = edit_chat(
+            &store,
+            chat,
+            "Moved",
+            Placement::New("Sample".into()),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            chat_workspace(&store, chat).unwrap(),
+            project
+        );
+        assert!(
+            edit_chat(
+                &store,
+                chat,
+                "Ordinary",
+                Placement::Ordinary
+            )
+            .unwrap()
+            .is_none()
+        );
+        assert!(
+            !list_workspaces(&store)
+                .unwrap()
+                .chats
+                .contains_key(&chat.to_string())
+        );
+        assert_eq!(
+            store
+                .with(|db| Ok(db.list_chats()?[0]
+                    .1
+                    .clone()))
+                .unwrap(),
+            "Ordinary"
+        );
+    }
 
     #[test]
     fn save_returns_the_committed_catalog_with_malformed_legacy_access()

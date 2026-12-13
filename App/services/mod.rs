@@ -34,6 +34,8 @@ pub mod task_history;
 pub mod api_chat;
 #[path = "chat/chat_store.rs"]
 pub mod chat_store;
+#[path = "chat/chat_title.rs"]
+pub mod chat_title;
 #[path = "chat/code_blocks.rs"]
 pub mod code_blocks;
 #[path = "chat/context_compaction.rs"]

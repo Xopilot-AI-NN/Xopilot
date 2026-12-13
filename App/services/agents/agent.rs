@@ -26,6 +26,8 @@ pub struct Settings {
     /// Ручное число проверок; без явного выбора решает координатор агента.
     #[serde(rename = "thinking")]
     pub verification: Option<super::agent_modes::Depth>,
+    pub reasoning_effort:
+        Option<super::api_chat::reasoning::Effort>,
     #[serde(skip)]
     pub read_only: bool,
     #[serde(skip)]
@@ -40,6 +42,7 @@ impl Default for Settings {
             max_steps: 12,
             depth: Default::default(),
             verification: None,
+            reasoning_effort: None,
             read_only: false,
             verify_canvas_count: false,
         }
@@ -99,6 +102,7 @@ pub struct Control {
     pause: watch::Sender<bool>,
     inbox: Arc<Mutex<Inbox>>,
     model_step_ids: Arc<std::sync::atomic::AtomicUsize>,
+    metrics: Option<generation::metrics::Accumulator>,
     /// Токены специалистов команды: интерфейс может остановить одного,
     /// не обрывая остальных и координатора.
     specialists: Arc<
@@ -117,11 +121,16 @@ impl Default for Control {
             pause: watch::channel(false).0,
             inbox: Default::default(),
             model_step_ids: Default::default(),
+            metrics: None,
             specialists: Default::default(),
         }
     }
 }
 impl Control {
+    pub(crate) fn measured(metrics: generation::metrics::Accumulator) -> Self {
+        Self { metrics: Some(metrics), ..Self::default() }
+    }
+
     /// Возвращает текущий флаг паузы задачи.
     pub fn paused(&self) -> bool {
         *self.pause.borrow()
@@ -433,6 +442,12 @@ const TOOL_CATALOG: &[(&str, &str, ToolScope, &str)] = {
             "Find recent conversations other than the current one when relevant to the request.",
         ),
         (
+            "rename_chat",
+            "{title}",
+            Read,
+            "Rename the current chat when the user asks to change, set, write, or generate a chat title. Pass a concise 2-5 word title (or the exact requested title).",
+        ),
+        (
             "search_chats",
             "{query}",
             Read,
@@ -563,6 +578,10 @@ pub struct ContextData {
     pub events: mpsc::UnboundedSender<Event>,
 }
 impl ContextData {
+    pub(super) fn metrics(&self) -> Option<&generation::metrics::Accumulator> {
+        self.control.metrics.as_ref()
+    }
+
     pub(super) async fn model_step<T>(
         &self,
         token: &CancellationToken,
@@ -577,6 +596,7 @@ impl ContextData {
         let started = std::time::Instant::now();
         let _ = events.send(Event::ModelStarted { id });
         let result = generation::ReasoningSummary::scope(
+            self.settings.reasoning_effort,
             move |text| {
                 let _ = events.send(Event::ModelSummary {
                     id,
@@ -733,11 +753,12 @@ pub async fn run(
         let answer = context
             .model_step(
                 &token,
-                generation::reply(
+                generation::reply_measured(
                     config.clone(),
                     messages.clone(),
                     token.clone(),
                     internal,
+                    context.metrics(),
                 ),
             )
             .await;
@@ -990,6 +1011,7 @@ pub async fn run(
                         &goal,
                         &receipts,
                         "Остановил повторяющиеся действия.",
+                        &context,
                         token,
                         updates,
                         verify_canvas_count,
@@ -1020,6 +1042,7 @@ pub async fn run(
         &goal,
         &receipts,
         "Достигнут лимит шагов агента. Ниже — фактические результаты.",
+        &context,
         token,
         updates,
         verify_canvas_count,
@@ -1032,6 +1055,7 @@ async fn summarize(
     goal: &str,
     receipts: &[Value],
     reason: &str,
+    context: &ContextData,
     token: CancellationToken,
     updates: mpsc::UnboundedSender<String>,
     verify_canvas_count: bool,
@@ -1077,7 +1101,16 @@ async fn summarize(
     } else {
         summary_prompt.to_owned()
     };
-    let response=generation::reply(config,vec![json!({"role":"system","content":summary_prompt}),json!({"role":"user","content":format!("User task: {goal}\nStop reason: {reason}\nVerified tool records:\n{records}")})],token,internal).await;
+    let response = context.model_step(
+        &token,
+        generation::reply_measured(
+            config,
+            vec![json!({"role":"system","content":summary_prompt}),json!({"role":"user","content":format!("User task: {goal}\nStop reason: {reason}\nVerified tool records:\n{records}")})],
+            token.clone(),
+            internal,
+            context.metrics(),
+        ),
+    ).await;
     let _ = drain.await;
     let answer = format!("{reason}\n\n{}", response?);
     let _ = updates.send(answer.clone());
@@ -1483,6 +1516,13 @@ async fn execute(
                 false,
             )?;
             Ok(json!({"saved":true}))
+        }
+        "rename_chat" => {
+            let raw = string(arguments, "title")?;
+            let title = crate::services::chat_title::normalize_title(&raw);
+            ensure!(!title.is_empty(), "Название чата не должно быть пустым");
+            context.store.with(|db| Ok(db.rename_chat(context.chat, &title)?))?;
+            Ok(json!({"ok": true, "title": title}))
         }
         "list_recent_chats" => context.store.with(|db| {
             Ok(json!(
@@ -2369,6 +2409,7 @@ impl Control {
             pause: self.pause.clone(),
             inbox: Default::default(),
             model_step_ids: self.model_step_ids.clone(),
+            metrics: self.metrics.clone(),
             specialists: Default::default(),
         }
     }
@@ -2602,14 +2643,16 @@ pub(crate) async fn chat_reply(
                     token.clone(),
                     stream,
                     true,
+                    context.metrics(),
                 )
                 .await
             }
-            _ => super::generation::reply(
+            _ => super::generation::reply_measured(
                 config.clone(),
                 messages.clone(),
                 token.clone(),
                 stream,
+                context.metrics(),
             )
             .await
             .map(Into::into),

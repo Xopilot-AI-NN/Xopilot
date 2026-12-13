@@ -79,12 +79,13 @@ pub fn build_team_card(team: TeamState) -> Element {
     if team.members.is_empty() {
         return rsx! {};
     }
-    let active_run = !team.done && state.read().busy;
+    let busy = use_memo(move || state.read().busy);
+    let active_run = !team.done && busy();
     let subtitle = coordinator_subtitle(&team);
     let counts = count_summary(&team);
     let details_open = *expanded.read();
     rsx! {
-        style { {include_str!("team_card.css")} }
+
         section {
             class: "team-card",
             role: "status",
@@ -96,32 +97,20 @@ pub fn build_team_card(team: TeamState) -> Element {
                     }
                     strong { "Адаптивный агент" }
                     span { class: "team-card-subtitle", "{subtitle}" }
+                    span { class: "team-card-meta", "· {counts}" }
                 }
-            }
-            div { class: "team-card-members",
-                for (index, member) in team.members.iter().enumerate() {
-                    div {
-                        key: "{index}",
-                        class: "team-member-row",
-                        "data-state": member.state.clone(),
-                        span { class: "team-member-marker", "{state_marker(&member.state)}" }
-                        span { class: "team-member-role", "{member.role}" }
-                        span { class: "team-member-status", "{state_label(&member.state)}" }
-                    }
-                }
-            }
-            div { class: "team-card-footer",
-                span { class: "team-card-meta", "{counts}" }
                 div { class: "team-card-actions",
                     button {
                         class: "team-card-stop",
+                        r#type: "button",
                         "aria-expanded": details_open,
                         onclick: move |_| expanded.toggle(),
                         if details_open { "Скрыть" } else { "Подробнее" }
                     }
                     if active_run {
                         button {
-                            class: "team-card-stop",
+                            class: "team-card-stop team-card-stop-danger",
+                            r#type: "button",
                             onclick: move |_| {
                                 let app = state.read();
                                 if let Some(control) = app.agent_control.as_ref() {
@@ -143,23 +132,32 @@ pub fn build_team_card(team: TeamState) -> Element {
                             key: "detail-{index}",
                             class: "team-member-detail",
                             div { class: "team-member-detail-head",
-                                strong { "{member.role}" }
-                                if active_run && member.state == "running" {
-                                    button {
-                                        class: "team-card-stop",
-                                        onclick: move |_| {
-                                            if let Some(control) = state.read().agent_control.as_ref() {
-                                                control.cancel_specialist(index);
-                                            }
-                                        },
-                                        "Остановить"
+                                div { class: "team-member-row", "data-state": member.state.clone(),
+                                    span { class: "team-member-marker", "{state_marker(&member.state)}" }
+                                    strong { class: "team-member-role", "{member.role}" }
+                                }
+                                div { class: "team-member-head-actions",
+                                    span {
+                                        class: "team-member-status-pill",
+                                        "data-state": member.state.clone(),
+                                        "{state_label(&member.state)}"
                                     }
-                                } else {
-                                    span { class: "team-card-meta", "{state_label(&member.state)}" }
+                                    if active_run && member.state == "running" {
+                                        button {
+                                            class: "team-card-stop team-card-stop-danger",
+                                            r#type: "button",
+                                            onclick: move |_| {
+                                                if let Some(control) = state.read().agent_control.as_ref() {
+                                                    control.cancel_specialist(index);
+                                                }
+                                            },
+                                            "Остановить"
+                                        }
+                                    }
                                 }
                             }
                             if !member.task.trim().is_empty() {
-                                p { "{member.task}" }
+                                p { class: "team-member-task", "{member.task}" }
                             }
                             if !member.detail.trim().is_empty() {
                                 p { class: "team-member-result", "{member_status_text(member)}" }

@@ -193,6 +193,14 @@ const server = http.createServer(async (request, response) => {
     }
     if (latest.startsWith('Исправь блок кода Xopilot №')) { jsonReply('Предлагаю:\n\n```rhai\nprint(99);\n```'); return; }
     if(await replySeries.mock(system,message.messages,jsonReply,response))return;
+    if(process.env.XOPILOT_ADAPTIVE_AGENT_ONLY && system.includes('You coordinate a team')) {
+        await wait(450);
+        jsonReply(JSON.stringify({specialists:[
+            {role:'Архитектор',task:'Проверить документы',depends_on:[]},
+            {role:'Аналитик',task:'Сверить список документов',depends_on:[0]},
+        ],verification_rounds:0}));
+        return;
+    }
     if(system.includes('Give a short public work plan')){await wait(120);jsonReply('Проверю данные, составлю план и сверю результат.');return;}
     if(system.includes('research specialist')){
         const read=message.messages.some(m=>m.role==='assistant'&&String(m.content).includes('list_canvases'));
@@ -616,9 +624,14 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
             await input('#chat-prompt', 'Новый черновик');
             await check('Черновик меняет оценку контекста, а не последний usage', "const sections=document.querySelectorAll('.chat-metric-section');return sections[1].textContent.includes('Вход: 160') && sections[0].textContent.includes('Чат и черновик: ≈');");
             await evaluate("document.querySelector('.chat-generation-metrics summary').click();return true;");
+            await click('Мышление');
+            await check('Для неизвестного провайдера нет имитации режима мышления', "const menu=document.querySelector('#reasoning-menu');return menu?.textContent.includes('ручной режим недоступен')&&!menu.querySelector('button[aria-pressed]');");
+            await evaluate("setTimeout(()=>document.querySelector('#reasoning-trigger').click(),0);return true;");
+            await until("return !document.querySelector('#reasoning-menu');", 'Меню мышления не закрылось');
+            const reasoningTitle = await evaluate("return document.querySelector('#reasoning-trigger').title;");
             await check('Проверки ответа доступны в строке ввода', "return !!document.querySelector('.composer-tools #verification-trigger');");
             await click('Проверки ответа'); await click('3 прохода');
-            await check('На кнопке указано количество проверок', "return document.querySelector('#verification-trigger').title==='Проверки ответа: 3 прохода';");
+            await check('Число проверок меняется независимо от мышления', `return document.querySelector('#verification-trigger').title==='Проверки ответа: 3 прохода' && document.querySelector('#reasoning-trigger').title===${JSON.stringify(reasoningTitle)};`);
             await input('#chat-prompt', 'Проверка карточки размышления'); await click('Отправить сообщение');
             await until("return !!document.querySelector('.work-service-step[data-tool=work_step_v1][data-state=running]');", 'Проход проверки не начался');
             await until("return document.querySelectorAll('.work-service-step[data-tool=work_step_v1][data-state=completed] p').length===3 && !document.querySelector('button[title=\"Остановить ответ\"]');", 'Проверки не завершились', 20000);
@@ -630,7 +643,7 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
         } else if (process.env.XOPILOT_PC_ONLY) {
             await require('./ui/pc_access.cjs')({root,click,input,check,until,requests,start,stop,resize:windowId ? resize : null,wait,screenshot});
         } else if (process.env.XOPILOT_ADAPTIVE_AGENT_ONLY) {
-            await require('./ui/agent_modes.cjs')({click,input,check,until,screenshot,start,stop,resize:windowId ? resize : null,wait,screenshot});
+            await require('./ui/agent_modes.cjs')({evaluate,click,input,check,until,screenshot,start,stop,resize:windowId ? resize : null,wait,screenshot});
         } else {
             await require('./check-ui-features.cjs').agentActivity({root,evaluate,wait,click,input,close,check,until,screenshot});
         }

@@ -8,6 +8,7 @@ use crate::{
             ApiConfig, generated_images,
             image_generation::{self, compatible},
         },
+        db::Store,
         drafts::Draft,
         runtime,
     },
@@ -76,7 +77,11 @@ pub(super) fn ImageControls(
         return rsx! {};
     };
     let app = state.read();
-    let disabled = app.busy
+    let busy = app
+        .active
+        .is_some_and(|chat| app.is_chat_busy(chat));
+    let disabled = busy
+        || app.changing_chat
         || app.uploading
         || app.live_active
         || app.workspace_locked()
@@ -91,7 +96,7 @@ pub(super) fn ImageControls(
                 "Цель генерации: {endpoint} · модель {model.model}. Отправляется только описание."
             }
         }
-        if app.busy {
+        if busy {
             brand::build_brand_button {
                 icon: "stop", label: "Остановить генерацию", role: "danger",
                 onclick: move |_| state::cancel(state),
@@ -101,7 +106,7 @@ pub(super) fn ImageControls(
                 class: "button primary", disabled,
                 onclick: move |_| {
                     let model = model.clone();
-                    spawn(async move { state::report(state, submit(state, model).await); });
+                    dioxus::core::spawn_forever(async move { state::report(state, submit(state, model).await); });
                 },
                 "Создать изображение"
             }
@@ -111,16 +116,29 @@ pub(super) fn ImageControls(
 
 struct InFlight {
     state: Signal<AppState>,
+    chat: i64,
+    store: Store,
     token: CancellationToken,
+}
+
+fn same_store(app: &AppState, store: &Store) -> bool {
+    app.store
+        .as_ref()
+        .is_some_and(|active| active.same_database(store))
 }
 
 impl Drop for InFlight {
     fn drop(&mut self) {
         self.token.cancel();
-        if let Ok(mut app) = self.state.try_write() {
-            app.busy = false;
-            app.cancelled = None;
-            app.streaming.clear();
+        if let Ok(mut app) = self.state.try_write()
+            && same_store(&app, &self.store)
+        {
+            app.with_run_mut(self.chat, |run| {
+                *run.busy = false;
+                *run.cancelled = None;
+                run.streaming.clear();
+            });
+            app.cleanup_run(self.chat);
         }
     }
 }
@@ -144,12 +162,14 @@ async fn submit(
     let store = state::store(state)?;
     let (chat, prompt) = {
         let app = state.peek();
+        let chat = app.active.context("Чат не выбран")?;
         ensure!(
-            !app.busy
+            !app.is_chat_busy(chat)
+                && !app.changing_chat
                 && !app.uploading
                 && !app.live_active
                 && !app.workspace_locked()
-                && app.message_queue.is_empty(),
+                && app.is_chat_queue_empty(chat),
             "Дождитесь завершения текущей операции"
         );
         ensure!(
@@ -158,10 +178,7 @@ async fn submit(
             "Для генерации оставьте только текст: вложения и ответы на сообщения не отправляются"
         );
         image_generation::validate_prompt(&app.draft.text)?;
-        (
-            app.active.context("Чат не выбран")?,
-            app.draft.text.trim().to_owned(),
-        )
+        (chat, app.draft.text.trim().to_owned())
     };
     let route = route_for_target(&state.peek(), &expected)?;
     if let Route::OpenAi(config) = &route {
@@ -173,15 +190,19 @@ async fn submit(
     let token = CancellationToken::new();
     let _operation = InFlight {
         state,
+        chat,
+        store: store.clone(),
         token: token.clone(),
     };
     {
         let mut app = state.write();
-        app.busy = true;
-        app.cancelled = Some(token.clone());
+        app.with_run_mut(chat, |run| {
+            *run.busy = true;
+            *run.cancelled = Some(token.clone());
+            run.streaming.clear();
+        });
         app.error = None;
         app.last_generation = None;
-        app.streaming.clear();
     }
     // Record the user's intent without enqueuing a text or agent request.
     let request = store.with(|db| {
@@ -198,9 +219,11 @@ async fn submit(
     let request_id = request.id;
     {
         let mut app = state.write();
-        app.append_visible(request);
+        app.append_visible_for(chat, request);
         app.draft = Draft::default();
-        app.streaming = "Создаём изображение…".into();
+        app.with_run_mut(chat, |run| {
+            *run.streaming = "Создаём изображение…".into()
+        });
     }
     let started = std::time::Instant::now();
     let worker_token = token.clone();
@@ -247,13 +270,10 @@ async fn submit(
     }
     let message = result?;
     let mut app = state.write();
-    if app.active == Some(chat)
-        && app.store.as_ref().is_some_and(|active| {
-            active.same_database(&store)
-        })
-    {
-        app.append_visible(message);
-        app.streaming.clear();
+    if same_store(&app, &store) {
+        app.append_visible_for(chat, message);
+        app.note_background_reply(chat);
+        app.with_run_mut(chat, |run| run.streaming.clear());
     }
     Ok(())
 }

@@ -163,9 +163,12 @@ fn CodeCard(
     let error_line = output_matches
         .then(|| outcome.as_ref()?.output.line)
         .flatten();
-    let proposal = {
-        let value = state.read();
-        value
+    let proposal =
+        use_memo(use_reactive(
+            (&message, &index, &block.language),
+            move |(message, index, proposal_language)| {
+                let value = state.read();
+                value
             .messages
             .iter()
             .rev()
@@ -187,11 +190,12 @@ fn CodeCard(
                 code_blocks::blocks(&reply.content)
                     .into_iter()
                     .find(|code| {
-                        code.language == block.language
+                        code.language == proposal_language
                     })
                     .map(|code| code.original)
             })
-    };
+            },
+        ))();
     let start = EventHandler::new({
         let identity = identity.clone();
         let original = block.original.clone();

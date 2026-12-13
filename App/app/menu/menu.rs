@@ -1,6 +1,7 @@
 // Файл: App/app/menu/menu.rs
 // Описание: Rail 76px и выезжающая панель 280px с общей палитрой приложения.
 use crate::app::{
+    chat::chats::ChatActivity,
     menu::buttons::brand,
     shared::icons,
     state::{self, AppState, Screen},
@@ -38,12 +39,15 @@ const TOP: &[(&str, &str, &str, Screen)] = &[
 #[component]
 pub fn build_menu() -> Element {
     let mut state = use_context::<Signal<AppState>>();
-    let busy = state.read().busy;
-    let open = state.read().sidebar;
+    let (open, changing_chat) = use_memo(move || {
+        let app = state.read();
+        (app.sidebar, app.changing_chat)
+    })();
     rsx! {
         aside {
             class: if open { "navigation-rail rail-hidden" } else { "navigation-rail" },
             "aria-label": "Главное меню",
+            inert: if open { Some("") } else { None },
             div {
                 class: "rail-group",
                 brand::build_brand_button {
@@ -55,9 +59,10 @@ pub fn build_menu() -> Element {
                 brand::build_brand_button {
                     icon: "add_comment",
                     label: "Новый чат",
+                    shortcut: "Ctrl+N",
                     role: "create",
                     size: 50,
-                    disabled: busy,
+                    disabled: changing_chat,
                     onclick: move |_| {
                         spawn(async move {
                             let result = state::new_chat(state).await;
@@ -70,6 +75,7 @@ pub fn build_menu() -> Element {
                         icon,
                         label,
                         role,
+                        shortcut: (screen == Screen::Chats).then_some("Ctrl+K"),
                         size: 50,
                         onclick: move |_| state::navigate(state, screen),
                     }
@@ -98,30 +104,82 @@ pub fn build_menu() -> Element {
 #[component]
 pub fn build_menu_overlay() -> Element {
     let mut state = use_context::<Signal<AppState>>();
+    use_future(move || async move {
+        let mut shortcuts = document::eval(
+            r#"
+            window.xopilotShortcuts?.abort();
+            const controller = new AbortController();
+            window.xopilotShortcuts = controller;
+            document.addEventListener('keydown', event => {
+                if (event.isComposing || event.defaultPrevented || !document.querySelector('.app[data-ready="true"] .layout')) return;
+                const key = event.key.toLowerCase();
+                // code also recognizes Ctrl+N / Ctrl+K on non-Latin layouts.
+                if (event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey) {
+                    const action = key === 'n' || event.code === 'KeyN' ? 'new' : key === 'k' || event.code === 'KeyK' ? 'search' : null;
+                    if (action) {
+                        event.preventDefault();
+                        if (!event.repeat && !document.querySelector('.chat-edit-dialog')) dioxus.send(action);
+                    }
+                } else if (key === 'escape' && !event.repeat && !event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey
+                    && !document.querySelector('[aria-modal="true"], .floating-menu, [data-mentions-open]')) {
+                    dioxus.send('cancel');
+                }
+            }, {signal: controller.signal});
+            await new Promise(() => {});
+        "#,
+        );
+        while let Ok(action) =
+            shortcuts.recv::<String>().await
+        {
+            match action.as_str() {
+                "new" => {
+                    if !state.peek().changing_chat {
+                        spawn(async move {
+                            state::report(
+                                state,
+                                state::new_chat(state)
+                                    .await,
+                            );
+                        });
+                    }
+                }
+                "search" => {
+                    state::navigate(state, Screen::Chats);
+                    document::eval(
+                        r#"
+                        await new Promise(requestAnimationFrame);
+                        await new Promise(requestAnimationFrame);
+                        const field = document.getElementById('all-chats-search');
+                        if (field && field.closest('[aria-modal="true"]') === [...document.querySelectorAll('[aria-modal="true"]')].pop()) {
+                            field.focus({preventScroll:true});
+                        }
+                    "#,
+                    );
+                }
+                "cancel" => state::cancel(state),
+                _ => {}
+            }
+        }
+    });
     #[cfg(target_os = "android")]
     let webview = {
         use dioxus::mobile::wry::WebViewExtAndroid;
         dioxus::mobile::use_window().webview.handle()
     };
-    let mut query = use_signal(String::new);
-    let value = state.read();
-    let chats = value.chats.clone();
-    let active = value.active;
-    let open = value.sidebar;
-    let busy = value.busy;
-    drop(value);
+    let open = use_memo(move || state.read().sidebar)();
+    let changing_chat =
+        use_memo(move || state.read().changing_chat)();
     use_effect(use_reactive((&open,), move |(open,)| {
         if open {
             #[cfg(target_os = "android")]
             {
-                // Убираем фокус с черновика до переноса фокуса в меню.
-                document::eval(concat!(
-                    "document.activeElement?.blur?.();\n",
-                    include_str!(
-                        "../shared/dialog_focus.js"
-                    ),
-                ));
-                crate::app::shared::android_drawer::hide_keyboard(webview);
+                spawn(async move {
+                    // Don't resize the WebView for the IME while the drawer is moving.
+                    let focused = document::eval(include_str!("../shared/dialog_focus.js")).await;
+                    if focused.ok().and_then(|value| value.as_bool()) == Some(true) && state.peek().sidebar {
+                        crate::app::shared::android_drawer::hide_keyboard(webview);
+                    }
+                });
             }
             #[cfg(not(target_os = "android"))]
             document::eval(include_str!(
@@ -141,11 +199,15 @@ pub fn build_menu_overlay() -> Element {
             );
             #[cfg(not(target_os = "android"))]
             document::eval(
-                "document.getElementById('chat-prompt')?.focus({preventScroll:true});",
+                r#"
+                await new Promise(requestAnimationFrame);
+                if (!document.querySelector('[aria-modal="true"]')) {
+                    document.getElementById('chat-prompt')?.focus({preventScroll:true});
+                }
+            "#,
             );
         }
     }));
-    let needle = query.read().to_lowercase();
     rsx! {
         // HTML inert — булев атрибут: даже inert="false" блокирует клики.
         // При открытии удаляем атрибут целиком, а не меняем его строковое значение.
@@ -174,7 +236,7 @@ pub fn build_menu_overlay() -> Element {
                     class: "drawer-navigation",
                     button {
                         class: "drawer-item",
-                        disabled: busy,
+                        disabled: changing_chat,
                         onclick: move |_| {
                             spawn(async move {
                                 let result = state::new_chat(state).await;
@@ -213,52 +275,7 @@ pub fn build_menu_overlay() -> Element {
                         }
                     }
                 }
-                div {
-                    class: "drawer-history",
-                    h3 {
-                        "Ваши чаты"
-                    }
-                    label {
-                        class: "outlined-search",
-                        icons::build_icon {
-                            name: "search",
-                        }
-                        input {
-                            placeholder: "Найти чат",
-                            "aria-label": "Найти чат",
-                            value: "{query}",
-                            oninput: move |e| query.set(e.value()),
-                        }
-                    }
-                    div {
-                        class: "recent-chats",
-                        for chat in chats.into_iter().filter(|chat| chat.title.to_lowercase().contains(&needle)) {
-                            button {
-                                key: "{chat.id}",
-                                class: if active == Some(chat.id) { "recent-chat active" } else { "recent-chat" },
-                                disabled: busy,
-                                onclick: move |_| {
-                                    spawn(async move {
-                                        let result = state::switch_chat(state, chat.id).await;
-                                        state::report(state, result);
-                                    });
-                                },
-                                icons::build_icon {
-                                    name: "chat_bubble_outline",
-                                }
-                                span {
-                                    class: "recent-chat-copy",
-                                    strong {
-                                        "{chat.title}"
-                                    }
-                                    small {
-                                        "Обычный чат · сообщений: {chat.count}"
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+                DrawerHistory {}
                 nav {
                     class: "drawer-navigation drawer-bottom",
                     for (icon, label, screen) in [
@@ -278,6 +295,68 @@ pub fn build_menu_overlay() -> Element {
                             span {
                                 "{label}"
                             }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn DrawerHistory() -> Element {
+    let state = use_context::<Signal<AppState>>();
+    let mut query = use_signal(String::new);
+    let rows = use_memo(move || {
+        let app = state.read();
+        let needle = query.read().to_lowercase();
+        app.chats
+            .iter()
+            .filter(|chat| {
+                chat.title.to_lowercase().contains(&needle)
+            })
+            .map(|chat| {
+                (
+                    chat.clone(),
+                    app.active == Some(chat.id),
+                    app.is_chat_busy(chat.id),
+                    app.unread_chats.contains(&chat.id),
+                )
+            })
+            .collect::<Vec<_>>()
+    });
+    let changing_chat =
+        use_memo(move || state.read().changing_chat)();
+    rsx! {
+        div { class: "drawer-history",
+            h3 { "Ваши чаты" }
+            label { class: "outlined-search",
+                icons::build_icon { name: "search" }
+                input {
+                    id: "drawer-chat-search",
+                    placeholder: "Найти чат",
+                    "aria-label": "Найти чат",
+                    value: "{query}",
+                    oninput: move |e| query.set(e.value()),
+                }
+            }
+            div { class: "recent-chats",
+                for (chat, active, busy, unread) in rows() {
+                    button {
+                        key: "{chat.id}",
+                        class: if active { "recent-chat active" } else { "recent-chat" },
+                        disabled: changing_chat,
+                        onclick: move |_| {
+                            spawn(async move {
+                                let result = state::switch_chat(state, chat.id).await;
+                                state::report(state, result);
+                            });
+                        },
+                        icons::build_icon { name: "chat_bubble_outline" }
+                        span { class: "recent-chat-copy",
+                            strong { "{chat.title}" }
+                            small { "Обычный чат · сообщений: {chat.count}" }
+                            ChatActivity { busy, unread }
                         }
                     }
                 }

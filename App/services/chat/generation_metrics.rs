@@ -1,5 +1,8 @@
 use serde_json::Value;
-use std::{cell::Cell, future::Future, time::Duration};
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 #[derive(Clone, Copy, Debug)]
 pub enum ContextTokens {
@@ -124,45 +127,30 @@ impl Totals {
     }
 }
 
-tokio::task_local! {
-    static LAST_PASS: Cell<Option<Metrics>>;
-    static TOTALS: Cell<Totals>;
-}
+/// Cloned into child tasks of one request; unrelated requests own separate accumulators.
+#[derive(Clone, Default)]
+pub(crate) struct Accumulator(
+    Arc<Mutex<(Option<Metrics>, Totals)>>,
+);
 
-// Only the chat request owns this slot; other tasks (voice, Live, etc.) cannot overwrite it.
-pub async fn measure<T>(
-    request: impl Future<Output = T>,
-) -> (T, Option<Metrics>, Totals) {
-    LAST_PASS
-        .scope(
-            Cell::new(None),
-            TOTALS.scope(
-                Cell::new(Totals::default()),
-                async {
-                    let result = request.await;
-                    (
-                        result,
-                        LAST_PASS.with(Cell::get),
-                        TOTALS.with(Cell::get),
-                    )
-                },
-            ),
-        )
-        .await
-}
+impl Accumulator {
+    pub(crate) fn snapshot(
+        &self,
+    ) -> (Option<Metrics>, Totals) {
+        *self
+            .0
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+    }
 
-pub(crate) fn enabled() -> bool {
-    LAST_PASS.try_with(|_| ()).is_ok()
-}
-
-pub(crate) fn record(metrics: Metrics) {
-    let _ =
-        LAST_PASS.try_with(|slot| slot.set(Some(metrics)));
-    let _ = TOTALS.try_with(|slot| {
-        let mut totals = slot.get();
-        totals.accumulate(&metrics);
-        slot.set(totals);
-    });
+    pub(crate) fn record(&self, metrics: Metrics) {
+        let mut state = self
+            .0
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        state.0 = Some(metrics);
+        state.1.accumulate(&metrics);
+    }
 }
 
 pub fn estimate_text(text: &str) -> u64 {
@@ -170,12 +158,23 @@ pub fn estimate_text(text: &str) -> u64 {
     (text.len() as u64).div_ceil(4)
 }
 
-pub(crate) fn estimate_input(messages: &[Value]) -> u64 {
-    messages
+pub(crate) fn estimate_input(
+    messages: &[Value],
+    tools: &[Value],
+) -> u64 {
+    let schemas = if tools.is_empty() {
+        0
+    } else {
+        estimate_text(
+            &serde_json::json!({"tools": tools})
+                .to_string(),
+        )
+    };
+    schemas + messages
         .iter()
         .map(|message| {
             let content = &message["content"];
-            if let Some(text) = content.as_str() {
+            let text = if let Some(text) = content.as_str() {
                 estimate_text(text)
             } else {
                 content
@@ -189,9 +188,14 @@ pub(crate) fn estimate_input(messages: &[Value]) -> u64 {
                     })
                     .map(estimate_text)
                     .sum()
-            }
+            };
+            let calls = message["tool_calls"].as_array()
+                .filter(|calls| !calls.is_empty())
+                .map_or(0, |calls| estimate_text(&serde_json::json!({"tool_calls": calls}).to_string()));
+            let call_id = message["tool_call_id"].as_str().map_or(0, estimate_text);
+            text + calls + call_id
         })
-        .sum()
+        .sum::<u64>()
 }
 
 #[cfg(test)]
@@ -209,7 +213,7 @@ mod tests {
                 {"type":"input_audio", "input_audio":{"data":"abcde"}},
             ]}),
         ];
-        assert_eq!(estimate_input(&messages), 3);
+        assert_eq!(estimate_input(&messages, &[]), 3);
     }
 
     #[test]
@@ -236,8 +240,29 @@ mod tests {
         assert!(!totals.exact_input);
     }
 
+    #[test]
+    fn estimates_tool_messages_and_schemas_without_text() {
+        let messages = [
+            json!({"tool_calls":[{"id":"call_1","function":{"name":"search","arguments":"{}"}}]}),
+            json!({"tool_call_id":"call_1"}),
+        ];
+        let tools = [
+            json!({"type":"function","function":{"name":"search","parameters":{"type":"object"}}}),
+        ];
+        assert!(estimate_input(&messages[..1], &[]) > 0);
+        assert_eq!(
+            estimate_input(&messages[1..], &[]),
+            estimate_text("call_1")
+        );
+        assert!(
+            estimate_input(&messages, &tools)
+                > estimate_input(&messages, &[])
+        );
+    }
+
     #[tokio::test]
-    async fn measures_only_the_last_pass_of_this_task() {
+    async fn includes_child_tasks_but_keeps_requests_separate()
+     {
         let make = |count| Metrics {
             context: ContextTokens::Input(count),
             limit: None,
@@ -246,30 +271,36 @@ mod tests {
             elapsed: None,
             input_rate: None,
         };
-        let (_, metrics, totals) = measure(async {
-            record(make(1));
-            record(make(2));
-            tokio::spawn(async move { record(make(3)) })
-                .await
-                .unwrap();
+        let accumulator = Accumulator::default();
+        let other = Accumulator::default();
+        accumulator.record(make(1));
+        accumulator.record(make(2));
+        let child = accumulator.clone();
+        let unrelated = other.clone();
+        tokio::spawn(async move {
+            child.record(make(3));
+            unrelated.record(make(99));
         })
-        .await;
+        .await
+        .unwrap();
+        let (metrics, totals) = accumulator.snapshot();
         assert!(matches!(
             metrics.unwrap().context,
-            ContextTokens::Input(2)
+            ContextTokens::Input(3)
         ));
-        // Записи этой задачи суммируются; запись из другой задачи не попадает никуда.
-        assert_eq!(totals.input, 3);
-        assert_eq!(totals.calls, 2);
+        assert_eq!(totals.input, 6);
+        assert_eq!(totals.calls, 3);
         assert!(totals.present);
         assert!(totals.exact());
-        let (_, metrics, totals) = measure(async {}).await;
+        assert_eq!(other.snapshot().1.input, 99);
+        let (metrics, totals) =
+            Accumulator::default().snapshot();
         assert!(metrics.is_none());
         assert_eq!(totals, Totals::default());
     }
 
-    #[tokio::test]
-    async fn totals_accumulate_across_model_calls() {
+    #[test]
+    fn totals_accumulate_across_model_calls() {
         let make = |input: u64,
                     output: u64,
                     exact: bool| {
@@ -289,11 +320,10 @@ mod tests {
                 input_rate: None,
             }
         };
-        let (_, metrics, totals) = measure(async {
-            record(make(100, 20, true));
-            record(make(50, 10, false));
-        })
-        .await;
+        let accumulator = Accumulator::default();
+        accumulator.record(make(100, 20, true));
+        accumulator.record(make(50, 10, false));
+        let (metrics, totals) = accumulator.snapshot();
         // Последний вызов — второй, сумма — по обоим.
         assert!(matches!(
             metrics.unwrap().context,
@@ -310,8 +340,8 @@ mod tests {
         assert!(totals.present);
     }
 
-    #[tokio::test]
-    async fn totals_keep_exact_only_when_every_contribution_is_exact()
+    #[test]
+    fn totals_keep_exact_only_when_every_contribution_is_exact()
      {
         let make = |exact: bool| Metrics {
             context: if exact {
@@ -325,15 +355,11 @@ mod tests {
             elapsed: Some(Duration::from_secs(1)),
             input_rate: None,
         };
-        let (_, _, totals) =
-            measure(async { record(make(true)) }).await;
-        assert!(totals.exact());
-        let (_, _, totals) = measure(async {
-            record(make(true));
-            record(make(false));
-        })
-        .await;
-        assert!(!totals.exact());
+        let accumulator = Accumulator::default();
+        accumulator.record(make(true));
+        assert!(accumulator.snapshot().1.exact());
+        accumulator.record(make(false));
+        assert!(!accumulator.snapshot().1.exact());
     }
 
     #[test]

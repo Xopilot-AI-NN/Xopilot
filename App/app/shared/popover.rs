@@ -35,6 +35,7 @@ pub fn build_popover(
     rsx! {
         button {
             class: "floating-scrim",
+            r#type: "button",
             "aria-label": "Закрыть выпадающее меню",
             tabindex: -1,
             onclick: move |_| onclose.call(()),

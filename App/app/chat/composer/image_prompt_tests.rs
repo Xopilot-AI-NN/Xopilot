@@ -160,6 +160,94 @@ fn a_stale_compatible_button_cannot_send_to_another_host_or_to_openai()
     assert!(route_for_target(&app, &custom).is_err());
 }
 
+#[component]
+fn BackgroundImageFixture() -> Element {
+    let store = Store::new(
+        Database::open(":memory:", "test-key").unwrap(),
+    );
+    let (source, target) = store
+        .with(|db| {
+            Ok((
+                db.create_chat("Изображение")?,
+                db.create_chat("Текст")?,
+            ))
+        })
+        .unwrap();
+    let snapshot = |id| {
+        store
+            .with(|db| {
+                crate::services::chat_store::load(
+                    db,
+                    Some(id),
+                )
+            })
+            .unwrap()
+    };
+    let mut state = use_signal(|| AppState {
+        store: Some(store.clone()),
+        ..Default::default()
+    });
+    state.write().apply(snapshot(source));
+    let token = CancellationToken::new();
+    state.write().with_run_mut(source, |run| {
+        *run.busy = true;
+        *run.cancelled = Some(token.clone());
+        *run.streaming = "Создаём изображение…".into();
+    });
+    let operation = InFlight {
+        state,
+        chat: source,
+        store: store.clone(),
+        token,
+    };
+    state.write().apply(snapshot(target));
+    state.write().with_run_mut(target, |run| {
+        *run.busy = true;
+        *run.streaming = "Другой ответ".into();
+    });
+    let reply = store
+        .with(|db| {
+            Ok(db.append_chat_message(
+                source,
+                "ai",
+                "Изображение готово",
+                None,
+                &[],
+                None,
+                true,
+            )?)
+        })
+        .unwrap();
+    {
+        let mut app = state.write();
+        app.append_visible_for(source, reply);
+        app.note_background_reply(source);
+    }
+    drop(operation);
+    {
+        let app = state.peek();
+        assert!(app.is_chat_busy(target));
+        assert_eq!(app.streaming, "Другой ответ");
+        assert!(app.messages.is_empty());
+        assert!(!app.chat_runs.contains_key(&source));
+        assert!(app.unread_chats.contains(&source));
+    }
+    state.write().apply(snapshot(source));
+    assert!(!state.peek().unread_chats.contains(&source));
+    assert_eq!(
+        state.peek().messages[0].content,
+        "Изображение готово"
+    );
+    rsx! {}
+}
+
+#[test]
+fn image_completion_keeps_the_other_chat_running_and_marks_the_source_unread()
+ {
+    let mut dom = VirtualDom::new(BackgroundImageFixture);
+    dom.rebuild_in_place();
+}
+
 #[test]
 fn compatible_control_discloses_the_destination_and_model_but_not_its_key()
  {

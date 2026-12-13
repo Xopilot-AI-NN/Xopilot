@@ -22,31 +22,17 @@ pub(super) fn ProjectRuns(
     folder: String,
 ) -> Element {
     let app = use_context::<Signal<AppState>>();
-    let mut open = use_signal(|| false);
-    let expanded = *open.read();
+
     let has_store = app.read().store.is_some();
     rsx! {
         section {
             class: "workspaces-panel workspaces-runs",
             "aria-label": "Запуски проекта",
-            h3 {
-                button {
-                    class: "button",
-                    "aria-expanded": expanded,
-                    onclick: move |_| open.toggle(),
-                    "Запуски проекта"
-                }
-            }
-            if expanded {
-                if let Some(chat) = chat {
-                    if !has_store {
-                        p { "Хранилище ещё не открыто." }
-                    } else {
-                        RunsPanel { chat, workspace, folder }
-                    }
-                } else {
-                    p { "Откройте чат, чтобы увидеть его запуски в этом проекте." }
-                }
+            h3 { "Запуски проекта" }
+            if let Some(chat) = chat.filter(|_| has_store) {
+                RunsPanel { chat, workspace, folder }
+            } else {
+                p { "Откройте чат, чтобы увидеть его запуски в этом проекте." }
             }
         }
     }
@@ -175,6 +161,7 @@ fn RunsPanel(
 
 #[derive(Clone, Default)]
 struct LaunchDraft {
+    command: String,
     entry: String,
     files: String,
     args: String,
@@ -183,6 +170,7 @@ struct LaunchDraft {
 impl LaunchDraft {
     fn from_start(start: &Start) -> Self {
         Self {
+            command: String::new(),
             entry: start.entry.clone(),
             files: start.files.join("\n"),
             args: serde_json::json!(start.args).to_string(),
@@ -196,16 +184,44 @@ impl LaunchDraft {
             serde_json::from_str::<Vec<String>>(&self.args)
                 .map_err(|error| anyhow::anyhow!("argv: введите JSON-массив строк: {error}"))?
         };
-        Ok(Start {
-            entry: self.entry.clone(),
-            files: self
-                .files
-                .lines()
-                .filter(|line| !line.is_empty())
-                .map(str::to_owned)
-                .collect(),
-            args,
-        })
+        let mut files = self
+            .files
+            .lines()
+            .filter(|line| !line.is_empty())
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        let (entry, args) = if self
+            .command
+            .trim()
+            .is_empty()
+        {
+            (self.entry.clone(), args)
+        } else {
+            let mut words = self.command.split_whitespace();
+            anyhow::ensure!(
+                matches!(
+                    words.next(),
+                    Some("python" | "python3")
+                ),
+                "Изолированный Runtime поддерживает только Python. Команды shell, cargo и npm не выполняются."
+            );
+            let entry = words.next().ok_or_else(|| anyhow::anyhow!("Укажите путь к скрипту после python"))?.to_owned();
+            anyhow::ensure!(
+                entry.ends_with(".py"),
+                "Выберите скрипт Python, например python main.py"
+            );
+            if !files.contains(&entry) {
+                files.insert(0, entry.clone());
+            }
+            (
+                entry,
+                words
+                    .map(str::to_owned)
+                    .chain(args)
+                    .collect(),
+            )
+        };
+        Ok(Start { entry, files, args })
     }
 }
 
@@ -227,6 +243,12 @@ fn LaunchForm(
         section {
             class: "workspaces-panel workspaces-form",
             h4 { "Параметры запуска Python" }
+            label { class: "field", "Команда (Python в изоляции)"
+                input { value: "{value.command}", placeholder: "python scripts/main.py", disabled: busy,
+                    oninput: move |event| if let Some(value) = draft.write().as_mut() { value.command = event.value(); },
+                }
+            }
+            small { "Аргументы с пробелами задавайте в JSON-поле. Cargo, npm и оболочка не запускаются." }
             p {
                 class: "notice",
                 "Вы выбираете, какие данные получит процесс. Включайте только нужные файлы и не передавайте секреты в файлах или аргументах."
@@ -476,7 +498,7 @@ fn RunDetails(
                                 let draft = LaunchDraft::from_start(&run.params);
                                 move |_| on_rerun.call(draft.clone())
                             },
-                            "Параметры повторного запуска"
+                            "Перезапустить…"
                         }
                         button {
                             class: "button",

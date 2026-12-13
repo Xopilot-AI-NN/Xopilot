@@ -1,4 +1,4 @@
-// Единый выбор режима: обычный чат или адаптивный агент с контролем разрешений.
+// Единый выбор режима: обычный чат или адаптивный агент с контролем разрешений и проверок.
 use crate::{
     app::{
         shared::{icons, popover},
@@ -7,6 +7,13 @@ use crate::{
     services::{self, agent::Settings, agent_modes::Depth},
 };
 use dioxus::prelude::*;
+
+const VERIFICATION_LEVELS: [(Depth, &str); 4] = [
+    (Depth::Light, "1 проход"),
+    (Depth::Medium, "2 прохода"),
+    (Depth::High, "3 прохода"),
+    (Depth::Maximum, "4 прохода"),
+];
 
 /// Сохраняю настройки выбранного чата, текущая задача сохраняет прежние разрешения.
 async fn save(
@@ -44,9 +51,14 @@ async fn save(
 }
 
 /// Изменение настроек выполняется одним обработчиком для всех кнопок.
-fn apply(state: Signal<AppState>, settings: Settings) {
+fn apply(mut state: Signal<AppState>, settings: Settings) {
+    if state.peek().saving_agent_preferences {
+        return;
+    }
+    state.write().saving_agent_preferences = true;
     spawn(async move {
         let result = save(state, settings).await;
+        state.write().saving_agent_preferences = false;
         state::report(state, result);
     });
 }
@@ -68,27 +80,52 @@ fn select_mode(
 pub fn build_agent_controls() -> Element {
     let state = use_context::<Signal<AppState>>();
     let mut open = use_signal(|| false);
-    let settings = state.read().agent.clone();
+    let app = state.read();
+    let settings = app.agent.clone();
+    let saving = app.saving_agent_preferences;
+    let verification_default = if settings.enabled {
+        "Автоматически"
+    } else {
+        "Без проверок"
+    };
+    let verification_label = VERIFICATION_LEVELS
+        .iter()
+        .find_map(|&(depth, text)| {
+            (settings.verification == Some(depth))
+                .then_some(text)
+        });
     let label = if !settings.enabled {
         "Чат"
     } else if settings.automatic {
-        "Агент · авто"
+        "Агентность · авто"
     } else {
-        "Агент"
+        "Агентность"
+    };
+    let mut select_verification = move |verification| {
+        let mut next = state.peek().agent.clone();
+        next.verification = verification;
+        open.set(false);
+        apply(state, next);
     };
     rsx! {
         button {
             id: "agent-mode-trigger",
-            class: "confirmation-button",
-            title: "Режим агента",
-            "aria-label": "Режим агента",
+            class: "confirmation-button verification-control",
+            title: "Агентность и проверки: {verification_label.unwrap_or(verification_default)}",
+            "aria-label": "Агентность",
             "aria-expanded": *open.read(),
+            "data-manual": settings.verification.is_some(),
+            disabled: saving,
             onclick: move |_| {
                 let next = !*open.peek();
                 open.set(next);
             },
             icons::build_icon { name: "fact_check_outlined" }
             span { class: "agent-mode-label", "{label}" }
+            if let Some(level) = verification_label {
+                span { class: "agent-mode-badge", "{level}" }
+            }
+            icons::build_icon { name: "expand_more" }
         }
         if *open.read() {
             popover::build_popover {
@@ -141,91 +178,167 @@ pub fn build_agent_controls() -> Element {
                             small { "Отдельные действия, например запуск кода и сохранение памяти, всё равно требуют подтверждения." }
                         }
                     }
+                    div {
+                        class: "agent-mode-group",
+                        role: "group",
+                        "aria-label": "Проверки ответа",
+                        span { class: "chat-menu-heading", "Проверки ответа" }
+                        button {
+                            class: "popup-item agent-mode-option",
+                            "aria-pressed": settings.verification.is_none(),
+                            onclick: move |_| select_verification(None),
+                            "{verification_default}"
+                            if settings.verification.is_none() {
+                                icons::build_icon { name: "check" }
+                            }
+                        }
+                        for (depth, text) in VERIFICATION_LEVELS {
+                            button {
+                                class: "popup-item agent-mode-option",
+                                "aria-pressed": settings.verification == Some(depth),
+                                onclick: move |_| select_verification(Some(depth)),
+                                "{text}"
+                                if settings.verification == Some(depth) {
+                                    icons::build_icon { name: "check" }
+                                }
+                            }
+                        }
+                        p { class: "notice popover-description", "Дополнительные проходы перед ответом: уточняют план и что нужно проверить." }
+                    }
                 }
             }
         }
     }
 }
 
-const VERIFICATION_LEVELS: [(Depth, &str); 4] = [
-    (Depth::Light, "1 проход"),
-    (Depth::Medium, "2 прохода"),
-    (Depth::High, "3 прохода"),
-    (Depth::Maximum, "4 прохода"),
-];
-
 #[component]
-pub(super) fn VerificationControls() -> Element {
+pub(super) fn ReasoningControls() -> Element {
+    use services::api_chat::{self, reasoning::Effort};
+
     let state = use_context::<Signal<AppState>>();
     let mut open = use_signal(|| false);
-    let (chat, enabled, verification) = {
+    let model_key = use_memo(move || {
         let value = state.read();
         (
-            value.active,
-            value.agent.enabled,
-            value.agent.verification,
+            value.session_revision,
+            value.model_metadata_revision,
+            value.model.clone(),
+            value.model_local,
         )
+    });
+    let capability = use_resource(move || {
+        let key = model_key();
+        let store = state.peek().store.clone();
+        async move {
+            let control = if !key.2.is_empty()
+                && !key.3
+                && let Some(store) = store
+            {
+                let expected = key.2.clone();
+                services::runtime::blocking(move || {
+                    let config =
+                        api_chat::selected_configuration(
+                            &store,
+                        )?;
+                    Ok((config.model == expected)
+                        .then(|| {
+                            api_chat::reasoning_control(
+                                &config,
+                            )
+                        })
+                        .flatten())
+                })
+                .await
+                .ok()
+                .flatten()
+            } else {
+                None
+            };
+            (key, control)
+        }
+    });
+    let app = state.read();
+    let chat = app.active;
+    let saving = app.saving_agent_preferences;
+    let key = model_key();
+    let support = capability.read();
+    let current = support
+        .as_ref()
+        .filter(|(result, _)| *result == key);
+    let levels = current
+        .and_then(|(_, control)| *control)
+        .map_or(&[] as &[Effort], |control| {
+            control.levels()
+        });
+    let selected = app
+        .agent
+        .reasoning_effort
+        .filter(|effort| levels.contains(effort));
+    let title = if current.is_none() {
+        "Уточняем поддержку"
+    } else if levels.is_empty() {
+        "Ручной режим недоступен"
+    } else {
+        selected
+            .map_or("По умолчанию модели", Effort::label)
     };
-    use_effect(use_reactive((&chat,), move |_| {
+    use_effect(use_reactive((&chat, &key), move |_| {
         open.set(false)
     }));
-    let default_label = if enabled {
-        "Автоматически"
-    } else {
-        "Без проверок"
-    };
-    let level = VERIFICATION_LEVELS.iter().find_map(
-        |&(depth, label)| {
-            (verification == Some(depth)).then_some(label)
-        },
-    );
-    let title = level.unwrap_or(default_label);
-    let mut select = move |verification| {
+    let mut select = move |effort| {
         let mut settings = state.peek().agent.clone();
-        settings.verification = verification;
+        settings.reasoning_effort = effort;
         open.set(false);
         apply(state, settings);
     };
     rsx! {
         button {
-            id: "verification-trigger",
+            id: "reasoning-trigger",
             class: "confirmation-button verification-control",
-            title: "Проверки ответа: {title}",
-            "aria-label": "Проверки ответа",
+            title: "Мышление: {title}",
+            "aria-label": "Мышление",
             "aria-description": title,
             "aria-expanded": *open.read(),
-            "aria-controls": open.read().then_some("verification-menu"),
-            "data-manual": verification.is_some(),
-            disabled: chat.is_none(),
-            onclick: move |_| {
-                let next = !*open.peek();
-                open.set(next);
-            },
-            icons::build_icon { name: "fact_check_outlined" }
-            span { class: "verification-label", {level.unwrap_or("Проверки")} }
+            "aria-controls": open.read().then_some("reasoning-menu"),
+            "data-manual": selected.is_some(),
+            disabled: chat.is_none() || saving,
+            onclick: move |_| open.toggle(),
+            icons::build_icon { name: "psychology_outlined" }
+            span { class: "verification-label", {selected.map_or("Мышление", Effort::label)} }
         }
         if *open.read() && chat.is_some() {
             popover::build_popover {
-                id: "verification-menu",
-                anchor: "verification-trigger",
+                id: "reasoning-menu",
+                anchor: "reasoning-trigger",
                 onclose: move |_| open.set(false),
-                button {
-                    class: "popup-item agent-mode-option",
-                    "aria-pressed": verification.is_none(),
-                    onclick: move |_| select(None),
-                    "{default_label}"
-                    if verification.is_none() { icons::build_icon { name: "check" } }
-                }
-                for (depth, label) in VERIFICATION_LEVELS {
+                span { class: "chat-menu-heading", "Мышление модели" }
+                if levels.is_empty() {
+                    p { class: "notice popover-description",
+                        if current.is_none() {
+                            "Проверяем возможности выбранной модели…"
+                        } else {
+                            "Для этой модели и подключения ручной режим недоступен. Используется настройка провайдера."
+                        }
+                    }
+                } else {
                     button {
                         class: "popup-item agent-mode-option",
-                        "aria-pressed": verification == Some(depth),
-                        onclick: move |_| select(Some(depth)),
-                        "{label}"
-                        if verification == Some(depth) { icons::build_icon { name: "check" } }
+                        "aria-pressed": selected.is_none(),
+                        onclick: move |_| select(None),
+                        "По умолчанию модели"
+                        if selected.is_none() { icons::build_icon { name: "check" } }
                     }
+                    for &effort in levels {
+                        button {
+                            class: "popup-item agent-mode-option",
+                            "aria-pressed": selected == Some(effort),
+                            onclick: move |_| select(Some(effort)),
+                            {effort.label()}
+                            if selected == Some(effort) { icons::build_icon { name: "check" } }
+                        }
+                    }
+                    p { class: "notice popover-description", "Уровень передаётся провайдеру в основном ответе и шагах агента. Он не меняет число проверок и может влиять на время и расход токенов." }
                 }
-                p { class: "notice popover-description", "Дополнительные запросы перед ответом, которые не меняют глубину мышления модели. Публичные сводки приходят отдельно от провайдера." }
             }
         }
     }

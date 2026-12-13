@@ -72,7 +72,9 @@ pub(super) fn ImageApiSettings(locked: bool) -> Element {
                         compatible::activate(&state::store(state)?, config.clone())?;
                         target.set(Ok(Some((config.url.clone(), config.model.clone(), config.endpoint()))));
                         key.set(String::new());
-                        state.write().notice = Some("Режим совместимого Images API включён".into());
+                        let mut app = state.write();
+                        app.model_connection_changed();
+                        app.notice = Some("Режим совместимого Images API включён".into());
                         Ok(())
                     })();
                     state::report(state, result);
@@ -102,7 +104,9 @@ pub(super) fn ImageApiSettings(locked: bool) -> Element {
                                     compatible::disable(&state::store(state)?)?;
                                     target.set(Ok(None));
                                     key.set(String::new());
-                                    state.write().notice = Some("Режим совместимого Images API выключен".into());
+                                    let mut app = state.write();
+                                    app.model_connection_changed();
+                                    app.notice = Some("Режим совместимого Images API выключен".into());
                                     Ok(())
                                 })();
                                 state::report(state, result);

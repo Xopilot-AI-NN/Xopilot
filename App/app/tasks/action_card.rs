@@ -1,4 +1,4 @@
-// Описание: Раскрываемые карточки действий прямо между запросом и ответом в ленте.
+// Описание: Единая карточка хода работы и мышления в ленте чата.
 use crate::{
     app::{
         chat::messages::message::markdown_html,
@@ -45,119 +45,349 @@ fn model_summary(action: &Action) -> Option<&str> {
         .filter(|text| !text.trim().is_empty())
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum WorkGroup {
+    Commands,
+    Files,
+    Search,
+    Other,
+    Artifacts,
+}
+
+impl WorkGroup {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Commands => "Команды и запуски",
+            Self::Files => "Операции с файлами",
+            Self::Search => "Поиск и чтение источников",
+            Self::Other => "Другие действия",
+            Self::Artifacts => "Файлы и результаты",
+        }
+    }
+}
+
+fn work_group(action: &Action) -> WorkGroup {
+    match action.tool.as_str() {
+        "write_project_file"
+        | "create_canvas"
+        | "update_canvas"
+        | "read_execution_output"
+            if action.state == "completed" =>
+        {
+            WorkGroup::Artifacts
+        }
+        "run_project_command"
+        | "create_execution"
+        | "get_execution_status"
+        | "read_execution_output"
+        | "write_execution_input"
+        | "stop_execution"
+        | "list_executions" => WorkGroup::Commands,
+        "read_project_file" | "write_project_file"
+        | "list_project_files" | "read_canvas"
+        | "create_canvas" | "update_canvas"
+        | "list_canvases" => WorkGroup::Files,
+        "search_project" | "search_web"
+        | "search_chats" | "search_memory"
+        | "read_website" => WorkGroup::Search,
+        _ => WorkGroup::Other,
+    }
+}
+
+enum ServiceTimelineEntry<'a> {
+    Single(&'a Action),
+    ModelSummaryGroup { count: usize, seconds: f64 },
+}
+
+fn group_service_steps<'a>(
+    service_steps: Vec<&'a Action>,
+) -> Vec<ServiceTimelineEntry<'a>> {
+    let completed_model_count = service_steps
+        .iter()
+        .filter(|action| {
+            action.tool == task_history::MODEL_STEP
+                && action.state == "completed"
+        })
+        .count();
+    if completed_model_count <= 1 {
+        return service_steps
+            .into_iter()
+            .map(ServiceTimelineEntry::Single)
+            .collect();
+    }
+    let completed_model_seconds: f64 = service_steps
+        .iter()
+        .filter(|action| {
+            action.tool == task_history::MODEL_STEP
+                && action.state == "completed"
+        })
+        .map(|action| action.seconds.max(0.0))
+        .sum();
+    let mut entries =
+        Vec::with_capacity(service_steps.len());
+    let mut inserted_group = false;
+    for action in service_steps {
+        if action.tool == task_history::MODEL_STEP
+            && action.state == "completed"
+        {
+            if !inserted_group {
+                entries.push(ServiceTimelineEntry::ModelSummaryGroup {
+                    count: completed_model_count,
+                    seconds: completed_model_seconds,
+                });
+                inserted_group = true;
+            }
+        } else {
+            entries
+                .push(ServiceTimelineEntry::Single(action));
+        }
+    }
+    entries
+}
+
 #[component]
 pub fn build_action_cards(
+    request_id: i64,
     actions: Vec<Action>,
     active: bool,
 ) -> Element {
+    let mut state = use_context::<Signal<AppState>>();
     let team = TeamState::from_actions(&actions);
-    let mut timeline = Vec::new();
+    let mut groups = std::collections::BTreeMap::<
+        WorkGroup,
+        Vec<&Action>,
+    >::new();
+    let mut summaries = Vec::new();
     let mut service_steps = Vec::new();
     let mut reply_status = None;
-    let mut summary_count = 0;
-    let mut summary_streaming = false;
+    let mut total_seconds = 0.0_f64;
+
     for action in actions
         .iter()
         .filter(|action| action.is_work_log_entry())
     {
+        total_seconds += action.seconds.max(0.0);
         match action.tool.as_str() {
             task_history::REPLY_ACTIVITY => {
                 reply_status = Some(action)
             }
             task_history::TEAM_SUMMARY => {}
             _ if model_summary(action).is_some() => {
-                summary_count += 1;
-                summary_streaming |=
-                    action.state == "running";
-                timeline.push(action);
+                summaries.push(action);
             }
             _ if action.is_service_step() => {
                 service_steps.push(action)
             }
-            _ => timeline.push(action),
+            _ => groups
+                .entry(work_group(action))
+                .or_default()
+                .push(action),
         }
     }
-    let tool_count = timeline.len() - summary_count;
+
+    let summary_streaming = summaries
+        .iter()
+        .any(|action| action.state == "running");
+    let summary_count = summaries.len();
+    let tool_count: usize =
+        groups.values().map(Vec::len).sum();
+    let step_count =
+        summary_count + tool_count + service_steps.len();
+    let grouped_service_steps =
+        group_service_steps(service_steps);
+
+    let mut overview = Vec::new();
+    if total_seconds > 0.05 {
+        overview.push(format!("{total_seconds:.1} с"));
+    }
+    if step_count > 0 {
+        let noun = match step_count % 100 {
+            11..=14 => "шагов",
+            _ => match step_count % 10 {
+                1 => "шаг",
+                2..=4 => "шага",
+                _ => "шагов",
+            },
+        };
+        overview.push(format!("{step_count} {noun}"));
+    }
+    if let Some(team) = &team {
+        overview.push(format!(
+            "специалисты: {}",
+            team.members.len()
+        ));
+    }
+    let overview = overview.join(" · ");
+
     let status = if active {
         Some(("running", "В работе"))
     } else {
         reply_status.and_then(|action| {
             match action.state.as_str() {
-                "interrupted" => Some((
-                    "interrupted",
-                    "Ответ остановлен",
-                )),
-                "failed" => {
-                    Some(("failed", "Ошибка ответа"))
+                "interrupted" => {
+                    Some(("interrupted", "Остановлено"))
                 }
+                "failed" => Some(("failed", "Ошибка")),
                 _ => None,
             }
         })
     };
 
+    let pause_control = if active {
+        let value = state.read();
+        value
+            .agent_control
+            .clone()
+            .filter(|_| value.agent.enabled)
+    } else {
+        None
+    };
+
+    let has_timeline = !summaries.is_empty()
+        || !groups.is_empty()
+        || !grouped_service_steps.is_empty();
+
     rsx! {
-        details {
-            class: "chat-work-log work-disclosure",
-            open: active,
-            summary { class: "work-log-header",
-                span { class: "work-log-symbol", icons::build_icon { name: "history" } }
-                span { class: "work-log-heading",
-                    strong { "Ход работы" }
-                    if summary_count > 0 || tool_count > 0 {
-                        span { class: "work-log-meta",
-                            if summary_count > 0 { span { "Сводки: {summary_count}" } }
-                            if tool_count > 0 { span { "Действия: {tool_count}" } }
+        div { class: "chat-work-activity",
+            details {
+                class: "chat-work-log work-disclosure",
+                summary { class: "work-log-header",
+                    span { class: "work-log-symbol",
+                        icons::build_icon { name: "psychology_outlined" }
+                    }
+                    span { class: "work-log-heading",
+                        strong { "Ход работы" }
+                        if !overview.is_empty() {
+                            span { class: "work-log-meta-pill", "{overview}" }
                         }
                     }
-                }
-                if let Some((phase, label)) = status {
-                    span { class: "work-state work-log-state", "data-state": phase, "{label}" }
-                }
-                span { class: "work-caret", icons::build_icon { name: "expand_more" } }
-            }
-            div { class: "work-log-panel work-reveal",
-                if active {
-                    super::task_messages::build_task_messages { summary_streaming }
-                }
-                if let Some(error) = reply_status.and_then(|action| action.output["result"].as_str()) {
-                    p { class: "work-log-error", "{error}" }
-                }
-                if let Some(team) = team {
-                    super::team_card::build_team_card { team }
-                }
-                if !timeline.is_empty() {
-                    ol { class: "agent-actions", "aria-label": "Сводки и действия",
-                        for action in timeline {
-                            li { key: "{action.id}",
-                                if let Some(text) = model_summary(action) {
-                                    ReasoningCard {
-                                        text: text.to_owned(),
-                                        phase: action.state.clone(),
-                                        label: if action.state == "running" { "Поступает" } else { action.status_label() },
-                                        active,
+                    if let Some(control) = pause_control {
+                        {
+                            let paused = control.paused();
+                            rsx! {
+                                button {
+                                    class: "work-pause-button",
+                                    r#type: "button",
+                                    title: if paused { "Продолжить задачу" } else { "Поставить на паузу" },
+                                    onclick: move |event| {
+                                        event.stop_propagation();
+                                        event.prevent_default();
+                                        let next = !control.paused();
+                                        control.set_paused(next);
+                                        state.write().agent_progress = if next {
+                                            "На паузе".into()
+                                        } else {
+                                            "Продолжаю задачу".into()
+                                        };
+                                    },
+                                    icons::build_icon {
+                                        name: if paused { "play_arrow" } else { "pause" },
                                     }
-                                } else {
-                                    ToolCard { action: action.clone() }
+                                    span { if paused { "Продолжить" } else { "Пауза" } }
                                 }
                             }
                         }
                     }
-                }
-                if !service_steps.is_empty() {
-                    details { class: "work-services work-disclosure",
-                        summary {
-                            icons::build_icon { name: "info_outline" }
-                            span { "Служебные шаги" }
-                            small { "{service_steps.len()}" }
-                            span { class: "work-caret", icons::build_icon { name: "expand_more" } }
+                    if !active {
+                        button {
+                            class: "work-retry-button",
+                            r#type: "button",
+                            title: "Повторить запрос",
+                            disabled: state.read().busy || state.read().changing_chat,
+                            onclick: move |event| {
+                                event.stop_propagation();
+                                event.prevent_default();
+                                state::retry(state, request_id);
+                            },
+                            icons::build_icon { name: "refresh" }
+                            span { "Повторить" }
                         }
-                        div { class: "work-service-list work-reveal",
-                            for action in service_steps {
-                                ServiceStep { key: "{action.id}", action: action.clone() }
+                    }
+                    if let Some((phase, label)) = status {
+                        span { class: "work-state work-log-state", "data-state": phase, "{label}" }
+                    }
+                    span { class: "work-caret", icons::build_icon { name: "expand_more" } }
+                }
+                div { class: "work-log-panel work-reveal",
+                    if let Some(team) = team {
+                        super::team_card::build_team_card { team }
+                    }
+                    if has_timeline {
+                        ol { class: "work-timeline",
+                            for (index, action) in summaries.into_iter().enumerate() {
+                                if let Some(text) = model_summary(action) {
+                                    li {
+                                        key: "summary-{index}-{action.id}",
+                                        class: "work-timeline-item",
+                                        "data-state": action.state.clone(),
+                                        span { class: "work-timeline-dot", "data-state": action.state.clone() }
+                                        ReasoningCard {
+                                            text: text.to_owned(),
+                                            phase: action.state.clone(),
+                                            label: if action.state == "running" { "Поступает" } else { action.status_label() },
+                                        }
+                                    }
+                                }
+                            }
+                            for (group, entries) in groups {
+                                for (index, action) in entries.into_iter().enumerate() {
+                                    li {
+                                        key: "tool-{group.label()}-{index}-{action.id}",
+                                        class: "work-timeline-item",
+                                        "data-state": action.state.clone(),
+                                        span { class: "work-timeline-dot", "data-state": action.state.clone() }
+                                        ToolCard {
+                                            action: action.clone(),
+                                            group_label: group.label(),
+                                        }
+                                    }
+                                }
+                            }
+                            for (index, entry) in grouped_service_steps.into_iter().enumerate() {
+                                match entry {
+                                    ServiceTimelineEntry::Single(action) => rsx! {
+                                        li {
+                                            key: "service-{index}-{action.id}",
+                                            class: "work-timeline-item work-timeline-item-service",
+                                            "data-state": action.state.clone(),
+                                            span { class: "work-timeline-dot", "data-state": action.state.clone() }
+                                            ServiceStep { action: action.clone() }
+                                        }
+                                    },
+                                    ServiceTimelineEntry::ModelSummaryGroup { count, seconds } => rsx! {
+                                        li {
+                                            key: "service-model-group-{index}",
+                                            class: "work-timeline-item work-timeline-item-service",
+                                            "data-state": "completed",
+                                            span { class: "work-timeline-dot", "data-state": "completed" }
+                                            div {
+                                                class: "work-service-step",
+                                                "data-tool": task_history::MODEL_STEP,
+                                                "data-state": "completed",
+                                                span { class: "work-service-title", "Запросы к модели · {count} готово" }
+                                                span { class: "work-service-meta",
+                                                    if seconds > 0.05 {
+                                                        small { "{seconds:.1} с" }
+                                                    }
+                                                    span { class: "work-timeline-status", "data-state": "completed", "Готово" }
+                                                }
+                                            }
+                                        }
+                                    },
+                                }
                             }
                         }
                     }
+                    if let Some(error) = reply_status.and_then(|action| action.output["result"].as_str()) {
+                        div { class: "work-log-error-banner", role: "alert",
+                            icons::build_icon { name: "info_outline" }
+                            p { class: "work-log-error", "{error}" }
+                        }
+                    }
                 }
+            }
+            if active {
+                super::task_messages::build_task_messages { summary_streaming }
             }
         }
     }
@@ -168,17 +398,14 @@ fn ReasoningCard(
     text: String,
     phase: String,
     label: &'static str,
-    active: bool,
 ) -> Element {
     rsx! {
         details {
             class: "reasoning-trace work-disclosure",
             "data-state": phase.clone(),
-            open: active,
             summary { class: "work-entry-header",
-                span { class: "work-entry-icon", icons::build_icon { name: "psychology_outlined" } }
-                strong { "Сводка мышления" }
-                span { class: "work-state", "data-state": phase, "{label}" }
+                strong { "Мышление · Сводка мышления" }
+                span { class: "work-timeline-status", "data-state": phase, "{label}" }
                 span { class: "work-caret", icons::build_icon { name: "expand_more" } }
             }
             div {
@@ -201,9 +428,11 @@ fn ServiceStep(action: Action) -> Element {
             "data-tool": action.tool.clone(),
             "data-state": action.state.clone(),
             span { class: "work-service-title", "{title}" }
-            span { class: "work-state", "data-state": action.state.clone(), {action.status_label()} }
-            if action.seconds > 0.0 {
-                small { "{action.seconds:.1} с" }
+            span { class: "work-service-meta",
+                if action.seconds > 0.0 {
+                    small { "{action.seconds:.1} с" }
+                }
+                span { class: "work-timeline-status", "data-state": action.state.clone(), {action.status_label()} }
             }
             if let Some(text) = action.output["result"].as_str().filter(|text| !text.trim().is_empty()) {
                 p { "{text}" }
@@ -213,9 +442,31 @@ fn ServiceStep(action: Action) -> Element {
 }
 
 #[component]
-fn ToolCard(action: Action) -> Element {
+fn ToolCard(
+    action: Action,
+    group_label: &'static str,
+) -> Element {
     let mut state = use_context::<Signal<AppState>>();
     let subject = action_subject(&action);
+    let file = (cfg!(target_os = "linux")
+        && action.state == "completed"
+        && matches!(
+            action.tool.as_str(),
+            "read_project_file" | "write_project_file"
+        ))
+    .then(|| {
+        action.arguments["path"].as_str().map(str::to_owned)
+    })
+    .flatten();
+    let can_open = file.is_some()
+        && state.read().workspace.as_ref().is_some_and(
+            |w| {
+                !w.folder.is_empty()
+                    && action.arguments["_workspace"]
+                        .as_str()
+                        .is_none_or(|id| id == w.id)
+            },
+        );
     let icon = match action.tool.as_str() {
         "create_execution"
         | "run_project_command"
@@ -239,14 +490,29 @@ fn ToolCard(action: Action) -> Element {
                     span { class: "work-entry-icon", icons::build_icon { name: icon } }
                     span { class: "action-heading",
                         strong { {task_history::title(&action.tool)} }
-                        if !subject.is_empty() {
+                        if can_open && let Some(path) = file.clone() {
+                            button { class: "work-tool-target work-file-link", r#type: "button", title: "Открыть {path} в редакторе проекта",
+                                onclick: move |event| {
+                                    event.prevent_default();
+                                    event.stop_propagation();
+                                    let mut app = state.write();
+                                    if let Some(chat) = app.active {
+                                        app.workspace_view = true;
+                                        app.workspace_file = Some((chat, path.clone()));
+                                    }
+                                }, "{path}" }
+                        } else if !subject.is_empty() {
                             small { class: "work-tool-target", title: "{subject}", "{subject}" }
+                        } else {
+                            small { "{group_label}" }
                         }
                         if let Some(agent) = action.arguments["_agent"].as_str() {
                             small { "{agent}" }
                         }
                     }
-                    span { class: "work-state", "data-state": action.state.clone(), {action.status_label()} }
+                    if action.state != "completed" {
+                        span { class: "work-timeline-status", "data-state": action.state.clone(), {action.status_label()} }
+                    }
                     span { class: "work-caret", icons::build_icon { name: "expand_more" } }
                 }
                 div { class: "action-details work-reveal",

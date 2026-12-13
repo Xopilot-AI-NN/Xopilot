@@ -73,6 +73,61 @@ pub fn reply_preview(
         )
 }
 
+// Keeping Markdown in a pure component avoids re-sanitizing saved text on UI state changes.
+#[component]
+fn UserMarkdown(content: String) -> Element {
+    rsx! { div { class: "markdown", dangerous_inner_html: render_markdown(&content, true) } }
+}
+
+#[component]
+fn ReplyReference(original: i64) -> Element {
+    let mut state = use_context::<Signal<AppState>>();
+    let (available, preview) = use_memo(move || {
+        let app = state.read();
+        (
+            app.messages
+                .iter()
+                .any(|message| message.id == original),
+            reply_preview(&app.messages, original),
+        )
+    })();
+    rsx! {
+        button {
+            class: "reply-preview",
+            "aria-label": "Перейти к исходному сообщению",
+            disabled: !available,
+            onclick: move |_| state.write().reply_jump = Some(original),
+            "{preview}"
+        }
+    }
+}
+
+#[component]
+fn AssistantMarkdown(
+    id: i64,
+    chat: Option<i64>,
+    source: String,
+) -> Element {
+    let mut state = use_context::<Signal<AppState>>();
+    let ink = use_hook(|| {
+        crate::app::shared::components::reply_activity::ink_class(
+        state.peek().can_animate_reply(id), source.len()
+    )
+    });
+    let markdown = rsx! { super::code_block::MessageMarkdown { message: id, chat, source } };
+    if ink.is_empty() {
+        return markdown;
+    }
+    rsx! {
+        div {
+            class: "reply-ink-shell",
+            onmounted: move |_| { state.write().reply_entrances.retain(|(reply, _)| *reply != id); },
+            div { class: ink, {markdown} }
+            crate::app::shared::components::reply_activity::ReplySparks {}
+        }
+    }
+}
+
 /// Отображает сообщение, цитаты, длительность и доступные действия.
 #[component]
 pub fn build_message(
@@ -88,19 +143,25 @@ pub fn build_message(
     let mut saving = use_signal(|| false);
     let mut deleting = use_signal(|| false);
     let id = message.id;
-    let active = state.read().active;
-    let busy = state.read().busy;
-    let locked = busy || state.read().changing_chat;
-    let can_branch = {
-        let value = state.read();
-        active.is_some()
-            && !locked
-            && !value.writing_workspace
-            && !value.live_active
-            && !value.uploading
-            && !value.unsaved
-            && value.message_queue.is_empty()
-    };
+    let (active, busy, locked, can_branch, marked) =
+        use_memo(move || {
+            let value = state.read();
+            let locked = value.busy || value.changing_chat;
+            let can_branch = value.active.is_some()
+                && !locked
+                && !value.writing_workspace
+                && !value.live_active
+                && !value.uploading
+                && !value.unsaved
+                && value.message_queue.is_empty();
+            (
+                value.active,
+                value.busy,
+                locked,
+                can_branch,
+                value.bookmarks.contains(&id),
+            )
+        })();
     let user = message.role == "user";
     #[cfg(all(target_os = "linux", feature = "desktop"))]
     let media = super::chat_media::cards(
@@ -138,7 +199,7 @@ pub fn build_message(
     } else {
         rsx! {}
     };
-    let marked = state.read().bookmarks.contains(&id);
+
     let copy_text = message.content.clone();
     let begin_edit = EventHandler::new({
         let saved = message.content.clone();
@@ -196,13 +257,7 @@ pub fn build_message(
             div {
                 class: if *editing.read() { "message-bubble is-editing" } else { "message-bubble" },
                 if let Some(original) = message.reply_to_id() {
-                    button {
-                        class: "reply-preview",
-                        "aria-label": "Перейти к исходному сообщению",
-                        disabled: !state.read().messages.iter().any(|message| message.id == original),
-                        onclick: move |_| state.write().reply_jump = Some(original),
-                        "{reply_preview(&state.read().messages, original)}"
-                    }
+                    ReplyReference { key: "{original}", original }
                 }
                 if let Some(quote) = message.quote {
                     blockquote {
@@ -233,12 +288,9 @@ pub fn build_message(
                         }
                     }
                 } else if user {
-                    div {
-                        class: "markdown",
-                        dangerous_inner_html: render_markdown(&message.content, true),
-                    }
+                    UserMarkdown { content: message.content.clone() }
                 } else {
-                    super::code_block::MessageMarkdown { message: id, chat: active, source: message.content.clone() }
+                    AssistantMarkdown { id, chat: active, source: message.content.clone() }
                 }
                 if !*editing.read() {
                     {media}

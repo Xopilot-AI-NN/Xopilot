@@ -55,6 +55,7 @@ pub fn build_select(
                 for (key, title) in options {
                     button {
                         class: "popup-item select-option",
+                        r#type: "button",
                         role: "option",
                         "aria-selected": key == value,
                         onclick: move |_| {

@@ -649,6 +649,21 @@ impl Database {
         rows.collect()
     }
 
+    /// Список материалов текущей базы без загрузки тел сообщений.
+    pub fn list_materials(
+        &self,
+    ) -> Result<Vec<(String, String)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT DISTINCT a.name, a.path FROM message_attachments a
+             JOIN messages m ON m.id = a.message_id
+             JOIN chats c ON c.id = m.chat_id ORDER BY a.name, a.path",
+        )?;
+        stmt.query_map([], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })?
+        .collect()
+    }
+
     /// Меняет название чата, не создавая новую историю.
     pub fn rename_chat(
         &self,
@@ -659,6 +674,39 @@ impl Database {
             "UPDATE chats SET title = ?1 WHERE id = ?2",
             params![title, chat_id],
         )? > 0)
+    }
+
+    /// Не заменяет название, которое уже изменилось после запуска генерации.
+    pub fn rename_chat_if(
+        &self,
+        chat_id: i64,
+        old: &str,
+        title: &str,
+    ) -> Result<bool> {
+        Ok(self.conn.execute(
+            "UPDATE chats SET title = ?1 WHERE id = ?2 AND COALESCE(title, '') = ?3",
+            params![title, chat_id, old],
+        )? > 0)
+    }
+
+    /// Обновляет название и связанные настройки в одной транзакции.
+    pub fn rename_chat_with<T, E>(
+        &self,
+        chat_id: i64,
+        title: &str,
+        update: impl FnOnce() -> std::result::Result<T, E>,
+    ) -> std::result::Result<Option<T>, E>
+    where
+        E: From<rusqlite::Error>,
+    {
+        let transaction =
+            self.conn.unchecked_transaction()?;
+        if !self.rename_chat(chat_id, title)? {
+            return Ok(None);
+        }
+        let result = update()?;
+        transaction.commit()?;
+        Ok(Some(result))
     }
 
     /// Собирает краткие сведения о разговорах для навигации.

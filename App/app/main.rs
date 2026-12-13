@@ -76,10 +76,13 @@ pub fn build_app_ui() -> Element {
     });
 
     let state = use_context_provider(|| {
-        Signal::new(AppState {
-            theme: "light".into(),
-            ..Default::default()
-        })
+        Signal::new_in_scope(
+            AppState {
+                theme: "light".into(),
+                ..Default::default()
+            },
+            dioxus::core::ScopeId::ROOT,
+        )
     });
     use_future(move || async move {
         state::initialize(state).await;
@@ -126,9 +129,11 @@ pub fn build_app_ui() -> Element {
             }
         }
     });
+    let session_revision =
+        use_memo(move || state.read().session_revision)();
     rsx! {
         self::build_window {
-            key: "{state.read().session_revision}",
+            key: "{session_revision}",
         }
 
         super::shared::static_assets::build_static_assets {}
@@ -144,23 +149,50 @@ pub fn build_window() -> Element {
     ))]
     use_context_provider(pet::PetContext::new);
     let mut state = use_context::<Signal<AppState>>();
-    let value = state.read();
-    let theme = value.theme.clone();
-    let ready = value.ready;
-    let has_store = value.store.is_some();
-    let error = value.error.clone();
-    let notice = value.notice.clone();
-    let pending_screen = value.pending_screen;
-    let pending_section = value.pending_section;
-    let approval = value.approval.clone();
+    let (
+        theme,
+        ready,
+        has_store,
+        error,
+        notice,
+        pending_screen,
+        pending_section,
+        approval,
+        outside_chat,
+    ) = use_memo(move || {
+        let value = state.read();
+        let has_store = value.store.is_some();
+        (
+            value.theme.clone(),
+            value.ready,
+            has_store,
+            (!has_store)
+                .then(|| value.error.clone())
+                .flatten(),
+            (!has_store)
+                .then(|| value.notice.clone())
+                .flatten(),
+            value.pending_screen,
+            value.pending_section,
+            value.approval.as_ref().map(|approval| {
+                (
+                    approval.title.clone(),
+                    approval.details.clone(),
+                )
+            }),
+            value.screen != state::Screen::Chat,
+        )
+    })();
     let approval_open = approval.is_some();
-    let outside_chat = value.screen != state::Screen::Chat;
     #[cfg(target_os = "linux")]
-    let workspace = value
-        .workspace
-        .clone()
-        .filter(|project| !project.folder.is_empty());
-    drop(value);
+    let workspace = use_memo(move || {
+        state
+            .read()
+            .workspace
+            .as_ref()
+            .filter(|project| !project.folder.is_empty())
+            .cloned()
+    })();
     use_effect(use_reactive(
         (&ready, &has_store),
         move |(ready, has_store)| {
@@ -288,6 +320,7 @@ pub fn build_window() -> Element {
                 }
                 dialogs::build_overlay {
                 }
+                chat::edit_chat::ChatEditOverlay {}
                 if outside_chat {
                     aside {
                         class: "activity-corner",
@@ -373,7 +406,7 @@ pub fn build_window() -> Element {
                     }
                 }
             }
-            if let Some(approval) = approval {
+            if let Some((title, details)) = approval {
                 div {
                     class: "modal-backdrop confirmation-backdrop",
                     section {
@@ -389,11 +422,11 @@ pub fn build_window() -> Element {
                             }
                         },
                         h2 {
-                            "{approval.title}"
+                            "{title}"
                         }
                         pre {
                             class: "approval-details",
-                            "{approval.details}"
+                            "{details}"
                         }
                         div {
                             class: "row dialog-actions",

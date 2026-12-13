@@ -227,6 +227,7 @@ pub fn title(tool: &str) -> &str {
         "read_website" => "Чтение сайта",
         "search_chats" => "Поиск в истории",
         "list_recent_chats" => "Последние чаты",
+        "rename_chat" => "Переименование чата",
         "discover_tools" => "Доступные действия",
         MODEL_STEP => "Запрос к модели",
         _ => "Действие агента",

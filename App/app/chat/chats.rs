@@ -1,24 +1,48 @@
 // Файл: App/app/chat/chats.rs
 // Описание: Диалог списка чатов с поиском, переименованием и удалением.
-use crate::{
-    app::{
-        shared::icons,
-        state::{self, AppState},
-    },
-    services,
+use crate::app::{
+    shared::icons,
+    state::{self, AppState},
 };
 use dioxus::prelude::*;
+
+#[component]
+pub(in crate::app) fn ChatActivity(
+    busy: bool,
+    unread: bool,
+) -> Element {
+    rsx! {
+        if busy || unread {
+            span { class: "chat-list-activity",
+                if busy { span { class: "chat-status-badge", "В работе" } }
+                if unread { span { class: "chat-status-badge unread", "Новый ответ" } }
+            }
+        }
+    }
+}
 
 /// Показывает историю с поиском и действиями над разговорами.
 #[component]
 pub fn build_chats_dialog() -> Element {
-    let state = use_context::<Signal<AppState>>();
+    let mut state = use_context::<Signal<AppState>>();
     let mut query = use_signal(String::new);
     let mut deleting = use_signal(|| None::<i64>);
-    let mut renaming = use_signal(|| None::<i64>);
-    let mut title = use_signal(String::new);
-    let items = state.read().chats.clone();
-    let active = state.read().active;
+
+    let value = state.read();
+    let items = value
+        .chats
+        .iter()
+        .map(|chat| {
+            (
+                chat.clone(),
+                value.is_chat_busy(chat.id),
+                value.unread_chats.contains(&chat.id),
+            )
+        })
+        .collect::<Vec<_>>();
+    let active = value.active;
+    let changing_chat = value.changing_chat;
+    drop(value);
     let needle = query.read().to_lowercase();
     rsx! {
         div {
@@ -29,7 +53,10 @@ pub fn build_chats_dialog() -> Element {
                     name: "search",
                 }
                 input {
+                    id: "all-chats-search",
+                    "data-dialog-focus": cfg!(not(target_os = "android")).then_some(""),
                     placeholder: "Поиск по чатам",
+                    "aria-keyshortcuts": "Control+K",
                     "aria-label": "Поиск по чатам",
                     value: "{query}",
                     oninput: move |e| query.set(e.value()),
@@ -37,7 +64,7 @@ pub fn build_chats_dialog() -> Element {
             }
             button {
                 class: "button",
-                disabled: state.read().busy,
+                disabled: changing_chat,
                 onclick: move |_| {
                     spawn(async move {
                         let result = state::new_chat(state).await;
@@ -52,13 +79,13 @@ pub fn build_chats_dialog() -> Element {
         }
         div {
             class: "chat-list",
-            for item in items.into_iter().filter(|item| item.title.to_lowercase().contains(&needle)) {
+            for (item, busy, unread) in items.into_iter().filter(|(item, _, _)| item.title.to_lowercase().contains(&needle)) {
                 div {
                     class: if active == Some(item.id) { "chat-list-row active" } else { "chat-list-row" },
                     key: "{item.id}",
                     button {
                         class: "chat-list-link",
-                        disabled: state.read().busy,
+                        disabled: changing_chat,
                         onclick: move |_| {
                             spawn(async move {
                                 let result = state::switch_chat(state, item.id).await;
@@ -79,16 +106,15 @@ pub fn build_chats_dialog() -> Element {
                             small {
                                 "Обычный чат · сообщений: {item.count}"
                             }
+                            ChatActivity { busy, unread }
                         }
                     }
                     button {
                         class: "plain-icon",
-                        title: "Переименовать чат",
-                        disabled: state.read().busy,
-                        onclick: move |_| {
-                            renaming.set(Some(item.id));
-                            title.set(item.title.clone());
-                        },
+                        title: "Редактировать чат",
+                        "aria-haspopup": "dialog",
+                        disabled: changing_chat,
+                        onclick: move |_| state.write().chat_edit = Some(item.id),
                         icons::build_icon {
                             name: "edit",
                         }
@@ -96,7 +122,7 @@ pub fn build_chats_dialog() -> Element {
                     button {
                         class: "plain-icon danger",
                         title: "Удалить чат",
-                        disabled: state.read().busy,
+                        disabled: changing_chat || busy,
                         onclick: move |_| deleting.set(Some(item.id)),
                         icons::build_icon {
                             name: "delete_outline",
@@ -105,55 +131,7 @@ pub fn build_chats_dialog() -> Element {
                 }
             }
         }
-        if let Some(id) = *renaming.read() {
-            section {
-                class: "section",
-                label {
-                    class: "field",
-                    "Название чата"
-                    input {
-                        value: "{title}",
-                        oninput: move |e| title.set(e.value()),
-                    }
-                }
-                div {
-                    class: "row dialog-actions",
-                    button {
-                        class: "button",
-                        onclick: move |_| renaming.set(None),
-                        "Отмена"
-                    }
-                    button {
-                        class: "button primary",
-                        onclick: move |_| {
-                            spawn(async move {
-                                let result = async {
-                                    let value = title.read().trim().to_owned();
-                                    anyhow::ensure!(
-                                        ! value.is_empty(), "Введите название чата"
-                                    );
-                                    let store = state::store(state)?;
-                                    services::runtime::blocking(move || {
-                                            store
-                                                .with(|db| {
-                                                    db.rename_chat(id, &value)?;
-                                                    Ok(())
-                                                })
-                                        })
-                                        .await?;
-                                    state::refresh(state, active).await?;
-                                    renaming.set(None);
-                                    Ok(())
-                                }
-                                    .await;
-                                state::report(state, result);
-                            });
-                        },
-                        "Сохранить"
-                    }
-                }
-            }
-        }
+
         if let Some(id) = *deleting.read() {
             section {
                 class: "section",

@@ -1,4 +1,4 @@
-// Статус и пауза относятся к текущему запросу и остаются рядом с ответом.
+// Статус активного запроса отображается под карточкой хода работы.
 use crate::app::state::AppState;
 use dioxus::prelude::*;
 
@@ -6,7 +6,7 @@ use dioxus::prelude::*;
 pub fn build_task_messages(
     summary_streaming: bool,
 ) -> Element {
-    let mut state = use_context::<Signal<AppState>>();
+    let state = use_context::<Signal<AppState>>();
     let value = state.read();
     let control = value
         .agent_control
@@ -24,7 +24,7 @@ pub fn build_task_messages(
         || stopping
         || paused
         || awaiting_approval;
-    if !show_status && control.is_none() {
+    if !show_status {
         return rsx! {};
     }
     let status = if stopping {
@@ -45,32 +45,11 @@ pub fn build_task_messages(
     rsx! {
         div {
             class: "agent-inline",
-            if show_status {
-                span {
-                    class: "agent-inline-label",
-                    role: "status",
-                    "data-working": !paused,
-                    "{status}"
-                }
-            }
-            if let Some(control) = control {
-                button {
-                    class: "agent-inline-control",
-                    onclick: move |_| {
-                        let paused = !control.paused();
-                        control.set_paused(paused);
-                        state.write().agent_progress = if paused {
-                            "На паузе".into()
-                        } else {
-                            "Продолжаю задачу".into()
-                        };
-                    },
-                    if paused {
-                        "Продолжить"
-                    } else {
-                        "Пауза"
-                    }
-                }
+            span {
+                class: "agent-inline-label",
+                role: "status",
+                "data-working": !paused,
+                "{status}"
             }
         }
     }
