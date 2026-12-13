@@ -10,7 +10,8 @@ const result = await build({
   bundle: true,
   format: 'iife',
   globalName: 'XopilotWorkspaceCodeMirror',
-  target: ['safari14', 'chrome100'],
+  // esbuild 0.28 requires Safari 14.1 for native destructuring.
+  target: ['safari14.1', 'chrome100'],
   minify: true,
   legalComments: 'eof',
   metafile: true,
