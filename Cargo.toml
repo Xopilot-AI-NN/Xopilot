@@ -7,6 +7,12 @@ version = "2.0.13"
 edition = "2024"
 license = "MIT"
 
+[patch.crates-io]
+# Wry's selector generator still needs PHF 0.8. Use the upstream commit
+# that moves it to rand 0.8 without changing PHF's API (RUSTSEC-2026-0097).
+phf_generator = { git = "https://github.com/sfackler/rust-phf.git", rev = "6d5bfb4a377270d2ae69e05347044b1a95499973" }
+phf_shared = { git = "https://github.com/sfackler/rust-phf.git", rev = "6d5bfb4a377270d2ae69e05347044b1a95499973" }
+
 [profile.release]
 lto = "thin"
 strip = true

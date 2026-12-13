@@ -8,6 +8,6 @@ publish = false
 [workspace]
 
 [dependencies]
-gtk = "=0.18.2"
-javascriptcore-rs = "=1.1.2"
-webkit2gtk = { version = "=2.0.1", features = ["v2_36"] }
+gtk = "=0.19.0"
+javascriptcore-rs = "=2.0.0"
+webkit2gtk = { version = "=3.0.0", features = ["v2_36"] }
