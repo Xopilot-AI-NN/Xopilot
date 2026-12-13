@@ -1365,6 +1365,7 @@ pub async fn send_live(
     chat: i64,
     text: String,
     frame: Option<(&'static str, Vec<u8>)>,
+    pinned_config: services::generation::Configuration,
 ) -> Result<String> {
     {
         let value = state.read();
@@ -1405,9 +1406,13 @@ pub async fn send_live(
         }
         return Err(error);
     }
-    Ok(send_pending_for(state, chat)
-        .await?
-        .unwrap_or_default())
+    Ok(send_pending_with_config(
+        state,
+        chat,
+        Some(pinned_config),
+    )
+    .await?
+    .unwrap_or_default())
 }
 
 /// Повторно запускает один запрос, очищая его прежний журнал шагов.
@@ -1453,8 +1458,18 @@ pub(crate) async fn send_pending(
 }
 
 pub(crate) async fn send_pending_for(
+    state: Signal<AppState>,
+    chat_id: i64,
+) -> Result<Option<String>> {
+    send_pending_with_config(state, chat_id, None).await
+}
+
+async fn send_pending_with_config(
     mut state: Signal<AppState>,
     chat_id: i64,
+    pinned_config: Option<
+        services::generation::Configuration,
+    >,
 ) -> Result<Option<String>> {
     {
         let value = state.read();
@@ -1474,8 +1489,13 @@ pub(crate) async fn send_pending_for(
         let next =
             state.peek().next_queued_request(chat_id);
         let Some(request_id) = next else { break };
-        let result =
-            send_one(state, chat_id, request_id).await;
+        let result = send_one(
+            state,
+            chat_id,
+            request_id,
+            pinned_config.clone(),
+        )
+        .await;
         let should_continue = matches!(result, Ok(Some(_)));
         if first.is_none() {
             first = Some(result);
@@ -1616,6 +1636,9 @@ async fn send_one(
     mut state: Signal<AppState>,
     id: i64,
     request_id: i64,
+    pinned_config: Option<
+        services::generation::Configuration,
+    >,
 ) -> Result<Option<String>> {
     let store = store(state)?;
     store.with(|db| {
@@ -1679,13 +1702,18 @@ async fn send_one(
         cached_title_history = title_history.clone();
         let title_request = request.clone();
         let worker_store = store.clone();
+        let pinned_for_worker = pinned_config.clone();
         let (config, workspace, agent_settings) = services::runtime::blocking(move || {
             // Ошибка извлечения памяти не должна мешать ответу на сохранённое сообщение.
             if let Err(error) = services::user_memory::capture(&worker_store, &request) {
                 tracing::warn!("Не удалось автоматически сохранить память: {error}");
             }
+            let config = match pinned_for_worker {
+                Some(pinned) => pinned,
+                None => services::generation::selected(&worker_store)?,
+            };
             Ok((
-                services::generation::selected(&worker_store)?,
+                config,
                 services::workspaces::chat_workspace(&worker_store, id)?,
                 services::agent::settings(&worker_store, id)?,
             ))
@@ -1717,9 +1745,21 @@ async fn send_one(
         };
         let first_config = config.clone();
         let title_config = config.clone();
-        let (model, local) = {
-            let value = state.peek();
-            (value.model.clone(), value.model_local)
+        let (model, local) = match &pinned_config {
+            Some(services::generation::Configuration::Api(api)) => {
+                (api.model.clone(), false)
+            }
+            Some(services::generation::Configuration::Local { path, .. }) => (
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or("local")
+                    .to_string(),
+                true,
+            ),
+            None => {
+                let value = state.peek();
+                (value.model.clone(), value.model_local)
+            }
         };
         let allow_inline = !agent_settings.enabled && !state.peek().live_active;
         let task = services::runtime::runtime().spawn(async move {

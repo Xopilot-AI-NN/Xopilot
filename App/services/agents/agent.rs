@@ -265,6 +265,7 @@ pub fn parse(text: &str) -> Result<Reply> {
 #[derive(Clone, Copy)]
 enum ToolScope {
     Read,
+    CrossChatRead,
     Change,
     Computer,
     ProjectRead,
@@ -288,7 +289,10 @@ impl ToolScope {
     fn needs_folder(self) -> bool {
         !matches!(
             self,
-            Self::Read | Self::Change | Self::Computer
+            Self::Read
+                | Self::CrossChatRead
+                | Self::Change
+                | Self::Computer
         )
     }
 
@@ -443,8 +447,8 @@ const TOOL_CATALOG: &[(&str, &str, ToolScope, &str)] = {
         (
             "list_recent_chats",
             "{}",
-            Read,
-            "Find recent conversations other than the current one when relevant to the request.",
+            CrossChatRead,
+            "Find recent conversations other than the current one when explicitly requested; requires user confirmation.",
         ),
         (
             "rename_chat",
@@ -454,9 +458,9 @@ const TOOL_CATALOG: &[(&str, &str, ToolScope, &str)] = {
         ),
         (
             "search_chats",
-            "{query}",
+            "{query,include_other_chats?:bool}",
             Read,
-            "Find excerpts from chat history when the user refers to earlier conversations.",
+            "Search messages in the current chat by default. Only pass include_other_chats:true when the user explicitly asks to search other conversations (requires confirmation).",
         ),
         (
             "inspect_computer_folder",
@@ -485,6 +489,11 @@ fn available_tools(
                 || scope.research_allowed())
                 && (!matches!(scope, ToolScope::Computer)
                     || (settings.enabled && computer))
+                && (!matches!(
+                    scope,
+                    ToolScope::CrossChatRead
+                ) || (settings.enabled
+                    && !settings.read_only))
                 && (!scope.needs_folder()
                     || !workspace.folder.is_empty())
                 && (!scope.needs_workspace_id()
@@ -1549,19 +1558,82 @@ async fn execute(
             })?;
             Ok(json!({"ok": true, "title": title}))
         }
-        "list_recent_chats" => context.store.with(|db| {
-            Ok(json!(
-                db.list_chat_summaries()?
-                    .into_iter()
-                    .filter(|c| c.0 != context.chat)
-                    .take(20)
-                    .collect::<Vec<_>>()
-            ))
-        }),
+        "list_recent_chats" => {
+            ensure!(
+                context.settings.enabled,
+                "Включите адаптивный агент"
+            );
+            approve(
+                context,
+                token,
+                "Доступ к списку других чатов",
+                "Агент запрашивает названия и сводки других чатов. При использовании внешнего API эти данные могут быть переданы провайдеру.".into(),
+                true,
+            )
+            .await?;
+            context.store.with(|db| {
+                Ok(json!(
+                    db.list_chat_summaries()?
+                        .into_iter()
+                        .filter(|c| c.0 != context.chat)
+                        .take(20)
+                        .collect::<Vec<_>>()
+                ))
+            })
+        }
         "search_chats" => {
             let query =
                 string(arguments, "query")?.to_lowercase();
-            context.store.with(|db|{let mut hits=Vec::new();for (id,title,_) in db.list_chats()?.into_iter().take(200){for message in db.get_messages(id)?{if message.content.to_lowercase().contains(&query){hits.push(json!({"chat_id":id,"title":title,"excerpt":message.content.chars().take(400).collect::<String>()}));if hits.len()>=20{return Ok(json!(hits));}}}}Ok(json!(hits))})
+            let include_other = arguments
+                .get("include_other_chats")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            if include_other {
+                ensure!(
+                    !context.settings.read_only,
+                    "Исследователь может искать только в текущем чате"
+                );
+                ensure!(
+                    context.settings.enabled,
+                    "Включите адаптивный агент"
+                );
+                approve(
+                    context,
+                    token,
+                    "Поиск по другим чатам",
+                    format!(
+                        "Запрос: {query}\nАгент запрашивает доступ к истории других чатов. При использовании внешнего API найденные фрагменты могут быть переданы провайдеру."
+                    ),
+                    true,
+                )
+                .await?;
+                context.store.with(|db| {
+                    let mut hits = Vec::new();
+                    for (id, title, _) in
+                        db.list_chats()?.into_iter().take(200)
+                    {
+                        for message in db.get_messages(id)? {
+                            if message.content.to_lowercase().contains(&query) {
+                                hits.push(json!({"chat_id": id, "title": title, "excerpt": message.content.chars().take(400).collect::<String>()}));
+                                if hits.len() >= 20 { return Ok(json!(hits)); }
+                            }
+                        }
+                    }
+                    Ok(json!(hits))
+                })
+            } else {
+                context.store.with(|db| {
+                    let title = db.list_chats()?.into_iter().find(|(id, _, _)| *id == context.chat).map(|(_, title, _)| title).unwrap_or_default();
+                    let mut hits = Vec::new();
+                    for message in db.get_messages(context.chat)? {
+                        if message.content.to_lowercase().contains(&query) {
+                            hits.push(json!({"chat_id": context.chat, "title": title, "excerpt": message.content.chars().take(400).collect::<String>()}));
+                            if hits.len() >= 20 { return Ok(json!(hits)); }
+                        }
+                    }
+                    Ok(json!(hits))
+                })
+            }
         }
         _ => bail!(
             "Нет реализации инструмента {}",
@@ -2819,11 +2891,15 @@ mod research_tests {
                 "search_web",
                 "read_website",
                 "search_memory",
-                "list_recent_chats",
                 "search_chats",
             ] {
                 assert!(names.contains(&name), "{name}");
             }
+            assert_eq!(
+                names.contains(&"list_recent_chats"),
+                !read_only && context.settings.enabled,
+                "list_recent_chats"
+            );
             if !attached {
                 let error = execute(
                     &Call { tool: "read_project_file".into(), arguments: json!({"path":"example.txt"}) },
@@ -2910,6 +2986,155 @@ mod research_tests {
             error.to_string().contains("Исследователь")
         );
         assert_eq!(std::fs::read_to_string(path)?, "old");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn search_chats_defaults_to_current_chat_and_requires_approval_for_other_chats()
+    -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let db = advanced_xopilot::db::Database::open(
+            dir.path().join("xopilot.db"),
+            "test-key",
+        )?;
+        let chat_a = db.create_chat("Чат A")?;
+        let chat_b = db.create_chat("Чат B")?;
+        db.add_message_full(
+            chat_a,
+            "user",
+            "секретный маркер альфа",
+            None,
+            None,
+            &[],
+            None,
+        )?;
+        db.add_message_full(
+            chat_b,
+            "user",
+            "секретный маркер бета",
+            None,
+            None,
+            &[],
+            None,
+        )?;
+        let store = Store::new(db);
+        let token = CancellationToken::new();
+
+        // По умолчанию search_chats ищет только в текущем чате (даже в read_only).
+        let read_only_ctx = ContextData {
+            store: store.clone(),
+            chat: chat_a,
+            workspace: Workspace::default(),
+            settings: Settings {
+                enabled: true,
+                read_only: true,
+                automatic: true,
+                ..Default::default()
+            },
+            control: Default::default(),
+            events: mpsc::unbounded_channel().0,
+        };
+        let hits = execute(
+            &Call { tool: "search_chats".into(), arguments: json!({"query": "секретный маркер"}) },
+            &read_only_ctx,
+            &token,
+            &mut HashMap::new(),
+        ).await?;
+        let arr = hits.as_array().unwrap();
+        assert_eq!(arr.len(), 1);
+        assert_eq!(arr[0]["chat_id"], chat_a);
+
+        // В read_only запрещён выход за пределы текущего чата.
+        let err = execute(
+            &Call { tool: "search_chats".into(), arguments: json!({"query": "бета", "include_other_chats": true}) },
+            &read_only_ctx,
+            &token,
+            &mut HashMap::new(),
+        ).await.unwrap_err();
+        assert!(err.to_string().contains("текущем чате"));
+
+        let err_list = execute(
+            &Call {
+                tool: "list_recent_chats".into(),
+                arguments: json!({}),
+            },
+            &read_only_ctx,
+            &token,
+            &mut HashMap::new(),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            err_list.to_string().contains("Исследователь")
+        );
+
+        // Даже в automatic-режиме чтение других чатов требует явного подтверждения.
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let auto_ctx = ContextData {
+            store: store.clone(),
+            chat: chat_a,
+            workspace: Workspace::default(),
+            settings: Settings {
+                enabled: true,
+                read_only: false,
+                automatic: true,
+                ..Default::default()
+            },
+            control: Default::default(),
+            events: tx,
+        };
+        let deny_task = tokio::spawn(async move {
+            while let Some(event) = rx.recv().await {
+                if let Event::Approval(approval) = event {
+                    approval.answer(false);
+                    break;
+                }
+            }
+        });
+        let denied = execute(
+            &Call { tool: "search_chats".into(), arguments: json!({"query": "бета", "include_other_chats": true}) },
+            &auto_ctx,
+            &token,
+            &mut HashMap::new(),
+        ).await.unwrap_err();
+        deny_task.await?;
+        assert!(
+            denied.to_string().contains("не подтвердил")
+        );
+
+        // После явного согласия пользователя поиск по другим чатам разрешается.
+        let (tx2, mut rx2) = mpsc::unbounded_channel();
+        let approved_ctx = ContextData {
+            store,
+            chat: chat_a,
+            workspace: Workspace::default(),
+            settings: Settings {
+                enabled: true,
+                read_only: false,
+                automatic: true,
+                ..Default::default()
+            },
+            control: Default::default(),
+            events: tx2,
+        };
+        let allow_task = tokio::spawn(async move {
+            while let Some(event) = rx2.recv().await {
+                if let Event::Approval(approval) = event {
+                    approval.answer(true);
+                    break;
+                }
+            }
+        });
+        let all_hits = execute(
+            &Call { tool: "search_chats".into(), arguments: json!({"query": "бета", "include_other_chats": true}) },
+            &approved_ctx,
+            &token,
+            &mut HashMap::new(),
+        ).await?;
+        allow_task.await?;
+        let all_arr = all_hits.as_array().unwrap();
+        assert_eq!(all_arr.len(), 1);
+        assert_eq!(all_arr[0]["chat_id"], chat_b);
         Ok(())
     }
 }

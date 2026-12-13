@@ -140,7 +140,7 @@ struct LiveClient {
     muted: Signal<bool>,
     captions: Signal<Captions>,
     media: Media,
-    store: services::db::Store,
+    config: services::generation::Configuration,
     chat: i64,
 }
 
@@ -175,13 +175,11 @@ impl Client for LiveClient {
         audio: Vec<u8>,
         token: CancellationToken,
     ) -> Result<String> {
-        let config =
-            services::generation::audio_configuration(
-                &self.store,
-            )?;
         services::runtime::background(
             services::voice::transcribe(
-                config, audio, token,
+                self.config.clone(),
+                audio,
+                token,
             ),
         )
         .await
@@ -202,7 +200,11 @@ impl Client for LiveClient {
             return Ok(String::new());
         }
         let sending = state::send_live(
-            self.state, self.chat, text, frame,
+            self.state,
+            self.chat,
+            text,
+            frame,
+            self.config.clone(),
         );
         tokio::pin!(sending);
         tokio::select! {
@@ -507,10 +509,10 @@ pub fn LiveButton(visible: bool) -> Element {
                                 let chat = state.peek().active.context("Сначала откройте чат")?;
                                 let store = state::store(state)?;
                                 anyhow::ensure!(services::pc_session::find(&store, chat).is_none(), "Остановите управление ПК перед запуском Live");
-                                services::generation::audio_configuration(&store).context("Для Live выберите модель с поддержкой аудио")?;
-                                Ok((chat, store))
+                                let pinned = services::generation::audio_configuration(&store).context("Для Live выберите модель с поддержкой аудио")?;
+                                Ok((chat, pinned))
                             })();
-                            let (chat, store) = match config {
+                            let (chat, pinned_config) = match config {
                                 Ok(value) => value,
                                 Err(cause) => { error.set(format!("{cause:#}")); return; }
                             };
@@ -521,7 +523,7 @@ pub fn LiveButton(visible: bool) -> Element {
                             state.write().live_active = true;
                             phase.set(Some(Phase::Listening));
                             spawn(async move {
-                                let mut client = LiveClient { state, phase, muted, captions, media, store, chat };
+                                let mut client = LiveClient { state, phase, muted, captions, media, config: pinned_config, chat };
                                 let result = services::live::run(&mut client, token.clone()).await;
                                 { let mut value = state.write();
                                     value.uploading = false;
