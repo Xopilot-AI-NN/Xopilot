@@ -247,6 +247,67 @@ fn json_object(output: &str) -> &str {
     }
 }
 
+/// Очередь может содержать уже видимые независимые вопросы. Их не передаю первой реплике
+/// предыдущей задачи. Отложенный запрос ставлю последним для провайдеров, ожидающих ход пользователя.
+pub fn history_for_request(
+    history: &[StoredMessage],
+    request_id: i64,
+    pending: &std::collections::VecDeque<i64>,
+) -> Result<Vec<StoredMessage>> {
+    let mut history = history
+        .iter()
+        .filter(|message| !pending.contains(&message.id))
+        .cloned()
+        .collect::<Vec<_>>();
+    let index = history
+        .iter()
+        .position(|message| message.id == request_id)
+        .ok_or_else(|| anyhow::anyhow!("Отправленное сообщение отсутствует в истории"))?;
+    let request = history.remove(index);
+    history.push(request);
+    Ok(history)
+}
+
+/// В ленте сохраняется время отправки. Для модели помещаем запросы перед ответом на них,
+/// даже если пользователь отправил следующий запрос до окончания предыдущего.
+pub fn model_history(
+    history: &[StoredMessage],
+    replies: &std::collections::HashMap<i64, i64>,
+) -> Vec<StoredMessage> {
+    let answers = history
+        .iter()
+        .filter(|message| message.role == "ai")
+        .map(|message| message.id)
+        .collect::<std::collections::HashSet<_>>();
+    let mut last_reply = 0;
+    let mut ordered = history
+        .iter()
+        .map(|message| {
+            let key = if let Some(&reply) = replies
+                .get(&message.id)
+                .filter(|reply| answers.contains(reply))
+            {
+                last_reply = last_reply.max(reply);
+                (reply, 0)
+            } else if message.role == "user"
+                && message.id < last_reply
+            {
+                // Сообщение могло прийти до окончания предыдущего ответа.
+                (last_reply, 2)
+            } else {
+                (message.id, 1)
+            };
+            (key, message.clone())
+        })
+        .collect::<Vec<_>>();
+    ordered
+        .sort_by_key(|(key, message)| (*key, message.id));
+    ordered
+        .into_iter()
+        .map(|(_, message)| message)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -313,65 +374,4 @@ mod tests {
         );
         assert!(batch_replies(r#"{"decision":"send","text":"Дополнение","covered":[5]}"#, &[]).is_err());
     }
-}
-
-/// Очередь может содержать уже видимые независимые вопросы. Их не передаю первой реплике
-/// предыдущей задачи. Отложенный запрос ставлю последним для провайдеров, ожидающих ход пользователя.
-pub fn history_for_request(
-    history: &[StoredMessage],
-    request_id: i64,
-    pending: &std::collections::VecDeque<i64>,
-) -> Result<Vec<StoredMessage>> {
-    let mut history = history
-        .iter()
-        .filter(|message| !pending.contains(&message.id))
-        .cloned()
-        .collect::<Vec<_>>();
-    let index = history
-        .iter()
-        .position(|message| message.id == request_id)
-        .ok_or_else(|| anyhow::anyhow!("Отправленное сообщение отсутствует в истории"))?;
-    let request = history.remove(index);
-    history.push(request);
-    Ok(history)
-}
-
-/// В ленте сохраняется время отправки. Для модели помещаем запросы перед ответом на них,
-/// даже если пользователь отправил следующий запрос до окончания предыдущего.
-pub fn model_history(
-    history: &[StoredMessage],
-    replies: &std::collections::HashMap<i64, i64>,
-) -> Vec<StoredMessage> {
-    let answers = history
-        .iter()
-        .filter(|message| message.role == "ai")
-        .map(|message| message.id)
-        .collect::<std::collections::HashSet<_>>();
-    let mut last_reply = 0;
-    let mut ordered = history
-        .iter()
-        .map(|message| {
-            let key = if let Some(&reply) = replies
-                .get(&message.id)
-                .filter(|reply| answers.contains(reply))
-            {
-                last_reply = last_reply.max(reply);
-                (reply, 0)
-            } else if message.role == "user"
-                && message.id < last_reply
-            {
-                // Сообщение могло прийти до окончания предыдущего ответа.
-                (last_reply, 2)
-            } else {
-                (message.id, 1)
-            };
-            (key, message.clone())
-        })
-        .collect::<Vec<_>>();
-    ordered
-        .sort_by_key(|(key, message)| (*key, message.id));
-    ordered
-        .into_iter()
-        .map(|(_, message)| message)
-        .collect()
 }

@@ -518,7 +518,7 @@ impl Bench {
         }
         let result = blocking(move || Ok(paths.into_iter().map(|(path, epoch, expected)| {
             let disk = match workspace_document::open(&root, &path) {
-                Ok(Document::Text { revision, text, .. }) if revision != expected => Some(DiskChange::Changed { text: text.into(), revision: revision }),
+                Ok(Document::Text { revision, text, .. }) if revision != expected => Some(DiskChange::Changed { text: text.into(), revision }),
                 Ok(Document::Text { .. }) => None,
                 Ok(Document::Metadata { .. }) => Some(DiskChange::Unavailable("Файл на диске больше не доступен как текст.".into())),
                 Err(error) => Some(DiskChange::Unavailable(format!("Исходный путь недоступен: файл удалён, перемещён или не читается. {error:#}"))),

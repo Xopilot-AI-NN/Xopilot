@@ -27,7 +27,7 @@ fn compact_limit(tokens: u64) -> String {
     } else {
         "≈"
     };
-    if tenths % 10 == 0 {
+    if tenths.is_multiple_of(10) {
         format!("{prefix}{} {suffix}", tenths / 10)
     } else {
         format!(
@@ -50,7 +50,7 @@ fn grouped_tokens(count: u64) -> String {
     let digits = count.to_string();
     let mut grouped = String::new();
     for (i, digit) in digits.chars().enumerate() {
-        if i != 0 && (digits.len() - i) % 3 == 0 {
+        if i != 0 && (digits.len() - i).is_multiple_of(3) {
             grouped.push('\u{202f}');
         }
         grouped.push(digit);
@@ -787,9 +787,11 @@ mod tests {
 
     #[test]
     fn session_rows_mark_inexact_mix() {
-        let mut session = SessionUsage::default();
-        session.requests = 1;
-        session.exact = false;
+        let session = SessionUsage {
+            requests: 1,
+            exact: false,
+            ..Default::default()
+        };
         let rows = session_row_texts(&session, None);
         assert!(
             rows.iter()

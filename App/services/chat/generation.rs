@@ -161,7 +161,8 @@ pub async fn reply(
     token: CancellationToken,
     updates: tokio::sync::mpsc::UnboundedSender<String>,
 ) -> Result<String> {
-    reply_measured(config, messages, token, updates, None).await
+    reply_measured(config, messages, token, updates, None)
+        .await
 }
 
 pub(crate) async fn reply_measured(
@@ -174,8 +175,11 @@ pub(crate) async fn reply_measured(
     match config {
         Configuration::Api(config) => {
             Ok(api_chat::generate_chat_reply(
-                config, messages, token, updates, false, metrics,
-            ).await?.text)
+                config, messages, token, updates, false,
+                metrics,
+            )
+            .await?
+            .text)
         }
         Configuration::Local { path, backend } => {
             let messages =
@@ -270,7 +274,12 @@ async fn attempt(
         }
         emitted
     });
-    let measured = metrics.map(|accumulator| (accumulator, metrics::estimate_input(&messages, &[])));
+    let measured = metrics.map(|accumulator| {
+        (
+            accumulator,
+            metrics::estimate_input(&messages, &[]),
+        )
+    });
     let result = super::runtime::blocking(move || {
         super::litert::generate_measured(
             path,

@@ -66,11 +66,11 @@ pub fn build_memory(mut dirty: Signal<bool>) -> Element {
                         &store, enabled, automatic,
                     )
                 });
-            if result.is_ok() {
-                if let Some(value) = data.write().as_mut() {
-                    value["enabled"] = enabled.into();
-                    value["automatic"] = automatic.into();
-                }
+            if result.is_ok()
+                && let Some(value) = data.write().as_mut()
+            {
+                value["enabled"] = enabled.into();
+                value["automatic"] = automatic.into();
             }
             state::report(state, result);
         };

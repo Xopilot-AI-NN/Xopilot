@@ -124,12 +124,11 @@ pub(crate) async fn fetch(
             .append_pair("model", &config.model);
         if let Some(value) =
             get(&client, props, &config.key, false).await
-        {
-            if let Some(n) = positive(
+            && let Some(n) = positive(
                 &value["default_generation_settings"]["n_ctx"],
-            ) {
-                return Some(ContextLimit::Server(n));
-            }
+            )
+        {
+            return Some(ContextLimit::Server(n));
         }
     }
     base.set_path(&format!("{path}/models"));

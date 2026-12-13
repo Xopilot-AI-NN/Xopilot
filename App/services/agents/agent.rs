@@ -127,8 +127,13 @@ impl Default for Control {
     }
 }
 impl Control {
-    pub(crate) fn measured(metrics: generation::metrics::Accumulator) -> Self {
-        Self { metrics: Some(metrics), ..Self::default() }
+    pub(crate) fn measured(
+        metrics: generation::metrics::Accumulator,
+    ) -> Self {
+        Self {
+            metrics: Some(metrics),
+            ..Self::default()
+        }
     }
 
     /// Возвращает текущий флаг паузы задачи.
@@ -578,7 +583,9 @@ pub struct ContextData {
     pub events: mpsc::UnboundedSender<Event>,
 }
 impl ContextData {
-    pub(super) fn metrics(&self) -> Option<&generation::metrics::Accumulator> {
+    pub(super) fn metrics(
+        &self,
+    ) -> Option<&generation::metrics::Accumulator> {
         self.control.metrics.as_ref()
     }
 
@@ -1008,13 +1015,15 @@ pub async fn run(
                 if stuck {
                     return summarize(
                         config,
-                        &goal,
-                        &receipts,
-                        "Остановил повторяющиеся действия.",
+                        SummaryRequest {
+                            goal: &goal,
+                            receipts: &receipts,
+                            reason: "Остановил повторяющиеся действия.",
+                            verify_canvas_count,
+                        },
                         &context,
                         token,
                         updates,
-                        verify_canvas_count,
                     )
                     .await;
                 }
@@ -1039,26 +1048,37 @@ pub async fn run(
     }
     summarize(
         config,
-        &goal,
-        &receipts,
-        "Достигнут лимит шагов агента. Ниже — фактические результаты.",
+        SummaryRequest {
+            goal: &goal,
+            receipts: &receipts,
+            reason: "Достигнут лимит шагов агента. Ниже — фактические результаты.",
+            verify_canvas_count,
+        },
         &context,
         token,
         updates,
-        verify_canvas_count,
     )
     .await
 }
+struct SummaryRequest<'a> {
+    goal: &'a str,
+    receipts: &'a [Value],
+    reason: &'a str,
+    verify_canvas_count: bool,
+}
+
 /// Прерывает цикл инструментов и формирует итог только из полученных результатов.
 async fn summarize(
     config: Configuration,
-    goal: &str,
-    receipts: &[Value],
-    reason: &str,
+    SummaryRequest {
+        goal,
+        receipts,
+        reason,
+        verify_canvas_count,
+    }: SummaryRequest<'_>,
     context: &ContextData,
     token: CancellationToken,
     updates: mpsc::UnboundedSender<String>,
-    verify_canvas_count: bool,
 ) -> Result<String> {
     ensure!(
         !verify_canvas_count
@@ -1519,9 +1539,14 @@ async fn execute(
         }
         "rename_chat" => {
             let raw = string(arguments, "title")?;
-            let title = crate::services::chat_title::normalize_title(&raw);
-            ensure!(!title.is_empty(), "Название чата не должно быть пустым");
-            context.store.with(|db| Ok(db.rename_chat(context.chat, &title)?))?;
+            let title = crate::services::chat_title::normalize_title(raw);
+            ensure!(
+                !title.is_empty(),
+                "Название чата не должно быть пустым"
+            );
+            context.store.with(|db| {
+                Ok(db.rename_chat(context.chat, &title)?)
+            })?;
             Ok(json!({"ok": true, "title": title}))
         }
         "list_recent_chats" => context.store.with(|db| {

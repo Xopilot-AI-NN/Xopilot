@@ -17,7 +17,8 @@ pub fn build_materials() -> Element {
             let store = state::store(state)?;
             let items = crate::services::runtime::blocking(
                 move || {
-                    store.with(|db| Ok(db.list_materials()?))
+                    store
+                        .with(|db| Ok(db.list_materials()?))
                 },
             )
             .await?;

@@ -14,13 +14,35 @@ use dioxus::prelude::*;
 #[component]
 pub fn build_prompt() -> Element {
     let mut state = use_context::<Signal<AppState>>();
-    let (draft, busy, live_active, uploading, screen, changing_chat, queued) = use_memo(move || {
+    let (
+        draft,
+        busy,
+        live_active,
+        uploading,
+        screen,
+        changing_chat,
+        queued,
+    ) = use_memo(move || {
         let app = state.read();
-        (app.draft.clone(), app.busy, app.live_active, app.uploading, app.screen, app.changing_chat, !app.message_queue.is_empty())
+        (
+            app.draft.clone(),
+            app.busy,
+            app.live_active,
+            app.uploading,
+            app.screen,
+            app.changing_chat,
+            !app.message_queue.is_empty(),
+        )
     })();
     let image_key = use_memo(move || {
         let app = state.read();
-        (app.session_revision, app.store.is_some(), app.model_metadata_revision, app.model.clone(), app.model_local)
+        (
+            app.session_revision,
+            app.store.is_some(),
+            app.model_metadata_revision,
+            app.model.clone(),
+            app.model_local,
+        )
     });
     let image_model = use_memo(move || {
         let _ = image_key.read();
@@ -28,7 +50,12 @@ pub fn build_prompt() -> Element {
     })();
     let reply_preview = use_memo(move || {
         let app = state.read();
-        app.draft.reply_to.map(|id| super::super::messages::message::reply_preview(&app.messages, id))
+        app.draft.reply_to.map(|id| {
+            super::super::messages::message::reply_preview(
+                &app.messages,
+                id,
+            )
+        })
     })();
     let images = image_model.is_some();
     let mut mention =
@@ -69,7 +96,7 @@ pub fn build_prompt() -> Element {
         }
     });
     let active_mention = (!images && !uploading)
-        .then(|| mention())
+        .then(&*mention)
         .flatten()
         .zip(scope());
     let open = active_mention.is_some();
@@ -115,8 +142,10 @@ pub fn build_prompt() -> Element {
             }
         },
     );
-    let has_prompt = !draft.text.trim().is_empty() || !draft.files.is_empty();
-    let has_image_attachments = !draft.files.is_empty() || draft.reply_to.is_some();
+    let has_prompt = !draft.text.trim().is_empty()
+        || !draft.files.is_empty();
+    let has_image_attachments =
+        !draft.files.is_empty() || draft.reply_to.is_some();
     rsx! {
         div {
             class: "composer-area",

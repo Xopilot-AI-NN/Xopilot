@@ -175,8 +175,17 @@ pub fn build_menu_overlay() -> Element {
             {
                 spawn(async move {
                     // Don't resize the WebView for the IME while the drawer is moving.
-                    let focused = document::eval(include_str!("../shared/dialog_focus.js")).await;
-                    if focused.ok().and_then(|value| value.as_bool()) == Some(true) && state.peek().sidebar {
+                    let focused =
+                        document::eval(include_str!(
+                            "../shared/dialog_focus.js"
+                        ))
+                        .await;
+                    if focused
+                        .ok()
+                        .and_then(|value| value.as_bool())
+                        == Some(true)
+                        && state.peek().sidebar
+                    {
                         crate::app::shared::android_drawer::hide_keyboard(webview);
                     }
                 });

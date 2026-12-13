@@ -94,8 +94,8 @@ impl PngLayout {
         ensure!(
             grid.columns > 0
                 && grid.rows > 0
-                && width % grid.columns == 0
-                && height % grid.rows == 0,
+                && width.is_multiple_of(grid.columns)
+                && height.is_multiple_of(grid.rows),
             "Размер PNG должен целиком делиться на указанное число столбцов и строк"
         );
         Ok(Manifest {

@@ -216,7 +216,10 @@ pub(super) fn attach(
     };
     let store = match state::store(state) {
         Ok(store) => store,
-        Err(error) => { state::report(state, Err(error)); return; }
+        Err(error) => {
+            state::report(state, Err(error));
+            return;
+        }
     };
     state.write().uploading = true;
     mention_signal.set(None);

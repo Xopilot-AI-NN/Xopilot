@@ -532,12 +532,10 @@ pub fn build_messages(
                 "\nОтвет на сообщение:\n{}",
                 original.content
             ));
-        } else if let Some(reply) = &message.reply_to {
-            if message.reply_to_id().is_none() {
-                text.push_str(&format!(
-                    "\nОтвет на:\n{reply}"
-                ));
-            }
+        } else if let Some(reply) = &message.reply_to
+            && message.reply_to_id().is_none()
+        {
+            text.push_str(&format!("\nОтвет на:\n{reply}"));
         }
         for note in parts.text_notes {
             text.push('\n');
@@ -1534,7 +1532,9 @@ mod tests {
     -> Result<()> {
         use super::super::generation::ReasoningSummary;
         use tokio::{
-            io::{AsyncReadExt, AsyncWriteExt},
+            io::{
+                AsyncBufReadExt, AsyncWriteExt, BufReader,
+            },
             sync::{mpsc, oneshot},
         };
 
@@ -1544,8 +1544,20 @@ mod tests {
         let address = listener.local_addr()?;
         let (release_answer, wait) = oneshot::channel();
         let server = tokio::spawn(async move {
-            let (mut socket, _) = listener.accept().await?;
-            socket.read(&mut [0u8; 2048]).await?;
+            let (socket, _) = listener.accept().await?;
+            let mut socket = BufReader::new(socket);
+            let mut line = String::new();
+            loop {
+                line.clear();
+                ensure!(
+                    socket.read_line(&mut line).await? > 0,
+                    "Incomplete HTTP request headers"
+                );
+                if line == "\r\n" {
+                    break;
+                }
+            }
+            let mut socket = socket.into_inner();
             let summary = concat!(
                 "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n",
                 "data: {\"choices\":[{\"delta\":{\"content\":\"<thought>Проверяю \",\"extra_content\":{\"google\":{\"thought\":true}}}}]}\n\n",

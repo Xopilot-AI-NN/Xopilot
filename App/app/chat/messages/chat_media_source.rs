@@ -46,6 +46,7 @@ impl Format {
         }
     }
 
+    #[cfg(all(target_os = "linux", feature = "desktop"))]
     pub(super) fn video(self) -> bool {
         matches!(self, Self::Mp4 | Self::Webm)
     }
@@ -232,6 +233,7 @@ fn public_ip(ip: IpAddr) -> bool {
     }
 }
 
+#[cfg(all(target_os = "linux", feature = "desktop"))]
 pub(super) async fn download(
     url: Url,
     format: Format,
