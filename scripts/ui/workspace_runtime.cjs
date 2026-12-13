@@ -63,7 +63,6 @@ print("wait finished", flush=True)
     await click('Рабочие пространства');
     await click(name);
     await click('Запуск и окружение', '.workspaces-sections');
-    await click('Запуски проекта');
     const panel = '.workspaces-runs';
     const form = `${panel} .workspaces-form`;
     const detail = `${panel} .workspaces-run-detail`;
@@ -73,12 +72,12 @@ print("wait finished", flush=True)
     await until(`return document.querySelector('${panel} .workspaces-empty')?.textContent.includes('ещё не было запусков') === true;`, 'Не загрузилась пустая история нового чата');
     await check('Панель запусков открыта в новом чате временного проекта', `
         return document.querySelector('.workspaces-sections [aria-pressed=true]')?.textContent === 'Запуск и окружение'
-            && document.querySelector('${panel} h3 button')?.getAttribute('aria-expanded') === 'true';
+            && document.querySelector('${panel} h3')?.textContent === 'Запуски проекта';
     `);
 
     async function launch(script, files, args = []) {
         await click('Новый запуск Python');
-        await input(`${form} input`, script);
+        await input(`${form} input[placeholder="scripts/main.py"]`, script);
         await input(`${form} textarea:not([placeholder])`, files.join('\n'));
         await input(`${form} textarea[placeholder]`, JSON.stringify(args));
         await click('Запустить Python');
