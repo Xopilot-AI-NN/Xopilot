@@ -143,7 +143,49 @@ pub fn source(spec: Model) -> Result<(String, String)> {
     ))
 }
 
-/// Начинаю обновление без удаления установленной модели. Частичный файл старой версии не смешивается с новым.
+fn prepare_revision_in(
+    root: &std::path::Path,
+    spec: Model,
+    revision: &Revision,
+) -> Result<()> {
+    validate(revision)?;
+    std::fs::create_dir_all(root)?;
+    let rev_path = root
+        .join(format!("{}.revision.json", spec.filename));
+    let partial =
+        root.join(format!("{}.part", spec.filename));
+    if partial.exists() {
+        let same_revision = if rev_path.is_file() {
+            rev_path
+                .metadata()
+                .ok()
+                .filter(|m| m.len() < 1024)
+                .and_then(|_| std::fs::read(&rev_path).ok())
+                .and_then(|bytes| {
+                    serde_json::from_slice::<Revision>(
+                        &bytes,
+                    )
+                    .ok()
+                })
+                .is_some_and(|existing| {
+                    &existing == revision
+                })
+        } else {
+            revision.sha256 == spec.sha256
+        };
+        if !same_revision {
+            std::fs::remove_file(&partial)?;
+        }
+    }
+    let mut file = tempfile::NamedTempFile::new_in(root)?;
+    file.write_all(&serde_json::to_vec(revision)?)?;
+    file.as_file().sync_all()?;
+    file.persist(&rev_path).map_err(|error| error.error)?;
+    Ok(())
+}
+
+/// Начинаю обновление без удаления установленной модели.
+/// Частичный файл той же ревизии сохраняется для докачки, чужой — удаляется.
 pub fn start(
     spec: Model,
     revision: Revision,
@@ -158,17 +200,7 @@ pub fn start(
         "Загрузка уже идёт"
     );
     let root = super::paths::models_dir()?;
-    std::fs::create_dir_all(&root)?;
-    let partial =
-        root.join(format!("{}.part", spec.filename));
-    if partial.exists() {
-        std::fs::remove_file(partial)?;
-    }
-    let mut file = tempfile::NamedTempFile::new_in(&root)?;
-    file.write_all(&serde_json::to_vec(&revision)?)?;
-    file.as_file().sync_all()?;
-    file.persist(path(spec)?)
-        .map_err(|error| error.error)?;
+    prepare_revision_in(&root, spec, &revision)?;
     model_installer::start(spec.id)
 }
 
@@ -189,6 +221,38 @@ mod tests {
         );
         assert!(parse(spec, &serde_json::json!({"sha":"../main","siblings":data["siblings"]})).is_err());
     }
+    /// Частичный файл .part сохраняется при совпадении ревизии и удаляется при смене.
+    #[test]
+    fn preserves_partial_file_only_for_matching_revision() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let spec = model_installer::MODELS[0];
+        let part =
+            root.join(format!("{}.part", spec.filename));
+        let rev1 = Revision {
+            commit: "a".repeat(40),
+            sha256: "1".repeat(64),
+        };
+        let rev2 = Revision {
+            commit: "b".repeat(40),
+            sha256: "2".repeat(64),
+        };
+
+        prepare_revision_in(root, spec, &rev1).unwrap();
+        std::fs::write(&part, b"partial-bytes").unwrap();
+
+        // Повторный запуск той же ревизии сохраняет .part для докачки.
+        prepare_revision_in(root, spec, &rev1).unwrap();
+        assert_eq!(
+            std::fs::read(&part).unwrap(),
+            b"partial-bytes"
+        );
+
+        // Переход на другую ревизию удаляет несовместимый .part.
+        prepare_revision_in(root, spec, &rev2).unwrap();
+        assert!(!part.exists());
+    }
+
     /// Не принимаю хеш другого файла и неполные сведения каталога.
     #[test]
     fn rejects_missing_or_invalid_digest() {

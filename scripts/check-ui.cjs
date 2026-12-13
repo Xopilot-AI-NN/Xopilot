@@ -251,10 +251,13 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
         await until("return document.querySelector('.model-api-card strong')?.textContent==='updated-model'&&!document.querySelector('.model-api-edit');", 'Модель не обновилась в каталоге');
         await check('Правка API сохраняет тот же выбранный профиль', "const card=document.querySelector('.model-api-card');return document.querySelectorAll('.model-api-card').length===1 && [...card.querySelectorAll('button')].some(b=>b.disabled && b.innerText==='Выбрана');");
         await close();
-        await click('Режим агента');
-        await check('Меню агентности группирует режимы и отмечает текущий', "return document.querySelectorAll('#agent-mode-menu .agent-mode-group').length===2 && document.querySelectorAll('#agent-mode-menu [aria-pressed=true]').length===1;");
+        await click('Агентность');
+        await check('Меню агентности группирует режимы и отмечает текущий', "return document.querySelectorAll('#agent-mode-menu .agent-mode-group').length===2 && document.querySelectorAll('#agent-mode-menu [aria-pressed=true]').length===2;");
         screenshot('agent-menu');
-        await click('Агент · автоматически');
+        await click('Адаптивный агент');
+        await click('Агентность'); await click('Автоматический режим разрешений');
+        await until("return document.querySelector('#agent-mode-menu [role=switch]')?.getAttribute('aria-checked')==='true';", 'Автоматический режим разрешений не включился');
+        await click('Адаптивный агент');
         await input('#chat-prompt', 'Создай Canvas для проверки'); await click('Отправить сообщение');
         await until("return !!document.querySelector('.action-canvas-link') && !document.querySelector('button[title=\"Остановить ответ\"]');", 'Агент не создал Canvas');
         assert.equal(requests[0].model, 'updated-model');
@@ -273,8 +276,9 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
         await click('Рабочие пространства'); await click('Новое пространство');
         await input('.dialog input:not([placeholder])', 'Проверка проекта');
         await click('Сохранить проект');
-        await check('Новый чат запускается из проекта, инструкции и папка доступны рядом', "return !!document.querySelector('.workspaces-start .primary') && document.querySelector('.workspaces-context').innerText.includes('Подключить папку');");
+        await check('Новый чат запускается из проекта, разделы и обзор доступны рядом', "return !!document.querySelector('.workspaces-start .primary') && document.querySelector('.workspaces-sections').innerText.includes('Инструкции') && document.querySelector('.workspaces-context').innerText.includes('Обзор проекта');");
         screenshot('workspace');
+        await click('Инструкции');
         await click('Добавить инструкции');
         await input('.workspaces-form textarea', 'Проверка инструкций');
         await click('Сохранить проект');
@@ -284,7 +288,23 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
         const before = snapshot();
         await wait(2000);
         assert.deepEqual(snapshot(), before, 'База или WAL выросли в простое');
+        if (windowId) {
+            resize(390); await wait(350);
+            await click('Агентность');
+            await check('Меню агентности помещается в 390 px', "const r=document.querySelector('#agent-mode-menu').getBoundingClientRect();return r.left>=0 && r.right<=innerWidth && document.documentElement.scrollWidth<=innerWidth;");
+            await evaluate("setTimeout(()=>document.querySelector('#agent-mode-trigger').click(),0);return true;");
+            await until("return !document.querySelector('#agent-mode-menu');", 'Меню агентности не закрылось');
+            resize(1000); await wait(350);
+        }
+        await input('#chat-prompt', 'Быстрый черновик без ожидания');
+        await stop(); await start();
+        await check('Черновик сохранён при немедленном закрытии окна', "return document.querySelector('#chat-prompt').value==='Быстрый черновик без ожидания';");
         console.log(`${results.length} проверок интерфейса и замер БД в простое. Артефакты: ${root}`);
+        return;
+    }
+    if (process.env.XOPILOT_WORKSPACE_RUNTIME_ONLY) {
+        await require('./ui/workspace_runtime.cjs')({root, evaluate, until, click, input, check});
+        console.log(`${results.length} проверок Workspace Runtime. Артефакты: ${root}`);
         return;
     }
     if (process.env.XOPILOT_DESKTOP_FEATURES_ONLY) {
@@ -364,7 +384,7 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
         await input('.dialog input[placeholder="https://example.com/v1"]', `http://127.0.0.1:${server.address().port}/v1`);
         await input('.dialog input[placeholder="Идентификатор из каталога провайдера"]', 'interface-test');
         await click('Сохранить модель'); await close(); await close();
-        await click('Режим агента'); await click('Чат без инструментов');
+        await click('Агентность'); await click('Обычный чат');
         await input('#chat-prompt', 'Проверка редактируемого кода'); await click('Отправить сообщение');
         await until("return document.querySelectorAll('.chat-code-card').length===2;", 'Блоки не появились');
         await check('Неподдерживаемый Python не запускается', "const python=[...document.querySelectorAll('.chat-code-card')].find(x=>x.querySelector('.chat-code-language').textContent==='python');return python.querySelector('button').disabled && python.innerText.includes('нельзя запускать');");
@@ -587,7 +607,7 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
         await until("return document.querySelector('.dialog [role=status]')?.textContent==='Настройки модели сохранены';", 'Подключение не сохранилось');
         await close(); await close();
         if (process.env.XOPILOT_COMPOSER_STATUS_ONLY) {
-            await click('Режим агента'); await click('Обычный чат');
+            await click('Агентность'); await click('Обычный чат');
             if (windowId) { resize(390); await wait(400); }
             await check('Пустой ввод показывает Live вместо отправки', "return !!document.querySelector('.composer-tools .live-toggle') && !document.querySelector('button[title=\"Отправить сообщение\"]');");
             await input('#chat-prompt', 'Проверка этапов ответа');

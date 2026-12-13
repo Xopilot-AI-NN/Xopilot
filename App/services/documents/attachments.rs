@@ -242,6 +242,141 @@ pub fn import_material(
     store_material(name, &bytes)
 }
 
+/// Собирает пути вложений и черновика одного чата перед его удалением.
+pub fn collect_chat_paths(
+    db: &advanced_xopilot::db::Database,
+    chat_id: i64,
+) -> Result<Vec<String>> {
+    let mut paths = db.chat_attachment_paths(chat_id)?;
+    if let Ok(draft) =
+        super::drafts::read_draft(db, chat_id)
+    {
+        for (_, path) in draft.files {
+            if !paths.contains(&path) {
+                paths.push(path);
+            }
+        }
+    }
+    Ok(paths)
+}
+
+/// Собирает все пути вложений, которые всё ещё используются в оставшихся чатах, черновиках и проектах.
+pub fn collect_referenced_paths(
+    db: &advanced_xopilot::db::Database,
+) -> Result<std::collections::HashSet<String>> {
+    let mut referenced = std::collections::HashSet::new();
+    for (_, path) in db.list_materials()? {
+        referenced.insert(path);
+    }
+    for raw in db.setting_values_with_prefix("draft:")? {
+        if let Ok(draft) = serde_json::from_str::<
+            super::drafts::Draft,
+        >(&raw)
+        {
+            for (_, path) in draft.files {
+                referenced.insert(path);
+            }
+        }
+    }
+    if let Ok(workspaces) =
+        super::workspaces::read_workspaces(db)
+    {
+        for workspace in workspaces.items {
+            for entry in workspace.materials {
+                if let Some(path) = entry.as_str() {
+                    referenced.insert(path.to_owned());
+                } else if let Some(path) = entry
+                    .get("path")
+                    .and_then(|v| v.as_str())
+                {
+                    referenced.insert(path.to_owned());
+                }
+            }
+        }
+    }
+    Ok(referenced)
+}
+
+fn is_within_dir(
+    root: &Path,
+    candidate: &Path,
+) -> Option<std::path::PathBuf> {
+    let canonical_root =
+        std::fs::canonicalize(root).ok()?;
+    let canonical_candidate =
+        std::fs::canonicalize(candidate).ok()?;
+    if canonical_candidate != canonical_root
+        && canonical_candidate.starts_with(&canonical_root)
+    {
+        Some(canonical_candidate)
+    } else {
+        None
+    }
+}
+
+/// Удаляет только непривязанные копии вложений из `materials/` и соответствующий медиакэш.
+/// Никогда не удаляет внешние оригиналы и файлы, используемые другими чатами или проектами.
+pub fn cleanup_unreferenced_chat_files(
+    app_data_dir: &Path,
+    candidates: &[String],
+    still_referenced: &std::collections::HashSet<String>,
+) {
+    let materials_root = app_data_dir.join("materials");
+    let canonical_materials_root =
+        std::fs::canonicalize(&materials_root).ok();
+    let referenced_caches: std::collections::HashSet<
+        std::path::PathBuf,
+    > = still_referenced
+        .iter()
+        .filter_map(|p| {
+            super::media::cache_path_for_existing_file(
+                app_data_dir,
+                Path::new(p),
+            )
+        })
+        .collect();
+
+    for candidate in candidates {
+        if still_referenced.contains(candidate) {
+            continue;
+        }
+        let path = Path::new(candidate);
+        let cache_candidate =
+            super::media::cache_path_for_existing_file(
+                app_data_dir,
+                path,
+            );
+
+        if let Some(canonical_file) =
+            is_within_dir(&materials_root, path)
+        {
+            if let Err(error) =
+                std::fs::remove_file(&canonical_file)
+                && error.kind()
+                    != std::io::ErrorKind::NotFound
+            {
+                tracing::warn!(%error, path = %canonical_file.display(), "Не удалось удалить копию вложения");
+            } else if let (Some(root), Some(parent)) = (
+                &canonical_materials_root,
+                canonical_file.parent(),
+            ) && parent != root
+                && parent.starts_with(root)
+            {
+                let _ = std::fs::remove_dir(parent);
+            }
+        }
+
+        if let Some(cache_path) = cache_candidate
+            && !referenced_caches.contains(&cache_path)
+            && let Err(error) =
+                std::fs::remove_file(&cache_path)
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::warn!(%error, path = %cache_path.display(), "Не удалось удалить кеш медиа");
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -275,5 +410,127 @@ mod tests {
         assert!(
             downscale_image_bytes(b"not an image").is_err()
         );
+    }
+
+    /// Удаляет только непривязанные копии вложений и медиакэш, не трогая чужие чаты и оригиналы.
+    #[test]
+    fn cleanup_on_chat_delete_preserves_shared_files_and_external_originals()
+     {
+        let dir = tempfile::tempdir().unwrap();
+        let data_dir = dir.path().join("data");
+        let external_dir = dir.path().join("external");
+        std::fs::create_dir_all(&data_dir).unwrap();
+        std::fs::create_dir_all(&external_dir).unwrap();
+
+        let db = advanced_xopilot::db::Database::open(
+            data_dir.join("xopilot.db"),
+            &"c".repeat(64),
+        )
+        .unwrap();
+        let chat_deleted =
+            db.create_chat("Удаляемый").unwrap();
+        let chat_kept = db.create_chat("Соседний").unwrap();
+
+        // 1. Уникальная копия в materials + её медиакэш -> должны удалиться.
+        let unique_dir =
+            data_dir.join("materials").join("u1");
+        std::fs::create_dir_all(&unique_dir).unwrap();
+        let unique_file = unique_dir.join("clip.mp3");
+        std::fs::write(&unique_file, b"unique-audio-bytes")
+            .unwrap();
+        let unique_cache =
+            super::super::media::cache_path_for_existing_file(&data_dir, &unique_file).unwrap();
+        std::fs::create_dir_all(
+            unique_cache.parent().unwrap(),
+        )
+        .unwrap();
+        std::fs::write(&unique_cache, b"{}").unwrap();
+
+        // 2. Общая копия в materials + её медиакэш -> должны остаться.
+        let shared_dir =
+            data_dir.join("materials").join("u2");
+        std::fs::create_dir_all(&shared_dir).unwrap();
+        let shared_file = shared_dir.join("shared.mp3");
+        std::fs::write(&shared_file, b"shared-audio-bytes")
+            .unwrap();
+        let shared_cache =
+            super::super::media::cache_path_for_existing_file(&data_dir, &shared_file).unwrap();
+        std::fs::write(&shared_cache, b"{}").unwrap();
+
+        // 3. Внешний оригинал -> сам оригинал никогда не удаляется, его уникальный кэш удаляется.
+        let external_file =
+            external_dir.join("original.wav");
+        std::fs::write(
+            &external_file,
+            b"external-wav-bytes",
+        )
+        .unwrap();
+        let external_cache =
+            super::super::media::cache_path_for_existing_file(&data_dir, &external_file).unwrap();
+        std::fs::write(&external_cache, b"{}").unwrap();
+
+        db.append_chat_message(
+            chat_deleted,
+            "user",
+            "Файлы",
+            None,
+            &[
+                (
+                    "clip.mp3".into(),
+                    unique_file
+                        .to_string_lossy()
+                        .into_owned(),
+                ),
+                (
+                    "shared.mp3".into(),
+                    shared_file
+                        .to_string_lossy()
+                        .into_owned(),
+                ),
+                (
+                    "original.wav".into(),
+                    external_file
+                        .to_string_lossy()
+                        .into_owned(),
+                ),
+            ],
+            None,
+            false,
+        )
+        .unwrap();
+        db.append_chat_message(
+            chat_kept,
+            "user",
+            "Общий файл",
+            None,
+            &[(
+                "shared.mp3".into(),
+                shared_file.to_string_lossy().into_owned(),
+            )],
+            None,
+            false,
+        )
+        .unwrap();
+
+        let candidates =
+            collect_chat_paths(&db, chat_deleted).unwrap();
+        assert!(db.delete_chat(chat_deleted).unwrap());
+        let still_referenced =
+            collect_referenced_paths(&db).unwrap();
+        cleanup_unreferenced_chat_files(
+            &data_dir,
+            &candidates,
+            &still_referenced,
+        );
+
+        assert!(!unique_file.exists());
+        assert!(!unique_dir.exists());
+        assert!(!unique_cache.exists());
+
+        assert!(shared_file.exists());
+        assert!(shared_cache.exists());
+
+        assert!(external_file.exists());
+        assert!(!external_cache.exists());
     }
 }

@@ -620,6 +620,11 @@ fn remove_model_files(
     if part.is_file() {
         std::fs::remove_file(part)?;
     }
+    let revision = root
+        .join(format!("{}.revision.json", spec.filename));
+    if revision.is_file() {
+        std::fs::remove_file(revision)?;
+    }
     Ok(())
 }
 

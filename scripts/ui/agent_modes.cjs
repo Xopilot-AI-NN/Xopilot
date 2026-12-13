@@ -2,12 +2,12 @@
 module.exports=async({evaluate,click,input,check,until,screenshot,start,stop,resize,wait})=>{
  const cards = "[...document.querySelectorAll('.team-card')]";
  let previousCardId;
- await click('Режим агента');
+ await click('Агентность');
  await check('В меню только два режима', "return document.querySelectorAll('#agent-mode-menu .agent-mode-option').length===2;");
  await click('Адаптивный агент');
  for(const [index, mode] of ['с подтверждением','автоматически'].entries()){
   if(index) {
-   await click('Режим агента');await click('Автоматический режим разрешений');
+   await click('Агентность');await click('Автоматический режим разрешений');
    await until("return document.querySelector('#agent-mode-menu [role=switch]')?.getAttribute('aria-checked')==='true';", 'Политика разрешений не обновилась');
    await click('Адаптивный агент');
   }
@@ -35,7 +35,7 @@ module.exports=async({evaluate,click,input,check,until,screenshot,start,stop,res
   await stop();await start();
   await check('Обе карточки восстановлены после перезапуска без активных специалистов', `return ${cards}.length===2 && ${cards}.every(card=>card.querySelector('.team-card-meta').textContent.includes('Специалистов: 2 · готово: 2') && !card.querySelector('.team-card-details') && !card.textContent.includes('Остановить'));`);
  }
- await click('Режим агента');await click('Обычный чат');
+ await click('Агентность');await click('Обычный чат');
  await input('#chat-prompt','Исходный запрос для уточнения');await click('Отправить сообщение');
  await until("return document.querySelector('button[title=\"Остановить ответ\"]')&&document.querySelector('.message.assistant')?.innerText.includes('Потоковый ответ');",'Нет потокового ответа');
  await input('#chat-prompt','Уточнение пользователя');await click('Отправить сообщение');

@@ -62,7 +62,9 @@ print("wait finished", flush=True)
     await until(`return !document.querySelector('.dialog') && document.querySelector('.header-title')?.innerText.includes(${JSON.stringify(name)});`, 'Не открылся новый чат проекта');
     await click('Рабочие пространства');
     await click(name);
-    await click('Запуск и окружение', '.workspaces-sections');
+    await click('Открыть рабочую область');
+    await until("return !document.querySelector('.dialog') && !!document.querySelector('.workbench-panels');", 'Рабочая область не открылась');
+    await click('Запуск / Терминал');
     const panel = '.workspaces-runs';
     const form = `${panel} .workspaces-form`;
     const detail = `${panel} .workspaces-run-detail`;
@@ -71,8 +73,7 @@ print("wait finished", flush=True)
     const change = `${changes} details`;
     await until(`return document.querySelector('${panel} .workspaces-empty')?.textContent.includes('ещё не было запусков') === true;`, 'Не загрузилась пустая история нового чата');
     await check('Панель запусков открыта в новом чате временного проекта', `
-        return document.querySelector('.workspaces-sections [aria-pressed=true]')?.textContent === 'Запуск и окружение'
-            && document.querySelector('${panel} h3')?.textContent === 'Запуски проекта';
+        return document.querySelector('${panel} h3')?.textContent === 'Запуски проекта';
     `);
 
     async function launch(script, files, args = []) {

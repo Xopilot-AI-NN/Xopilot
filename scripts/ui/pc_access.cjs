@@ -18,7 +18,7 @@ module.exports = async function pcAccess({root, click, input, check, until, requ
     await openPc();
     await check('В обычном чате доступ к ПК выключен', `return ${flag}==='false' && document.querySelector('#pc-access-toggle').disabled;`);
     await closePc();
-    await click('Режим агента');
+    await click('Агентность');
     await click('Адаптивный агент');
     const send = async (prompt) => {
         await input('#chat-prompt', prompt);

@@ -101,12 +101,13 @@ pub fn build_app_ui() -> Element {
         )
     });
     // Отменяем ожидание предыдущего черновика, когда пользователь продолжает ввод.
+    let writer_revision = draft_revision.clone();
     let _draft_writer = use_resource(move || {
         use std::sync::atomic::Ordering;
-        let revision = draft_revision
+        let revision = writer_revision
             .fetch_add(1, Ordering::SeqCst)
             + 1;
-        let current_revision = draft_revision.clone();
+        let current_revision = writer_revision.clone();
         let (_session, active, draft) =
             draft_to_save.read().clone();
         let store = state.peek().store.clone();
@@ -118,7 +119,7 @@ pub fn build_app_ui() -> Element {
                     store
                         .run(move |db| {
                             if current_revision.load(Ordering::SeqCst) == revision {
-                                services::drafts::write_draft(db, id, &draft)?;
+                                services::drafts::write_draft_if_changed(db, id, &draft)?;
                             }
                             Ok(())
                         })
@@ -129,6 +130,34 @@ pub fn build_app_ui() -> Element {
             }
         }
     });
+    #[cfg(all(
+        feature = "desktop",
+        not(target_os = "android")
+    ))]
+    {
+        let flush_revision = draft_revision.clone();
+        dioxus::desktop::use_wry_event_handler(
+            move |event, _| {
+                use dioxus::desktop::{
+                    WindowEvent, tao::event::Event,
+                };
+                if matches!(
+                    event,
+                    Event::WindowEvent {
+                        event: WindowEvent::CloseRequested
+                            | WindowEvent::Destroyed,
+                        ..
+                    } | Event::LoopDestroyed
+                ) {
+                    flush_revision.fetch_add(
+                        1,
+                        std::sync::atomic::Ordering::SeqCst,
+                    );
+                    super::shared::session_lifecycle::flush_on_close(state);
+                }
+            },
+        );
+    }
     let session_revision =
         use_memo(move || state.read().session_revision)();
     rsx! {

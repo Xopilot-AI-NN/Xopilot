@@ -60,18 +60,52 @@ fn kind(path: &Path) -> Option<(&'static str, bool)> {
 }
 
 /// Кеш версии v1 меняется вместе с содержимым файла и не затрагивает оригинал.
-fn cache_path(
+fn cache_path_from_bytes(
+    app_data_dir: &Path,
     path: &Path,
     bytes: &[u8],
-) -> Result<PathBuf> {
+) -> PathBuf {
     let digest = hex::encode(Sha256::digest(bytes));
     let extension = path
         .extension()
         .unwrap_or_default()
         .to_string_lossy();
-    Ok(super::paths::app_data_dir()?
+    app_data_dir
         .join("media-cache-v1")
-        .join(format!("{digest}-{extension}.json")))
+        .join(format!("{digest}-{extension}.json"))
+}
+
+fn cache_path(
+    path: &Path,
+    bytes: &[u8],
+) -> Result<PathBuf> {
+    Ok(cache_path_from_bytes(
+        &super::paths::app_data_dir()?,
+        path,
+        bytes,
+    ))
+}
+
+/// Вычисляет путь кеша для существующего поддерживаемого медиафайла (без декодирования).
+pub(crate) fn cache_path_for_existing_file(
+    app_data_dir: &Path,
+    path: &Path,
+) -> Option<PathBuf> {
+    kind(path)?;
+    let meta = path.metadata().ok()?;
+    if !meta.is_file() || meta.len() > MAX_FILE_BYTES {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .ok()?
+        .take(MAX_FILE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() as u64 > MAX_FILE_BYTES {
+        return None;
+    }
+    Some(cache_path_from_bytes(app_data_dir, path, &bytes))
 }
 
 /// Проверяет размеры и формат результата перед использованием в контексте модели.

@@ -20,7 +20,7 @@ async function checkAgentActivity({root,evaluate,wait,click,input,close,check,un
     const project=path.join(root,'agent-project');fs.mkdirSync(project);fs.writeFileSync(path.join(project,'example.txt'),'До действий агента');
     await click('Рабочие пространства');await click('Новое пространство');
     await input('.dialog input:not([placeholder])','Проект агента');await input('.dialog input[placeholder="/home/user/project"]',project);await click('Сохранить проект');await click('Чаты','.workspaces-sections');await click('Привязать текущий чат');await close();
-    await click('Режим агента');
+    await click('Агентность');
     await until("return !!document.querySelector('#agent-mode-menu[data-positioned]');", 'WebKit не разместил меню агента');
     await check('Меню агента помещается в экран',"const r=document.querySelector('#agent-mode-menu').getBoundingClientRect();return r.left>=0&&r.top>=0&&r.right<=innerWidth&&r.bottom<=innerHeight;");
     await click('Адаптивный агент');await input('#chat-prompt','Измени example.txt');await click('Отправить сообщение');await click('Пауза');
@@ -64,7 +64,7 @@ async function checkAgentActivity({root,evaluate,wait,click,input,close,check,un
     await evaluate(`setTimeout(()=>(${firstRead}).closest('.work-group').querySelector('summary').click(),0);return true;`);
     await until(`const card=${firstRead};return !card.closest('.work-group').open;`, 'Группа не свернулась');
     screenshot('desktop-agent-actions');
-    await click('Режим агента');await click('Обычный чат');
+    await click('Агентность');await click('Обычный чат');
 }
 
 module.exports=async function({root,evaluate,wait,click,input,close,check,until,resize,requests,modelDirectory,screenshot}){

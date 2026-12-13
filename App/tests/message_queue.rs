@@ -369,3 +369,222 @@ fn local_model_revises_draft_after_cpu_clarification() {
         answer.text
     );
 }
+
+#[test]
+fn queue_persists_across_restart_and_chat_switches_without_duplicates()
+ {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("chat.db");
+    let key = "c".repeat(64);
+    let (chat_a, chat_b, queued_ids) = {
+        let db = Database::open(&db_path, &key).unwrap();
+        let chat_a = db.create_chat("Чат A").unwrap();
+        let chat_b = db.create_chat("Чат B").unwrap();
+        let mut state = AppState {
+            store: Some(Store::new(db)),
+            active: Some(chat_a),
+            busy: true,
+            ..Default::default()
+        };
+        for text in [
+            "Первое в очереди",
+            "Второе в очереди",
+            "Третье в очереди",
+        ] {
+            state
+                .enqueue_message(
+                    &Draft {
+                        text: text.into(),
+                        ..Default::default()
+                    },
+                    true,
+                )
+                .unwrap();
+        }
+        let ids: Vec<i64> =
+            state.message_queue.iter().copied().collect();
+        assert_eq!(ids.len(), 3);
+        (chat_a, chat_b, ids)
+    };
+
+    // Имитация перезапуска: открываем базу заново, активен другой чат B, затем переключаемся на A.
+    let db = Database::open(&db_path, &key).unwrap();
+    let mut restarted = AppState {
+        store: Some(Store::new(db)),
+        ..Default::default()
+    };
+    let snap_b = restarted
+        .store
+        .as_ref()
+        .unwrap()
+        .with(|db| {
+            xopilot::services::chat_store::load(
+                db,
+                Some(chat_b),
+            )
+        })
+        .unwrap();
+    restarted.apply(snap_b);
+    assert!(restarted.message_queue.is_empty());
+
+    let snap_a = restarted
+        .store
+        .as_ref()
+        .unwrap()
+        .with(|db| {
+            xopilot::services::chat_store::load(
+                db,
+                Some(chat_a),
+            )
+        })
+        .unwrap();
+    restarted.apply(snap_a);
+    assert_eq!(
+        restarted
+            .message_queue
+            .iter()
+            .copied()
+            .collect::<Vec<_>>(),
+        queued_ids
+    );
+    // Повторный apply того же снимка не дублирует элементы очереди.
+    let snap_a_again = restarted
+        .store
+        .as_ref()
+        .unwrap()
+        .with(|db| {
+            xopilot::services::chat_store::load(
+                db,
+                Some(chat_a),
+            )
+        })
+        .unwrap();
+    restarted.apply(snap_a_again);
+    assert_eq!(
+        restarted
+            .message_queue
+            .iter()
+            .copied()
+            .collect::<Vec<_>>(),
+        queued_ids
+    );
+}
+
+#[test]
+fn write_draft_if_changed_skips_unchanged_and_corrupted_but_flushes_edits()
+ {
+    use xopilot::services::drafts::{
+        read_draft, write_draft_if_changed,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open(
+        dir.path().join("drafts.db"),
+        &"c".repeat(64),
+    )
+    .unwrap();
+    let chat = db.create_chat("Черновик").unwrap();
+
+    // Пустой черновик в новом чате не создаёт лишнюю запись.
+    assert!(
+        !write_draft_if_changed(
+            &db,
+            chat,
+            &Draft::default()
+        )
+        .unwrap()
+    );
+    assert!(
+        db.get_setting(&format!("draft:{chat}"))
+            .unwrap()
+            .is_none()
+    );
+
+    // Изменённый черновик записывается немедленно, повтор без изменений пропускается.
+    let edited = Draft {
+        text: "Незавершённый текст".into(),
+        ..Default::default()
+    };
+    assert!(
+        write_draft_if_changed(&db, chat, &edited).unwrap()
+    );
+    assert!(
+        !write_draft_if_changed(&db, chat, &edited)
+            .unwrap()
+    );
+    assert_eq!(read_draft(&db, chat).unwrap(), edited);
+
+    // Повреждённая запись не перезаписывается автоматически.
+    db.set_setting(
+        &format!("draft:{chat}"),
+        "{broken-json",
+    )
+    .unwrap();
+    assert!(
+        !write_draft_if_changed(
+            &db,
+            chat,
+            &Draft::default()
+        )
+        .unwrap()
+    );
+    assert_eq!(
+        db.get_setting(&format!("draft:{chat}"))
+            .unwrap()
+            .as_deref(),
+        Some("{broken-json")
+    );
+}
+
+#[test]
+fn live_pinned_configuration_ignores_subsequent_provider_switch()
+ {
+    use xopilot::services::{api_chat, generation};
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open(
+        dir.path().join("live.db"),
+        &"c".repeat(64),
+    )
+    .unwrap();
+    let store = Store::new(db);
+    api_chat::save_configuration(
+        &store,
+        &api_chat::ApiConfig {
+            url: "https://api-a.example.com/v1".into(),
+            model: "live-model-a".into(),
+            key: "key-a".into(),
+            http_private: false,
+        },
+    )
+    .unwrap();
+
+    let pinned =
+        generation::audio_configuration(&store).unwrap();
+
+    // Меняем провайдера и модель в хранилище во время активной Live-сессии.
+    api_chat::save_configuration(
+        &store,
+        &api_chat::ApiConfig {
+            url: "https://api-b.example.com/v1".into(),
+            model: "live-model-b".into(),
+            key: "key-b".into(),
+            http_private: false,
+        },
+    )
+    .unwrap();
+
+    let current = generation::selected(&store).unwrap();
+    match (&pinned, &current) {
+        (
+            generation::Configuration::Api(pinned_api),
+            generation::Configuration::Api(current_api),
+        ) => {
+            assert_eq!(pinned_api.model, "live-model-a");
+            assert_eq!(
+                pinned_api.url,
+                "https://api-a.example.com/v1"
+            );
+            assert_eq!(current_api.model, "live-model-b");
+        }
+        _ => panic!("Ожидались API-конфигурации"),
+    }
+}

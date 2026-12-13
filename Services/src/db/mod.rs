@@ -763,7 +763,12 @@ impl Database {
         chat_id: i64,
     ) -> Result<bool> {
         let tx = self.conn.unchecked_transaction()?;
-        tx.execute("DELETE FROM settings WHERE key IN (SELECT 'agent_actions_v1:' || id FROM messages WHERE chat_id=?1) OR key='agent_trace:' || ?1",params![chat_id])?;
+        tx.execute(
+            "DELETE FROM settings WHERE key IN (SELECT 'agent_actions_v1:' || id FROM messages WHERE chat_id=?1)
+             OR key IN (SELECT 'chat_request_v1:' || id FROM messages WHERE chat_id=?1)
+             OR key='agent_trace:' || ?1",
+            params![chat_id],
+        )?;
         let deleted = tx.execute(
             "DELETE FROM chats WHERE id=?1",
             params![chat_id],
@@ -773,6 +778,37 @@ impl Database {
         }
         tx.commit()?;
         Ok(deleted)
+    }
+
+    /// Пути вложений конкретного чата до его удаления.
+    pub fn chat_attachment_paths(
+        &self,
+        chat_id: i64,
+    ) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT DISTINCT a.path FROM message_attachments a
+             JOIN messages m ON m.id = a.message_id
+             WHERE m.chat_id = ?1",
+        )?;
+        stmt.query_map([chat_id], |row| row.get(0))?
+            .collect()
+    }
+
+    /// Значения настроек по префиксу ключа (например, `draft:`).
+    pub fn setting_values_with_prefix(
+        &self,
+        prefix: &str,
+    ) -> Result<Vec<String>> {
+        let escaped = prefix
+            .replace('\\', "\\\\")
+            .replace('%', "\\%")
+            .replace('_', "\\_");
+        let pattern = format!("{escaped}%");
+        let mut stmt = self.conn.prepare(
+            "SELECT value FROM settings WHERE key LIKE ?1 ESCAPE '\\'",
+        )?;
+        stmt.query_map([pattern], |row| row.get(0))?
+            .collect()
     }
 
     /// Общее число сообщений во всех чатах — для статистики на странице «Аккаунт».

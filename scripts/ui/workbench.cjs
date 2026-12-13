@@ -105,7 +105,7 @@ module.exports = async function workbench({
     await createProject(first, project);
     await click('Новый чат в проекте');
     await until(`return !document.querySelector('.dialog') && document.querySelector('.header-title')?.innerText.includes(${q(first)});`, 'Не открылся новый чат первого проекта');
-    await click('Режим агента');
+    await click('Агентность');
     await click('Обычный чат');
     await input('#chat-prompt', firstMessage);
     await click('Отправить сообщение');

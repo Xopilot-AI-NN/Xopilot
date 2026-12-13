@@ -60,3 +60,31 @@ pub fn write_draft(
 ) -> Result<()> {
     write_json(db, &format!("draft:{chat_id}"), draft)
 }
+
+/// Сохраняет черновик только если он отличается от уже записанного.
+/// Не перезаписывает повреждённый JSON и не создаёт лишних транзакций при простое.
+pub fn write_draft_if_changed(
+    db: &Database,
+    chat_id: i64,
+    draft: &Draft,
+) -> Result<bool> {
+    let key = format!("draft:{chat_id}");
+    match db.get_setting(&key)? {
+        Some(raw) => {
+            let Ok(existing) =
+                serde_json::from_str::<Draft>(&raw)
+            else {
+                return Ok(false);
+            };
+            if existing == *draft {
+                return Ok(false);
+            }
+        }
+        None if *draft == Draft::default() => {
+            return Ok(false);
+        }
+        None => {}
+    }
+    write_draft(db, chat_id, draft)?;
+    Ok(true)
+}

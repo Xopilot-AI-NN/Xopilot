@@ -95,17 +95,47 @@ pub fn save(
     draft: &super::drafts::Draft,
 ) -> Result<()> {
     store.with(|db| {
-        let mut updates = vec![(
-            "ui_session_v1".into(),
-            serde_json::to_string(session)?,
-        )];
-        if let Some(id) = active {
+        let mut updates = Vec::new();
+        let session_changed =
+            match db.get_setting("ui_session_v1")? {
+                Some(raw) => {
+                    serde_json::from_str::<Session>(&raw)
+                        .map(|saved| saved != *session)
+                        .unwrap_or(false)
+                }
+                None => *session != Session::default(),
+            };
+        if session_changed {
             updates.push((
-                format!("draft:{id}"),
-                serde_json::to_string(draft)?,
+                "ui_session_v1".into(),
+                serde_json::to_string(session)?,
             ));
         }
-        db.apply_sync_settings(&[], &updates)?;
+        if let Some(id) = active {
+            let key = format!("draft:{id}");
+            let draft_changed = match db
+                .get_setting(&key)?
+            {
+                Some(raw) => serde_json::from_str::<
+                    super::drafts::Draft,
+                >(&raw)
+                .map(|saved| saved != *draft)
+                .unwrap_or(false),
+                None => {
+                    *draft
+                        != super::drafts::Draft::default()
+                }
+            };
+            if draft_changed {
+                updates.push((
+                    key,
+                    serde_json::to_string(draft)?,
+                ));
+            }
+        }
+        if !updates.is_empty() {
+            db.apply_sync_settings(&[], &updates)?;
+        }
         Ok(())
     })
 }

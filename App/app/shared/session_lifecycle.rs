@@ -43,6 +43,58 @@ async fn persist(state: Signal<AppState>) {
     }
 }
 
+/// Синхронно сбрасывает несохранённый черновик и снимок навигации перед закрытием окна.
+/// Захватывает mutex `Store`, дожидаясь завершения уже начатых фоновых записей.
+#[cfg(all(
+    feature = "desktop",
+    not(target_os = "android")
+))]
+pub(crate) fn flush_on_close(state: Signal<AppState>) {
+    let (store, ready, session, active, draft) = {
+        let value = state.peek();
+        (
+            value.store.clone(),
+            value.ready,
+            snapshot(&value),
+            value.active,
+            value.draft.clone(),
+        )
+    };
+    let Some(store) = store else {
+        return;
+    };
+    if let Err(error) = store.with(|db| {
+        if let Some(id) = active {
+            services::drafts::write_draft_if_changed(
+                db, id, &draft,
+            )?;
+        }
+        if ready {
+            let session_changed =
+                match db.get_setting("ui_session_v1")? {
+                    Some(raw) => serde_json::from_str::<
+                        Session,
+                    >(&raw)
+                    .map(|saved| saved != session)
+                    .unwrap_or(false),
+                    None => session != Session::default(),
+                };
+            if session_changed {
+                db.set_setting(
+                    "ui_session_v1",
+                    &serde_json::to_string(&session)?,
+                )?;
+            }
+        }
+        Ok(())
+    }) {
+        tracing::warn!(
+            %error,
+            "Не удалось сохранить состояние перед закрытием окна"
+        );
+    }
+}
+
 #[derive(serde::Deserialize)]
 struct LifecycleEvent {
     kind: String,

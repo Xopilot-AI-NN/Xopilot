@@ -1292,15 +1292,38 @@ pub async fn delete_chat(
     }
     let _change = ChatChange::begin(state)?;
     let store = store(state)?;
-    services::runtime::background(async move {
+    let cleanup = services::runtime::background(async move {
         store
             .run(move |db| {
-                db.delete_chat(id)?;
-                Ok(())
+                let candidates =
+                    services::attachments::collect_chat_paths(
+                        db, id,
+                    )?;
+                let deleted = db.delete_chat(id)?;
+                if !deleted || candidates.is_empty() {
+                    return Ok(None);
+                }
+                let still_referenced =
+                    services::attachments::collect_referenced_paths(
+                        db,
+                    )?;
+                Ok(Some((candidates, still_referenced)))
             })
             .await
     })
     .await?;
+    if let Some((candidates, still_referenced)) = cleanup {
+        services::runtime::blocking(move || {
+            let root = services::paths::app_data_dir()?;
+            services::attachments::cleanup_unreferenced_chat_files(
+                &root,
+                &candidates,
+                &still_referenced,
+            );
+            Ok(())
+        })
+        .await?;
+    }
     if !state.read().any_busy() {
         services::runtime::blocking(
             services::litert::reset_context,
@@ -1430,6 +1453,14 @@ pub(crate) fn retry(
             || value.active_request.is_some()
             || value.message_queue.contains(&request_id)
         {
+            return;
+        }
+        if let Some(store) = value.store.as_ref()
+            && let Err(error) = store.with(|db| {
+                RequestStatus::Queued.save(db, request_id)
+            })
+        {
+            value.error = Some(format!("{error:#}"));
             return;
         }
         value.action_history.remove(&request_id);
