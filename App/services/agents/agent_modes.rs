@@ -749,7 +749,14 @@ async fn specialists(
     if plan.specialists.is_empty() {
         return Ok(TeamOutcome {
             materials: Vec::new(),
-            verification_rounds: plan.verification_rounds,
+            verification_rounds: if matches!(
+                &config,
+                Configuration::Local { .. }
+            ) {
+                0
+            } else {
+                plan.verification_rounds
+            },
         });
     }
     announce(
@@ -873,7 +880,9 @@ pub(crate) async fn run_reply(
 ) -> Result<super::api_chat::ChatReply> {
     let _lifetime = context.control.close_on_drop();
     let mut rounds = 0usize;
-    if context.settings.enabled {
+    if context.settings.enabled
+        && !skip_local_coordinator(&config, &messages)
+    {
         let outcome = specialists(
             config.clone(),
             &messages,
@@ -950,6 +959,61 @@ pub(crate) async fn run_reply(
         )
         .await
     }
+}
+
+fn skip_local_coordinator(
+    config: &Configuration,
+    messages: &[Value],
+) -> bool {
+    if !matches!(config, Configuration::Local { .. }) {
+        return false;
+    }
+    let Some(last_user) =
+        messages.iter().rev().find(|m| m["role"] == "user")
+    else {
+        return false;
+    };
+    let Some(text) = last_user["content"].as_str() else {
+        return false;
+    };
+    let trimmed = text.trim();
+    if trimmed.chars().count() > 100 {
+        return false;
+    }
+    let lower = trimmed.to_lowercase();
+    const TASK_HINTS: &[&str] = &[
+        "файл",
+        "проект",
+        "документ",
+        "canvas",
+        "поиск",
+        "найди",
+        "сайт",
+        "веб",
+        "код",
+        "проверь",
+        "создай",
+        "исслед",
+        "память",
+        "запомни",
+        "чат",
+        "папк",
+        "таблиц",
+        "анализ",
+        "file",
+        "project",
+        "search",
+        "find",
+        "code",
+        "check",
+        "create",
+        "analyze",
+        "memory",
+        "folder",
+        "web",
+        "doc",
+    ];
+    !TASK_HINTS.iter().any(|hint| lower.contains(hint))
 }
 
 /// Сведения исследователей остаются перед текущим запросом; последней отправляется просьба пользователя.
