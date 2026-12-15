@@ -96,9 +96,23 @@
     transition: filter 140ms;
 }
 
-.brand-button:hover,
-.model-button:hover {
-    filter: brightness(.97);
+.brand-button:hover:not(:disabled),
+.model-button:hover:not(:disabled) {
+    filter: brightness(1.04);
+    border-color: var(--accent);
+}
+.brand-button:focus-visible,
+.model-button:focus-visible,
+.confirmation-button:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+}
+.brand-button:disabled,
+.model-button:disabled,
+.confirmation-button:disabled {
+    opacity: .45;
+    cursor: not-allowed;
+    filter: none;
 }
 
 .navigation-rail .material-icons {

@@ -310,23 +310,29 @@ button {
     color-scheme: dark;
 }
 
-.app:is([data-theme=dark], [data-theme=midnight], [data-theme=ocean], [data-theme=forest]) {
-    --create-from: #82b8e2;
-    --create-to: #a1cef0;
-    --create-ink: #133a55;
-    --create-edge: #729dbf;
-    --navigate-from: #a1c6d7;
-    --navigate-to: #b7d8e5;
-    --navigate-ink: #234251;
-    --navigate-edge: #88aeba;
-    --ai-from: #b5aff0;
-    --ai-to: #cbc6ff;
-    --ai-ink: #363465;
-    --ai-edge: #9791c9;
-    --danger-from: #e9aeb9;
-    --danger-to: #f4c7d0;
-    --danger-ink: #632b38;
-    --danger-edge: #bf8995;
+.app[data-theme=dark] {
+    --create-from: #2c5259; --create-to: #24454c; --create-ink: #e4f6f7; --create-edge: #467880;
+    --navigate-from: #284a50; --navigate-to: #213e44; --navigate-ink: #e4f6f7; --navigate-edge: #3f6d75;
+    --ai-from: #2e565d; --ai-to: #25484f; --ai-ink: #84e4e7; --ai-edge: #4c828a;
+    --danger-from: #59353c; --danger-to: #4a2b31; --danger-ink: #ffd9df; --danger-edge: #834e57;
+}
+.app[data-theme=midnight] {
+    --create-from: #2f3856; --create-to: #272f49; --create-ink: #eef0ff; --create-edge: #495682;
+    --navigate-from: #2b334e; --navigate-to: #232a42; --navigate-ink: #eef0ff; --navigate-edge: #424e75;
+    --ai-from: #353c63; --ai-to: #2c3354; --ai-ink: #c8bcff; --ai-edge: #565f96;
+    --danger-from: #59353c; --danger-to: #4a2b31; --danger-ink: #ffd9df; --danger-edge: #834e57;
+}
+.app[data-theme=ocean] {
+    --create-from: #1e4f69; --create-to: #184258; --create-ink: #e5f7ff; --create-edge: #35708f;
+    --navigate-from: #1c475e; --navigate-to: #163b4f; --navigate-ink: #e5f7ff; --navigate-edge: #2f6480;
+    --ai-from: #22546f; --ai-to: #1b465d; --ai-ink: #8ce0ff; --ai-edge: #3c7b9b;
+    --danger-from: #59353c; --danger-to: #4a2b31; --danger-ink: #ffd9df; --danger-edge: #834e57;
+}
+.app[data-theme=forest] {
+    --create-from: #355847; --create-to: #2d4c3d; --create-ink: #edf9ee; --create-edge: #4e7a64;
+    --navigate-from: #315041; --navigate-to: #284336; --navigate-ink: #edf9ee; --navigate-edge: #476e5a;
+    --ai-from: #385c4b; --ai-to: #2f4f40; --ai-ink: #9ef0ba; --ai-edge: #56856d;
+    --danger-from: #59353c; --danger-to: #4a2b31; --danger-ink: #ffd9df; --danger-edge: #834e57;
 }
 
 .app[data-theme=lavender] {

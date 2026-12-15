@@ -17,6 +17,46 @@
     max-height: calc(var(--app-viewport-height, 100dvh) - var(--safe-top, 0px) - var(--safe-bottom, 0px) - 48px);
 }
 
+@media (max-width: 600px), (max-height: 500px) {
+    .app[data-platform=android] .modal-backdrop {
+        padding: 0;
+        background: var(--bg);
+    }
+    .app[data-platform=android] .modal-backdrop::before {
+        background: var(--bg);
+    }
+    .app[data-platform=android] .dialog,
+    .app[data-platform=android] .narrow-dialog,
+    .app[data-platform=android] .settings-dialog,
+    .app[data-platform=android] .dialog-workspaces,
+    .app[data-platform=android] .dialog-chats,
+    .app[data-platform=android] .dialog-canvas {
+        width: 100%;
+        height: 100%;
+        max-width: 100%;
+        max-height: 100%;
+        border-radius: 0;
+        border: 0;
+    }
+    .app[data-platform=android] .chat-header {
+        min-height: 52px;
+        padding: 6px 10px;
+        gap: 8px;
+    }
+    .app[data-platform=android] .mobile-header-menu .brand-button {
+        --button-size: 40px !important;
+        border-radius: 12px;
+        background: var(--raised);
+        border: 1px solid var(--line);
+        color: var(--text);
+    }
+    .app[data-platform=android] .chat-header-action {
+        width: 40px;
+        height: 40px;
+        border-radius: 12px;
+    }
+}
+
 .app[data-platform=android] .activity-corner {
     top: calc(var(--safe-top, 0px) + 12px);
     right: calc(var(--safe-right, 0px) + 12px);
@@ -27,8 +67,47 @@
 @media (max-width: 600px) {
     .agent-mode-label { max-width: 62px; }
     .verification-label { display: none; }
-    .verification-control { width: 36px; }
-    .composer-tools { flex-wrap: wrap; }
+    .composer-tools {
+        flex-wrap: nowrap;
+        gap: 6px;
+        min-width: 0;
+    }
+    .composer-tools .brand-button {
+        --button-size: 38px !important;
+        border-radius: 19px;
+    }
+    .composer-tools .model-button {
+        height: 38px;
+        padding: 0 10px;
+        min-width: 64px;
+    }
+    .verification-control {
+        width: 38px;
+        min-width: 38px;
+        height: 38px;
+        padding: 0;
+        gap: 0;
+    }
+    .verification-control .material-icons:not(:first-child) {
+        display: none;
+    }
+}
+
+@media (max-width: 359px) {
+    .composer-tools { gap: 4px; }
+    .composer-tools .brand-button {
+        --button-size: 36px !important;
+        border-radius: 18px;
+    }
+    .composer-tools .model-button {
+        height: 36px;
+        padding: 0 8px;
+    }
+    .verification-control {
+        width: 36px;
+        min-width: 36px;
+        height: 36px;
+    }
 }
 .live-phase {max-width:140px;font-size:12px;}
 
@@ -72,21 +151,7 @@
     cursor: crosshair;
 }
 
-/* Метка показывает участок края, который Android выделил для бокового меню. */
-:root[data-xopilot-drawer-edge="true"] .app[data-platform="android"]::before {
-    content: "";
-    position: fixed;
-    left: 1px;
-    top: var(--drawer-edge-mid);
-    width: 6px;
-    height: 32px;
-    transform: translateY(-50%);
-    border-radius: 3px;
-    background: var(--accent);
-    opacity: .55;
-    pointer-events: none;
-    z-index: 4;
-}
+/* Зона свайпа бокового меню работает без видимой полосы-индикатора на левом краю. */
 
 .reply-draft {
     display: flex;

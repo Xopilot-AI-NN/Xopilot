@@ -15,15 +15,17 @@ use dioxus::prelude::*;
 #[component]
 pub fn build_overlay() -> Element {
     let state = use_context::<Signal<AppState>>();
-    let (screen, from_settings) = use_memo(move || {
-        let app = state.read();
-        (
-            app.screen,
-            app.screen == Screen::Api
-                && app.dialog_history.last()
-                    == Some(&Screen::Settings),
-        )
-    })();
+    let (screen, from_settings, has_back) =
+        use_memo(move || {
+            let app = state.read();
+            (
+                app.screen,
+                app.screen == Screen::Api
+                    && app.dialog_history.last()
+                        == Some(&Screen::Settings),
+                !app.dialog_history.is_empty(),
+            )
+        })();
     match screen {
         Screen::Chat => rsx! {},
         Screen::Settings => rsx! {
@@ -36,7 +38,7 @@ pub fn build_overlay() -> Element {
                     title: "Память обо мне",
                     settings: true,
                     immediate: false,
-                    back: Some(EventHandler::new(move |_| state::dismiss(state))),
+                    back: has_back.then(|| EventHandler::new(move |_| state::dismiss(state))),
                     settings::personalizations::main::build_personalizations {
                         memory_only: true,
                     }
@@ -50,7 +52,7 @@ pub fn build_overlay() -> Element {
                     variant: "account",
                     settings: true,
                     immediate: true,
-                    back: Some(EventHandler::new(move |_| state::dismiss(state))),
+                    back: has_back.then(|| EventHandler::new(move |_| state::dismiss(state))),
                     settings::account::main::build_account_page {
                     }
                 }
