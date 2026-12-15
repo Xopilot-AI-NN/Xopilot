@@ -1,0 +1,434 @@
+// Описание: Создание, переключение, ветвление, редактирование, удаление и экспорт чатов.
+use super::session::{
+    ChatChange, persist_draft, refresh, store,
+};
+use super::types::{AppState, Screen};
+use crate::services::{self, db::Store, drafts::Draft};
+use anyhow::{Context, Result};
+use dioxus::prelude::*;
+use tokio_util::sync::CancellationToken;
+
+pub async fn switch_chat(
+    state: Signal<AppState>,
+    id: i64,
+) -> Result<()> {
+    anyhow::ensure!(
+        !state.read().live_active,
+        "Остановите Live перед сменой или удалением чата"
+    );
+    anyhow::ensure!(
+        !state.read().uploading,
+        "Дождитесь чтения вложений"
+    );
+    anyhow::ensure!(
+        !state.read().unsaved,
+        "Сохраните или закройте редактор перед сменой чата"
+    );
+    let _change = ChatChange::begin(state)?;
+    persist_draft(state).await?;
+    if !state.read().any_busy() {
+        services::runtime::blocking(
+            services::litert::reset_context,
+        )
+        .await?;
+    }
+    open_changed_chat(state, id).await
+}
+
+/// Создаёт и открывает ветку истории до выбранной реплики.
+pub async fn branch_chat(
+    state: Signal<AppState>,
+    source: i64,
+    message: i64,
+) -> Result<()> {
+    {
+        let value = state.peek();
+        anyhow::ensure!(
+            value.active == Some(source),
+            "Исходный чат уже закрыт"
+        );
+        anyhow::ensure!(
+            !value.live_active,
+            "Остановите Live перед ветвлением"
+        );
+        anyhow::ensure!(
+            !value.uploading,
+            "Дождитесь чтения вложений"
+        );
+        anyhow::ensure!(
+            value.message_queue.is_empty(),
+            "Дождитесь отправки сообщений"
+        );
+        ensure_chat_editor_clean(&value)?;
+    }
+    let _change = ChatChange::begin(state)?;
+    persist_draft(state).await?;
+    if !state.read().any_busy() {
+        services::runtime::blocking(
+            services::litert::reset_context,
+        )
+        .await?;
+    }
+    ensure_chat_editor_clean(&state.peek())?;
+    let store = store(state)?;
+    let branch =
+        services::runtime::background(async move {
+            store
+                .run(move |db| {
+                    Ok(db.branch_chat(source, message)?)
+                })
+                .await
+        })
+        .await?;
+    open_changed_chat(state, branch).await
+}
+
+/// Создаёт пустой чат, предварительно сохранив предыдущий черновик.
+pub async fn new_chat(
+    state: Signal<AppState>,
+) -> Result<()> {
+    create_chat(state, None).await
+}
+
+pub async fn new_project_chat(
+    state: Signal<AppState>,
+    workspace: String,
+) -> Result<()> {
+    create_chat(state, Some(workspace)).await
+}
+
+async fn create_chat(
+    mut state: Signal<AppState>,
+    workspace: Option<String>,
+) -> Result<()> {
+    {
+        let mut value = state.write();
+        if value.changing_chat {
+            return Ok(());
+        }
+        let same_workspace =
+            match (&workspace, &value.workspace) {
+                (None, None) => true,
+                (Some(target), Some(current)) => {
+                    current.id == *target
+                }
+                _ => false,
+            };
+        if value.active.is_some()
+            && value.messages.is_empty()
+            && value.draft == Draft::default()
+            && same_workspace
+        {
+            value.screen = Screen::Chat;
+            value.dialog_history.clear();
+            value.sidebar = false;
+            return Ok(());
+        }
+    }
+    anyhow::ensure!(
+        !state.read().live_active,
+        "Остановите Live перед сменой или удалением чата"
+    );
+    anyhow::ensure!(
+        !state.read().uploading,
+        "Дождитесь чтения вложений"
+    );
+    anyhow::ensure!(
+        !state.read().unsaved,
+        "Сохраните или закройте редактор перед созданием чата"
+    );
+    let draft = if workspace.is_some() {
+        Draft::default()
+    } else {
+        Draft {
+            reply_to: None,
+            ..state.read().draft.clone()
+        }
+    };
+    let _change = ChatChange::begin(state)?;
+    persist_draft(state).await?;
+    if !state.read().any_busy() {
+        services::runtime::blocking(
+            services::litert::reset_context,
+        )
+        .await?;
+    }
+    ensure_chat_editor_clean(&state.peek())?;
+    let store = store(state)?;
+    let id = services::runtime::background(async move {
+        store
+            .run(move |db| {
+                db.create_chat_with("Новый чат", |id| {
+                    services::drafts::write_draft(db, id, &draft)?;
+                    if let Some(workspace) = workspace {
+                        services::workspaces::assign_chat_in(db, id, &workspace)?;
+                    }
+                    Ok(())
+                })
+            })
+            .await
+    })
+    .await?;
+    open_changed_chat(state, id).await
+}
+
+fn ensure_chat_editor_clean(
+    value: &AppState,
+) -> Result<()> {
+    anyhow::ensure!(
+        !value.unsaved,
+        "Сохраните или закройте редактор перед сменой чата"
+    );
+    Ok(())
+}
+
+async fn open_changed_chat(
+    mut state: Signal<AppState>,
+    id: i64,
+) -> Result<()> {
+    ensure_chat_editor_clean(&state.peek())?;
+    refresh(state, Some(id)).await?;
+    let mut value = state.write();
+    ensure_chat_editor_clean(&value)?;
+    value.screen = Screen::Chat;
+    value.dialog_history.clear();
+    value.sidebar = false;
+    Ok(())
+}
+
+pub(crate) async fn edit_chat(
+    mut state: Signal<AppState>,
+    chat: i64,
+    title: String,
+    placement: services::workspaces::Placement,
+) -> Result<()> {
+    {
+        let app = state.peek();
+        anyhow::ensure!(
+            !app.is_chat_busy(chat),
+            "Остановите ответ перед переносом чата"
+        );
+        anyhow::ensure!(
+            !app.workspace_unsaved && !app.unsaved,
+            "Сохраните изменения в редакторе перед переносом"
+        );
+        anyhow::ensure!(
+            !app.live_active && !app.uploading,
+            "Дождитесь завершения Live или чтения вложений"
+        );
+    }
+    let _change = ChatChange::begin(state)?;
+    let store = store(state)?;
+    let worker = store.clone();
+    let new_title = title.trim().to_owned();
+    let workspace =
+        services::runtime::blocking(move || {
+            services::workspaces::edit_chat(
+                &worker, chat, &title, placement,
+            )
+        })
+        .await?;
+    let mut app = state.write();
+    if !app
+        .store
+        .as_ref()
+        .is_some_and(|active| active.same_database(&store))
+    {
+        return Ok(());
+    }
+    app.set_chat_title(chat, new_title);
+    if app.active == Some(chat) {
+        let moved = app.workspace.as_ref().map(|w| &w.id)
+            != workspace.as_ref().map(|w| &w.id);
+        app.workspace_name =
+            workspace.as_ref().map_or_else(
+                || "Все чаты".into(),
+                |w| w.name.clone(),
+            );
+        if moved {
+            app.workspace_file = None;
+            app.workspace_view = workspace
+                .as_ref()
+                .is_some_and(|w| !w.folder.is_empty());
+        }
+        app.workspace = workspace;
+    }
+    if app.chat_edit == Some(chat) {
+        app.chat_edit = None;
+    }
+    Ok(())
+}
+
+/// Удаляет выбранный чат и обновляет доступную историю.
+pub async fn delete_chat(
+    state: Signal<AppState>,
+    id: i64,
+) -> Result<()> {
+    anyhow::ensure!(
+        !state.read().live_active,
+        "Остановите Live перед сменой или удалением чата"
+    );
+    anyhow::ensure!(
+        !state.read().uploading,
+        "Дождитесь чтения вложений"
+    );
+    if state.read().is_chat_busy(id) {
+        anyhow::bail!(
+            "Остановите текущий ответ перед удалением чата"
+        );
+    }
+    let _change = ChatChange::begin(state)?;
+    let store = store(state)?;
+    let cleanup = services::runtime::background(async move {
+        store
+            .run(move |db| {
+                let candidates =
+                    services::attachments::collect_chat_paths(
+                        db, id,
+                    )?;
+                let deleted = db.delete_chat(id)?;
+                if !deleted || candidates.is_empty() {
+                    return Ok(None);
+                }
+                let still_referenced =
+                    services::attachments::collect_referenced_paths(
+                        db,
+                    )?;
+                Ok(Some((candidates, still_referenced)))
+            })
+            .await
+    })
+    .await?;
+    if let Some((candidates, still_referenced)) = cleanup {
+        services::runtime::blocking(move || {
+            let root = services::paths::app_data_dir()?;
+            services::attachments::cleanup_unreferenced_chat_files(
+                &root,
+                &candidates,
+                &still_referenced,
+            );
+            Ok(())
+        })
+        .await?;
+    }
+    if !state.read().any_busy() {
+        services::runtime::blocking(
+            services::litert::reset_context,
+        )
+        .await?;
+    }
+    refresh(state, None).await
+}
+
+pub async fn export_chat(
+    mut state: Signal<AppState>,
+) -> Result<()> {
+    let store = store(state)?;
+    let root = services::paths::app_data_dir()?;
+    let id =
+        state.read().active.context("Чат не выбран")?;
+    let path = services::runtime::blocking(move || {
+        store.with(|db| {
+            let title = db
+                .list_chats()?
+                .into_iter()
+                .find(|c| c.0 == id)
+                .map(|c| c.1)
+                .unwrap_or_default();
+            services::exports::save_markdown_at(
+                &root,
+                &title,
+                &db.get_messages(id)?,
+            )
+        })
+    })
+    .await?;
+    state.write().notice = Some(format!(
+        "Экспорт сохранён: {}",
+        path.display()
+    ));
+    Ok(())
+}
+
+pub(super) fn apply_chat_title(
+    mut state: Signal<AppState>,
+    chat_id: i64,
+    title: String,
+) {
+    state.write().set_chat_title(chat_id, title);
+}
+
+pub(super) async fn spawn_chat_title_generation(
+    state: Signal<AppState>,
+    store: Store,
+    chat_id: i64,
+    config: services::generation::Configuration,
+    history: Vec<advanced_xopilot::db::StoredMessage>,
+    answer: String,
+) {
+    let Some(expected) = state
+        .peek()
+        .chats
+        .iter()
+        .find(|item| item.id == chat_id)
+        .map(|item| item.title.clone())
+    else {
+        return;
+    };
+    let token = CancellationToken::new();
+    match services::chat_title::generate_title(
+        config,
+        &history,
+        Some(&answer),
+        token,
+    )
+    .await
+    {
+        Ok(title) => {
+            let save_store = store.clone();
+            let saved_title = title.clone();
+            let previous = expected.clone();
+            match services::runtime::blocking(move || {
+                save_store.with(|db| {
+                    Ok(db.rename_chat_if(
+                        chat_id,
+                        &previous,
+                        &saved_title,
+                    )?)
+                })
+            })
+            .await
+            {
+                Ok(true)
+                    if state
+                        .peek()
+                        .store
+                        .as_ref()
+                        .is_some_and(|active| {
+                            active.same_database(&store)
+                        })
+                        && state
+                            .peek()
+                            .chats
+                            .iter()
+                            .any(|chat| {
+                                chat.id == chat_id
+                                    && chat.title
+                                        == expected
+                            }) =>
+                {
+                    apply_chat_title(state, chat_id, title)
+                }
+                Ok(_) => {}
+                Err(error) => tracing::warn!(
+                    "Не удалось сохранить название чата: {error:#}"
+                ),
+            }
+        }
+        Err(error) => {
+            tracing::warn!(
+                "Не удалось сгенерировать название чата: {error:#}"
+            );
+        }
+    }
+}

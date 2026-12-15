@@ -1,0 +1,30 @@
+// Файл: App/app/state/mod.rs
+// Описание: Состояние окна и обработчики; сервисы не зависят от Dioxus.
+mod chat_ops;
+mod generation_runner;
+mod session;
+mod types;
+
+#[cfg(test)]
+mod tests;
+
+pub use crate::services::ui_session::Screen;
+pub(crate) use chat_ops::edit_chat;
+pub use chat_ops::{
+    branch_chat, delete_chat, export_chat, new_chat,
+    new_project_chat, switch_chat,
+};
+pub use generation_runner::{
+    answer_action, cancel, send, send_live,
+};
+pub(crate) use generation_runner::{retry, send_pending};
+pub(crate) use session::{ChatChange, WorkspaceWrite};
+pub use session::{
+    discard_pending, dismiss, initialize, navigate,
+    persist_draft, refresh, report,
+    select_settings_section, store,
+};
+pub use types::{
+    AppState, ChatGeneration, ChatRunState, SessionUsage,
+    TeamMemberState, TeamState,
+};
