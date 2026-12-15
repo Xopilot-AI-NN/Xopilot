@@ -1019,6 +1019,21 @@ impl Database {
             |row| row.get(0),
         )
     }
+
+    /// Сбрасывает накопленные страницы WAL в основной файл базы и усекает журнал.
+    pub fn checkpoint_wal(&self) -> Result<()> {
+        self.conn.query_row(
+            "PRAGMA wal_checkpoint(TRUNCATE)",
+            [],
+            |row| {
+                let _busy: i64 = row.get(0)?;
+                let _log: i64 = row.get(1)?;
+                let _checkpointed: i64 = row.get(2)?;
+                Ok(())
+            },
+        )?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]

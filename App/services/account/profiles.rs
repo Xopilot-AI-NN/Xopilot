@@ -72,6 +72,7 @@ impl StorageUsage {
 pub fn usage(store: &Store, root: &Path) -> Result<Usage> {
     let (chats, messages, cached_cloud) =
         store.with(|db| {
+            let _ = db.checkpoint_wal();
             Ok((
                 db.list_chats()?.len(),
                 db.total_message_count()?,
@@ -180,5 +181,43 @@ mod tests {
             (8, 7, 11, 13, 17)
         );
         assert_eq!(storage.total(), 56);
+    }
+
+    #[test]
+    fn usage_checkpoints_wal_so_repeated_navigation_does_not_grow_database()
+     {
+        let dir = tempfile::tempdir().unwrap();
+        let db = advanced_xopilot::db::Database::open(
+            dir.path().join("xopilot.db"),
+            "00".repeat(32).as_str(),
+        )
+        .unwrap();
+        let store = Store::new(db);
+        store
+            .with(|db| {
+                db.set_setting(
+                    "ui_session_v1",
+                    r#"{"settings_section":6}"#,
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        let first = usage(&store, dir.path()).unwrap();
+        for section in
+            [None, Some(6), None, Some(6), None, Some(6)]
+        {
+            store
+                .with(|db| {
+                    let raw = serde_json::json!({ "settings_section": section }).to_string();
+                    db.apply_sync_settings(&[], &[("ui_session_v1".into(), raw)])?;
+                    Ok(())
+                })
+                .unwrap();
+        }
+        let second = usage(&store, dir.path()).unwrap();
+        assert_eq!(
+            first.storage.database,
+            second.storage.database
+        );
     }
 }
