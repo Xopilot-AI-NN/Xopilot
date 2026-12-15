@@ -1,0 +1,397 @@
+// Описание: Модульные тесты протокола, ограничений области и инструментов агента.
+use crate::services::db::Store;
+use crate::services::workspaces::Workspace;
+use anyhow::Result;
+use serde_json::json;
+use std::collections::HashMap;
+use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
+
+#[cfg(test)]
+mod protocol_tests {
+    use super::super::{Reply, parse};
+    /// Проверяет целые NDJSON-действия и запрещает выполнение обрывка JSON.
+    #[test]
+    fn complete_ndjson_actions_are_accepted_without_accepting_partial_json()
+     {
+        let reply=parse("{\"tool\":\"list_project_files\",\"arguments\":{}}\n{\"tool\":\"read_project_file\",\"arguments\":{\"path\":\"a.txt\"}}").unwrap();
+        assert!(
+            matches!(reply,Reply::Calls(calls) if calls.len()==2)
+        );
+        assert!(parse("{\"tool\":\"list_project_files\",\"arguments\":{}}\n{\"tool\":").is_err());
+        assert!(parse("{\"final\":\"done\"}\n{\"tool\":\"list_project_files\"}").is_err());
+    }
+}
+
+#[cfg(test)]
+mod research_tests {
+    use super::super::events::ContextData;
+    use super::super::executor::execute;
+    use super::super::tools::{
+        add_instructions, instructions,
+    };
+    use super::super::*;
+    use super::*;
+
+    #[tokio::test]
+    async fn prompt_and_discovery_match_mode_and_folder()
+    -> Result<()> {
+        let store = Store::new(
+            advanced_xopilot::db::Database::open(
+                ":memory:",
+                &"a".repeat(64),
+            )?,
+        );
+        let chat =
+            store.with(|db| Ok(db.create_chat("Тест")?))?;
+        let root = tempfile::tempdir()?;
+        let token = CancellationToken::new();
+        for (attached, read_only) in [
+            (false, false),
+            (false, true),
+            (true, false),
+            (true, true),
+        ] {
+            let context = ContextData {
+                store: store.clone(),
+                chat,
+                workspace: Workspace {
+                    folder: if attached {
+                        root.path()
+                            .to_string_lossy()
+                            .into_owned()
+                    } else {
+                        String::new()
+                    },
+                    ..Default::default()
+                },
+                settings: Settings {
+                    read_only,
+                    automatic: true,
+                    ..Default::default()
+                },
+                control: Default::default(),
+                events: mpsc::unbounded_channel().0,
+            };
+            let prompt = instructions(
+                &context.workspace,
+                &context.settings,
+                false,
+            );
+            let discovery = execute(
+                &Call {
+                    tool: "discover_tools".into(),
+                    arguments: json!({}),
+                },
+                &context,
+                &token,
+                &mut HashMap::new(),
+            )
+            .await?;
+            let listing = discovery.as_str().unwrap();
+            assert!(prompt.contains(listing));
+            let names = listing
+                .lines()
+                .map(|line| {
+                    line.split_whitespace().nth(1).unwrap()
+                })
+                .collect::<Vec<_>>();
+            for name in [
+                "list_project_files",
+                "read_project_file",
+                "search_project",
+            ] {
+                assert_eq!(
+                    names.contains(&name),
+                    attached,
+                    "{name}"
+                );
+            }
+            for name in
+                ["git_project", "write_project_file"]
+            {
+                assert_eq!(
+                    names.contains(&name),
+                    attached && !read_only,
+                    "{name}"
+                );
+            }
+            assert!(
+                !names.contains(&"run_project_command")
+            );
+            let error = execute(
+                &Call { tool: "run_project_command".into(), arguments: json!({"argv":["sh", "-c", "exit 0"]}) },
+                &context,
+                &token,
+                &mut HashMap::new(),
+            ).await.unwrap_err();
+            assert!(
+                error
+                    .to_string()
+                    .contains("изолированный доступ")
+            );
+            for name in [
+                "create_canvas",
+                "update_canvas",
+                "save_memory",
+            ] {
+                assert_eq!(
+                    names.contains(&name),
+                    !read_only,
+                    "{name}"
+                );
+            }
+            for name in [
+                "discover_tools",
+                "list_canvases",
+                "read_canvas",
+                "search_web",
+                "read_website",
+                "search_memory",
+                "search_chats",
+            ] {
+                assert!(names.contains(&name), "{name}");
+            }
+            assert_eq!(
+                names.contains(&"list_recent_chats"),
+                !read_only && context.settings.enabled,
+                "list_recent_chats"
+            );
+            if !attached {
+                let error = execute(
+                    &Call { tool: "read_project_file".into(), arguments: json!({"path":"example.txt"}) },
+                    &context,
+                    &token,
+                    &mut HashMap::new(),
+                ).await.unwrap_err();
+                assert!(
+                    error.to_string().contains(
+                        "Подключите папку проекта"
+                    )
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn instructions_do_not_modify_the_first_user_message() {
+        let user = json!({"role":"user","content":"Read the attachment"});
+        let mut messages = vec![user.clone()];
+        add_instructions(
+            &mut messages,
+            &Workspace::default(),
+            &Settings::default(),
+            false,
+        );
+        assert_eq!(messages[0]["role"], "system");
+        assert!(
+            messages[0]["content"]
+                .as_str()
+                .unwrap()
+                .contains("No project folder is attached")
+        );
+        assert_eq!(messages[1], user);
+    }
+
+    /// Даже подставленный JSON не даёт исследователю право изменить файл при automatic=true.
+    #[tokio::test]
+    async fn researcher_cannot_write_even_with_automatic_permission()
+    -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let path = root.path().join("keep.txt");
+        std::fs::write(&path, "old")?;
+        let store = Store::new(
+            advanced_xopilot::db::Database::open(
+                root.path().join("test.db"),
+                "key",
+            )?,
+        );
+        let chat =
+            store.with(|db| Ok(db.create_chat("Тест")?))?;
+        let context = ContextData {
+            store,
+            chat,
+            workspace: Workspace {
+                folder: root
+                    .path()
+                    .to_string_lossy()
+                    .into(),
+                ..Default::default()
+            },
+            settings: Settings {
+                read_only: true,
+                automatic: true,
+                ..Default::default()
+            },
+            control: Default::default(),
+            events: mpsc::unbounded_channel().0,
+        };
+        let call = Call {
+            tool: "write_project_file".into(),
+            arguments: json!({"path":"keep.txt","content":"new"}),
+        };
+        let error = execute(
+            &call,
+            &context,
+            &CancellationToken::new(),
+            &mut HashMap::new(),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            error.to_string().contains("Исследователь")
+        );
+        assert_eq!(std::fs::read_to_string(path)?, "old");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn search_chats_defaults_to_current_chat_and_requires_approval_for_other_chats()
+    -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let db = advanced_xopilot::db::Database::open(
+            dir.path().join("xopilot.db"),
+            "test-key",
+        )?;
+        let chat_a = db.create_chat("Чат A")?;
+        let chat_b = db.create_chat("Чат B")?;
+        db.add_message_full(
+            chat_a,
+            "user",
+            "секретный маркер альфа",
+            None,
+            None,
+            &[],
+            None,
+        )?;
+        db.add_message_full(
+            chat_b,
+            "user",
+            "секретный маркер бета",
+            None,
+            None,
+            &[],
+            None,
+        )?;
+        let store = Store::new(db);
+        let token = CancellationToken::new();
+
+        // По умолчанию search_chats ищет только в текущем чате (даже в read_only).
+        let read_only_ctx = ContextData {
+            store: store.clone(),
+            chat: chat_a,
+            workspace: Workspace::default(),
+            settings: Settings {
+                enabled: true,
+                read_only: true,
+                automatic: true,
+                ..Default::default()
+            },
+            control: Default::default(),
+            events: mpsc::unbounded_channel().0,
+        };
+        let hits = execute(
+            &Call { tool: "search_chats".into(), arguments: json!({"query": "секретный маркер"}) },
+            &read_only_ctx,
+            &token,
+            &mut HashMap::new(),
+        ).await?;
+        let arr = hits.as_array().unwrap();
+        assert_eq!(arr.len(), 1);
+        assert_eq!(arr[0]["chat_id"], chat_a);
+
+        // В read_only запрещён выход за пределы текущего чата.
+        let err = execute(
+            &Call { tool: "search_chats".into(), arguments: json!({"query": "бета", "include_other_chats": true}) },
+            &read_only_ctx,
+            &token,
+            &mut HashMap::new(),
+        ).await.unwrap_err();
+        assert!(err.to_string().contains("текущем чате"));
+
+        let err_list = execute(
+            &Call {
+                tool: "list_recent_chats".into(),
+                arguments: json!({}),
+            },
+            &read_only_ctx,
+            &token,
+            &mut HashMap::new(),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            err_list.to_string().contains("Исследователь")
+        );
+
+        // Даже в automatic-режиме чтение других чатов требует явного подтверждения.
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let auto_ctx = ContextData {
+            store: store.clone(),
+            chat: chat_a,
+            workspace: Workspace::default(),
+            settings: Settings {
+                enabled: true,
+                read_only: false,
+                automatic: true,
+                ..Default::default()
+            },
+            control: Default::default(),
+            events: tx,
+        };
+        let deny_task = tokio::spawn(async move {
+            while let Some(event) = rx.recv().await {
+                if let Event::Approval(approval) = event {
+                    approval.answer(false);
+                    break;
+                }
+            }
+        });
+        let denied = execute(
+            &Call { tool: "search_chats".into(), arguments: json!({"query": "бета", "include_other_chats": true}) },
+            &auto_ctx,
+            &token,
+            &mut HashMap::new(),
+        ).await.unwrap_err();
+        deny_task.await?;
+        assert!(
+            denied.to_string().contains("не подтвердил")
+        );
+
+        // После явного согласия пользователя поиск по другим чатам разрешается.
+        let (tx2, mut rx2) = mpsc::unbounded_channel();
+        let approved_ctx = ContextData {
+            store,
+            chat: chat_a,
+            workspace: Workspace::default(),
+            settings: Settings {
+                enabled: true,
+                read_only: false,
+                automatic: true,
+                ..Default::default()
+            },
+            control: Default::default(),
+            events: tx2,
+        };
+        let allow_task = tokio::spawn(async move {
+            while let Some(event) = rx2.recv().await {
+                if let Event::Approval(approval) = event {
+                    approval.answer(true);
+                    break;
+                }
+            }
+        });
+        let all_hits = execute(
+            &Call { tool: "search_chats".into(), arguments: json!({"query": "бета", "include_other_chats": true}) },
+            &approved_ctx,
+            &token,
+            &mut HashMap::new(),
+        ).await?;
+        allow_task.await?;
+        let all_arr = all_hits.as_array().unwrap();
+        assert_eq!(all_arr.len(), 1);
+        assert_eq!(all_arr[0]["chat_id"], chat_b);
+        Ok(())
+    }
+}

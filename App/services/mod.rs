@@ -14,7 +14,7 @@ pub mod profiles;
 pub mod user_memory;
 
 // Агент, протокол инструментов, сеансы и журнал действий.
-#[path = "agents/agent.rs"]
+#[path = "agents/agent/mod.rs"]
 pub mod agent;
 #[path = "agents/agent_intent.rs"]
 pub mod agent_intent;
