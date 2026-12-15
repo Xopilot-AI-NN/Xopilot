@@ -30,7 +30,7 @@ pub mod pc_session;
 pub mod task_history;
 
 // Генерация ответов, история, черновики и шаблоны чата.
-#[path = "chat/api_chat.rs"]
+#[path = "chat/api_chat/mod.rs"]
 pub mod api_chat;
 #[path = "chat/chat_store.rs"]
 pub mod chat_store;

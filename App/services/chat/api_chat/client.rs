@@ -1,0 +1,499 @@
+// Описание: HTTP-клиент потокового API, повторы запросов и проверка соединения.
+use super::config::{ApiConfig, endpoint, require_chat};
+use super::messages::{
+    ChatReply, EventDecoder, GeminiThoughts, InlineImage,
+    Usage, configure_chat_reasoning, decode_event,
+    reply_content,
+};
+use crate::services::{
+    generation::{
+        self,
+        metrics::{
+            self, ContextTokens, Metrics, OutputTokens,
+            Rate,
+        },
+    },
+    http_client,
+};
+use anyhow::{Context, Result, bail, ensure};
+use futures_util::StreamExt;
+use serde_json::{Value, json};
+use std::time::{Duration, Instant};
+use tokio_util::sync::CancellationToken;
+
+pub(super) fn is_google_ai_studio(
+    url: &reqwest::Url,
+) -> bool {
+    url.host_str()
+        == Some("generativelanguage.googleapis.com")
+        && matches!(
+            url.path(),
+            "/v1beta/openai/chat/completions"
+                | "/v1/openai/chat/completions"
+        )
+}
+
+pub(super) fn supports_usage_option(
+    url: &reqwest::Url,
+) -> bool {
+    url.scheme() == "https"
+        && (is_google_ai_studio(url)
+            || matches!(
+                (url.host_str(), url.path()),
+                (
+                    Some("api.openai.com"),
+                    "/v1/chat/completions"
+                ) | (
+                    Some("openrouter.ai"),
+                    "/api/v1/chat/completions"
+                )
+            ))
+}
+
+pub(super) fn retry_delay(
+    headers: &reqwest::header::HeaderMap,
+    backoff: u64,
+) -> Option<Duration> {
+    let seconds =
+        match headers.get(reqwest::header::RETRY_AFTER) {
+            None => backoff,
+            // Не повторяем раньше указанного времени. HTTP-дата не сокращает паузу до backoff.
+            Some(value) => value
+                .to_str()
+                .ok()?
+                .parse::<u64>()
+                .ok()?
+                .max(backoff),
+        };
+    (seconds <= 10).then(|| Duration::from_secs(seconds))
+}
+
+pub(super) async fn send_request(
+    client: &reqwest::Client,
+    request: reqwest::Request,
+    retry_google_503: bool,
+    cancelled: &CancellationToken,
+) -> Result<reqwest::Response> {
+    let mut backoffs = [1, 2].into_iter();
+    loop {
+        let response = tokio::select! {
+            biased;
+            _ = cancelled.cancelled() => bail!("Запрос отменён"),
+            response = client.execute(request.try_clone().context("Не удалось подготовить запрос API")?) =>
+                response.map_err(|error| anyhow::anyhow!("Не удалось подключиться к API: {}", connect_reason(&error)))?,
+        };
+        if !retry_google_503
+            || response.status()
+                != reqwest::StatusCode::SERVICE_UNAVAILABLE
+        {
+            return Ok(response);
+        }
+        let Some(delay) =
+            backoffs.next().and_then(|backoff| {
+                retry_delay(response.headers(), backoff)
+            })
+        else {
+            return Ok(response);
+        };
+        // Повторяем только явный HTTP 503, пока поток ответа ещё не начался.
+        drop(response);
+        tokio::select! {
+            biased;
+            _ = cancelled.cancelled() => bail!("Запрос отменён"),
+            _ = tokio::time::sleep(delay) => {},
+        }
+    }
+}
+
+/// Принимает поток Chat Completions с отменой и сетевыми таймаутами.
+pub async fn generate_reply(
+    config: ApiConfig,
+    messages: Vec<Value>,
+    cancelled: CancellationToken,
+    updates: tokio::sync::mpsc::UnboundedSender<String>,
+) -> Result<String> {
+    Ok(generate_chat_reply(
+        config, messages, cancelled, updates, false, None,
+    )
+    .await?
+    .text)
+}
+
+/// Диагностика подключения: URL, сервер, авторизация и совместимый список моделей.
+/// Реальный чат не выполняется, поэтому проверка не расходует токены модели.
+pub async fn check_connection(
+    config: &ApiConfig,
+) -> Result<Vec<String>> {
+    let config = config.validate()?;
+    let client = http_client::builder()?
+        .connect_timeout(Duration::from_secs(5))
+        .timeout(Duration::from_secs(15))
+        .redirect(reqwest::redirect::Policy::limited(2))
+        .build()?;
+    let url = reqwest::Url::parse(&format!(
+        "{}/models",
+        config.url.trim_end_matches('/')
+    ))?;
+    let mut request = client.get(url);
+    if !config.key.is_empty() {
+        request = request.bearer_auth(&config.key);
+    }
+    let response =
+        request.send().await.map_err(|error| {
+            anyhow::anyhow!(connect_reason(&error))
+        })?;
+    let status = response.status();
+    let body = response
+        .bytes()
+        .await
+        .context("Не удалось прочитать ответ сервера")?;
+    ensure!(
+        body.len() <= 2 * 1024 * 1024,
+        "Сервер вернул слишком большой ответ"
+    );
+    match status {
+        status if status.is_success() => {}
+        reqwest::StatusCode::UNAUTHORIZED
+        | reqwest::StatusCode::FORBIDDEN => bail!(
+            "Ключ не принят (HTTP {}): проверьте API-ключ",
+            status.as_u16()
+        ),
+        reqwest::StatusCode::NOT_FOUND => bail!(
+            "Путь /models не найден (HTTP 404): проверьте адрес — обычно он заканчивается на /v1"
+        ),
+        status => bail!(
+            "Сервер ответил HTTP {}: сервис модели недоступен или перегружен",
+            status.as_u16()
+        ),
+    }
+    let value: serde_json::Value =
+        serde_json::from_slice(&body).with_context(|| {
+            format!(
+                "Сервер ответил HTTP {}, но тело не является JSON: вероятно, это не OpenAI-совместимый API",
+                status.as_u16()
+            )
+        })?;
+    let models = value["data"]
+        .as_array()
+        .context(
+            "В ответе нет списка моделей: API не похож на OpenAI /v1/models",
+        )?
+        .iter()
+        .filter_map(|model| model["id"].as_str().map(str::to_owned))
+        .take(64)
+        .collect::<Vec<_>>();
+    ensure!(
+        !models.is_empty(),
+        "Сервер вернул пустой список моделей (HTTP {})",
+        status.as_u16()
+    );
+    Ok(models)
+}
+
+/// Различает тайм-аут, отказ соединения, недоступный адрес и остальные сетевые ошибки.
+fn connect_reason(error: &reqwest::Error) -> String {
+    if error.is_timeout() {
+        return "Сервер не ответил за отведённое время. Проверьте адрес, порт и firewall".into();
+    }
+    if error.is_connect() {
+        let mut source = std::error::Error::source(error);
+        while let Some(error) = source {
+            if let Some(io) =
+                error.downcast_ref::<std::io::Error>()
+            {
+                return match io.raw_os_error() {
+                    Some(libc::ECONNREFUSED) => "Соединение отклонено: сервер не запущен или указан неверный порт".into(),
+                    Some(libc::EHOSTUNREACH) | Some(libc::ENETUNREACH) => "Адрес недоступен с этого устройства".into(),
+                    _ => "Не удалось установить соединение с сервером: проверьте адрес и порт".into(),
+                };
+            }
+            source = error.source();
+        }
+        return "Не удалось установить соединение с сервером: проверьте адрес и порт".into();
+    }
+    format!("Сетевая ошибка: {error}")
+}
+
+pub(crate) async fn generate_chat_reply(
+    config: ApiConfig,
+    messages: Vec<Value>,
+    cancelled: CancellationToken,
+    updates: tokio::sync::mpsc::UnboundedSender<String>,
+    allow_inline: bool,
+    metrics: Option<&metrics::Accumulator>,
+) -> Result<ChatReply> {
+    receive_chat_reply(
+        config,
+        messages,
+        cancelled,
+        updates,
+        ReplyKind::Chat { allow_inline },
+        metrics,
+    )
+    .await
+}
+
+pub(crate) async fn generate_follow_ups(
+    config: ApiConfig,
+    messages: Vec<Value>,
+    cancelled: CancellationToken,
+    metrics: Option<&metrics::Accumulator>,
+) -> Result<String> {
+    let (updates, _) =
+        tokio::sync::mpsc::unbounded_channel();
+    Ok(receive_chat_reply(
+        config,
+        messages,
+        cancelled,
+        updates,
+        ReplyKind::FollowUps,
+        metrics,
+    )
+    .await?
+    .text)
+}
+
+pub(super) enum ReplyKind {
+    Chat { allow_inline: bool },
+    FollowUps,
+}
+
+pub(super) async fn receive_chat_reply(
+    config: ApiConfig,
+    messages: Vec<Value>,
+    cancelled: CancellationToken,
+    updates: tokio::sync::mpsc::UnboundedSender<String>,
+    kind: ReplyKind,
+    metrics: Option<&metrics::Accumulator>,
+) -> Result<ChatReply> {
+    let config = config.validate()?;
+    require_chat(&config)?;
+    let follow_ups = matches!(kind, ReplyKind::FollowUps);
+    let client = http_client::builder()?
+        .connect_timeout(Duration::from_secs(15))
+        .timeout(Duration::from_secs(if follow_ups {
+            30
+        } else {
+            600
+        }))
+        // Ключ API нельзя пересылать на адрес из редиректа.
+        .redirect(reqwest::redirect::Policy::none())
+        .build()?;
+    let url = reqwest::Url::parse(&endpoint(&config))?;
+    let mut body =
+        json!({"model": config.model, "stream": true});
+    body["messages"] = Value::Array(messages);
+    if metrics.is_some() && supports_usage_option(&url) {
+        body["stream_options"] =
+            json!({"include_usage": true});
+    }
+    let gemini = if !follow_ups
+        && generation::ReasoningSummary::enabled()
+    {
+        configure_chat_reasoning(
+            &url,
+            &mut body,
+            generation::ReasoningSummary::effort(),
+        )
+    } else {
+        None
+    };
+    let measured = metrics.map(|accumulator| {
+        let messages = body["messages"]
+            .as_array()
+            .map_or(&[][..], Vec::as_slice);
+        let tools = body["tools"]
+            .as_array()
+            .map_or(&[][..], Vec::as_slice);
+        (
+            accumulator,
+            metrics::estimate_input(messages, tools),
+        )
+    });
+    let mut request = client.post(url).json(&body);
+    drop(body);
+    if !config.key.is_empty() {
+        request = request.bearer_auth(&config.key);
+    }
+    let request = request.build()?;
+    let google = is_google_ai_studio(request.url());
+    let started = Instant::now();
+    let response = send_request(
+        &client,
+        request,
+        google && !follow_ups,
+        &cancelled,
+    )
+    .await?;
+    let status = response.status();
+    if google
+        && status
+            == reqwest::StatusCode::SERVICE_UNAVAILABLE
+    {
+        bail!(
+            "Google AI Studio вернул HTTP 503: сервис или выбранная модель временно недоступны. Попробуйте позже или выберите другую модель в настройках API."
+        );
+    }
+    ensure!(
+        status.is_success(),
+        "API вернул HTTP {}. Проверьте модель, адрес и доступ к провайдеру.",
+        status.as_u16()
+    );
+    let mut usage = Usage::default();
+    let ChatReply {
+        text: answer,
+        image,
+    } = read_chat_response(
+        response,
+        &cancelled,
+        updates,
+        matches!(
+            kind,
+            ReplyKind::Chat { allow_inline: true }
+        ),
+        &mut usage,
+        gemini,
+    )
+    .await?;
+    if let Some((accumulator, estimate)) = measured {
+        let context = usage.prompt.map_or(
+            ContextTokens::EstimatedText(estimate),
+            ContextTokens::Input,
+        );
+        let rate = usage
+            .tokens_per_second
+            .map(Rate::Provider)
+            .or_else(|| {
+                Rate::observed(
+                    usage.completion,
+                    &answer,
+                    started.elapsed(),
+                )
+            });
+        let output = usage
+            .completion
+            .map(|tokens| OutputTokens {
+                tokens,
+                exact: true,
+            })
+            .or_else(|| {
+                let tokens =
+                    metrics::estimate_text(&answer);
+                (tokens > 0).then_some(OutputTokens {
+                    tokens,
+                    exact: false,
+                })
+            });
+        accumulator.record(Metrics {
+            context,
+            limit: usage.context_length,
+            rate,
+            output,
+            elapsed: Some(started.elapsed()),
+            input_rate: usage.prompt_per_second,
+        });
+    }
+    Ok(ChatReply {
+        text: answer,
+        image,
+    })
+}
+
+pub(super) async fn read_chat_response(
+    response: reqwest::Response,
+    cancelled: &CancellationToken,
+    updates: tokio::sync::mpsc::UnboundedSender<String>,
+    allow_inline: bool,
+    usage: &mut Usage,
+    mut gemini: Option<GeminiThoughts>,
+) -> Result<ChatReply> {
+    let is_json = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|h| h.to_str().ok())
+        .is_some_and(|s| s.contains("application/json"));
+    let mut stream = response.bytes_stream();
+    let mut decoder = EventDecoder::default();
+    let mut answer = String::new();
+    let mut json_body = Vec::new();
+    let mut inline = InlineImage {
+        allow: allow_inline,
+        encoded: None,
+    };
+    let tail = 'stream: loop {
+        let chunk = tokio::select! {
+            _ = cancelled.cancelled() => bail!("Запрос отменён"),
+            result = tokio::time::timeout(Duration::from_secs(120), stream.next()) => result.context("API не ответил за 120 секунд")?,
+        };
+        let Some(chunk) = chunk else {
+            break decoder.finish()?;
+        };
+        let chunk =
+            chunk.context("Соединение с API прервано")?;
+        if is_json {
+            ensure!(
+                json_body.len() + chunk.len()
+                    <= 8 * 1024 * 1024,
+                "Ответ API превышает 8 МиБ"
+            );
+            json_body.extend_from_slice(&chunk);
+            continue;
+        }
+        for line in decoder.push(&chunk)? {
+            let (text, done) = decode_event(
+                &line,
+                usage,
+                &mut inline,
+                &mut gemini,
+            )?;
+            if let Some(text) = text {
+                answer.push_str(&text);
+                let _ = updates.send(text);
+            }
+            ensure!(
+                answer.len() <= 8 * 1024 * 1024,
+                "Ответ API превышает 8 МиБ"
+            );
+            if done {
+                break 'stream Vec::new();
+            }
+        }
+    };
+    if is_json {
+        let value: Value =
+            serde_json::from_slice(&json_body)?;
+        usage.update(&value);
+        let message = &value["choices"][0]["message"];
+        inline.capture(message)?;
+        answer = reply_content(message, &mut gemini)
+            .unwrap_or_default()
+            .into();
+        let _ = updates.send(answer.clone());
+    } else {
+        // После [DONE] не разбираем данные, уже буферизованные за маркером.
+        for line in tail {
+            if let (Some(text), _) = decode_event(
+                &line,
+                usage,
+                &mut inline,
+                &mut gemini,
+            )? {
+                answer.push_str(&text);
+                let _ = updates.send(text);
+            }
+        }
+        ensure!(
+            usage.finished,
+            "Поток API завершился до конца ответа"
+        );
+    }
+    let image = inline.finish(cancelled).await?;
+    ensure!(
+        !answer.trim().is_empty() || image.is_some(),
+        "Модель вернула пустой ответ"
+    );
+    Ok(ChatReply {
+        text: answer,
+        image,
+    })
+}
