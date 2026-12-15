@@ -1,0 +1,541 @@
+/* Все дополнительные окна держат размер главных настроек; прокручивается содержимое. */
+.app .dialog {
+    width: min(798px, calc(100vw - 64px));
+    height: min(708px, calc(100dvh - 48px));
+    max-height: calc(100dvh - 48px);
+    padding: 20px 24px 24px;
+    border-radius: 28px;
+}
+
+.app .dialog .dialog-body {
+    flex: 1;
+    min-height: 0;
+}
+
+@media(max-width:599px) {
+    .app .dialog {
+        width: calc(100vw - 24px);
+        height: calc(100dvh - 48px);
+        padding: 0;
+    }
+}
+
+/* Появление не меняет размеры элементов и не запускает пересчёт раскладки на каждом кадре. */
+@keyframes surface-enter {
+    from {
+        opacity: 0;
+        transform: translate3d(0, var(--motion-offset, 6px), 0);
+    }
+    to {
+        opacity: 1;
+        transform: translate3d(0, 0, 0);
+    }
+}
+
+@keyframes fade-in {
+    from { opacity: 0; }
+}
+
+.dialog,
+.confirmation {
+    animation: surface-enter var(--motion-surface) var(--motion-out);
+}
+
+.floating-menu[data-positioned] {
+    --motion-offset: 4px;
+    visibility: visible;
+    animation: surface-enter var(--motion-quick) var(--motion-out);
+}
+
+.activity-item,
+.composer .reply-draft,
+.composer .attachment {
+    animation: surface-enter var(--motion-quick) var(--motion-out);
+}
+
+/* Оповещение вне дока уже использует transform для центрирования. */
+.snackbar:not(.activity-item) {
+    animation: fade-in var(--motion-quick) var(--motion-out);
+}
+
+:is(.button, .plain-icon, .brand-button, .settings-navigation-row, .popup-item):not(:disabled) {
+    transition: background-color 120ms ease-out, opacity var(--motion-quick) var(--motion-out);
+}
+
+:is(.button, .plain-icon, .brand-button, .settings-navigation-row, .popup-item):not(:disabled):active {
+    opacity: .78;
+    transition-duration: var(--motion-press);
+}
+
+/* Общая полоса состояния занимает место над вводом и остаётся доступной поверх диалогов. */
+.activity-dock {
+    position: relative;
+    z-index: 80;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-height: 30dvh;
+    overflow: auto;
+    margin-bottom: 6px;
+}
+
+.activity-dock:empty {
+    display: none;
+}
+
+.activity-item {
+    flex-shrink: 0;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 8px 12px;
+    background: var(--raised);
+    color: var(--text);
+    font-size: 12px;
+}
+
+.activity-dock .snackbar {
+    position: relative;
+    inset: auto;
+    left: auto;
+    bottom: auto;
+    transform: none;
+    max-width: none;
+    width: 100%;
+    box-shadow: none;
+}
+
+.activity-dock .plain-icon {
+    width: 28px;
+    height: 28px;
+}
+
+.activity-dock .download-progress {
+    height: 4px;
+    display: block;
+    margin-top: 6px;
+}
+
+.activity-dock .snackbar>span {
+    flex: 1;
+}
+
+.reply-in-flight {
+    display: flex;
+    flex-direction: column;
+    flex-shrink: 0;
+    gap: 5px;
+}
+
+.reply-ink-shell { position: relative; }
+.reply-ink-sparks,
+.reply-tail-effects { display: none; }
+
+@media (prefers-reduced-motion: no-preference) {
+    .reply-ink-enter {
+        --ink-duration: 440ms;
+        --ink-ease: cubic-bezier(.16, .76, .27, 1);
+        animation: reply-ink-settle var(--ink-duration) var(--ink-ease);
+    }
+
+    /* A fixed gradient moves across the text once. Long chunks fall back to the settle alone. */
+    @supports (mask-image: linear-gradient(black, transparent)) {
+        .reply-ink-enter.reply-ink-sweep:not([data-ink-wide]) {
+            animation: reply-ink-settle var(--ink-duration) var(--ink-ease),
+                reply-ink-feather var(--ink-duration) var(--ink-ease);
+        }
+    }
+
+    @keyframes reply-ink-settle {
+        from { opacity: .58; transform: translate3d(0, 3px, 0); }
+        to { opacity: 1; transform: translate3d(0, 0, 0); }
+    }
+
+    @keyframes reply-ink-feather {
+        0%, 100% {
+            mask-image: linear-gradient(to bottom right, #000 62%, transparent 86%);
+            mask-size: 245% 245%;
+            mask-repeat: no-repeat;
+        }
+        from { mask-position: right bottom; }
+        to { mask-position: left top; }
+    }
+
+    .reply-tail-effects {
+        display: block;
+        position: absolute;
+        inset: 0;
+        z-index: 1;
+        overflow: hidden;
+        contain: strict;
+        pointer-events: none;
+    }
+
+    .reply-tail-flare,
+    .reply-tail-particle {
+        position: absolute;
+        top: 0;
+        left: 0;
+        opacity: 0;
+    }
+
+    .reply-tail-particle {
+        color: #fff;
+        font: 600 12px / 1 ui-monospace, monospace;
+        text-shadow: 0 1px 3px #142c41b3;
+    }
+
+    .reply-tail-flare {
+        transition: opacity 180ms ease-out;
+    }
+
+    .reply-tail-effects[data-live] .reply-tail-flare {
+        opacity: 1;
+        transition-duration: 90ms;
+    }
+
+    .reply-tail-flare::before,
+    .reply-tail-flare::after {
+        content: "";
+        position: absolute;
+    }
+
+    .reply-tail-flare::before {
+        inset: -14px;
+        background: radial-gradient(circle, #fff9, #518bc77a 37%, transparent 70%);
+    }
+
+    .reply-tail-flare::after {
+        inset: -9px;
+        background: #fff;
+        clip-path: polygon(50% 0, 60% 39%, 100% 50%, 60% 61%, 50% 100%, 40% 61%, 0 50%, 40% 39%);
+    }
+
+    .reply-tail-effects[data-live] .reply-tail-flare::after {
+        animation: reply-tail-glimmer 700ms ease-in-out infinite alternate;
+    }
+
+    @keyframes reply-tail-glimmer {
+        from { transform: scale(.78); }
+        to { transform: scale(1.13); }
+    }
+
+    /* Decorations stay outside the text mask and never affect the size of the bubble. */
+    .reply-ink-sparks {
+        display: block;
+        position: absolute;
+        pointer-events: none;
+    }
+
+    .reply-ink-sparks-entry {
+        inset-inline-start: min(46px, 48%);
+        inset-block-start: 1.15em;
+        inset-block-start: .8lh;
+    }
+
+
+    .reply-ink-spark {
+        position: absolute;
+        inset-inline-start: 0;
+        inset-block-start: 0;
+        width: var(--spark-size, 3px);
+        height: var(--spark-size, 3px);
+        border-radius: var(--spark-radius, 1px);
+        background: var(--accent);
+        opacity: 0;
+    }
+
+    .reply-ink-sparks-entry .reply-ink-spark {
+        animation: reply-ink-burst 620ms ease-out var(--spark-delay, 0ms);
+    }
+
+    .reply-ink-sparks-entry .reply-ink-spark:nth-child(1) { --spark-x: -18px; --spark-y: -10px; }
+    .reply-ink-sparks-entry .reply-ink-spark:nth-child(2) { --spark-x: 9px; --spark-y: -19px; --spark-delay: 55ms; --spark-size: 7px; }
+    .reply-ink-sparks-entry .reply-ink-spark:nth-child(3) { --spark-x: 26px; --spark-y: -8px; --spark-delay: 95ms; --spark-size: 2px; --spark-radius: 50%; }
+    .reply-ink-sparks-entry .reply-ink-spark:nth-child(4) { --spark-x: 21px; --spark-y: 10px; --spark-delay: 120ms; }
+    .reply-ink-sparks-entry .reply-ink-spark:nth-child(5) { --spark-x: -9px; --spark-y: 13px; --spark-delay: 70ms; --spark-size: 2px; --spark-radius: 50%; }
+
+    .reply-ink-sparks-entry .reply-ink-spark:nth-child(2) {
+        background: color-mix(in srgb, var(--accent) 55%, #ffc87e);
+        clip-path: polygon(50% 0, 61% 38%, 100% 50%, 61% 62%, 50% 100%, 39% 62%, 0 50%, 39% 38%);
+    }
+
+    @keyframes reply-ink-burst {
+        0% { opacity: 0; transform: translate3d(0, 0, 0) rotate(35deg) scale(.35); }
+        24% { opacity: .95; }
+        58% { opacity: .7; transform: translate3d(calc(var(--spark-x) * .75), calc(var(--spark-y) - 3px), 0) rotate(76deg) scale(.92); }
+        100% { opacity: 0; transform: translate3d(var(--spark-x), calc(var(--spark-y) + 4px), 0) rotate(125deg) scale(.3); }
+    }
+
+}
+
+.chat-request-status { align-self: flex-end; color: var(--muted); font-size: 11px; }
+
+.model-import-trigger {
+    cursor: pointer;
+    justify-content: center;
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    padding: 14px;
+}
+
+.model-import-trigger input {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    opacity: 0;
+    overflow: hidden;
+}
+
+.model-import-trigger:focus-within {
+    outline: 2px solid var(--accent);
+}
+
+.message-turn {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    width: 100%;
+    flex-shrink: 0;
+}
+
+.about-page {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+
+.about-brand {
+    text-align: center;
+    padding-top: 8px;
+}
+
+.about-logo {
+    width: 92px;
+    height: 92px;
+    background: white;
+    border: 1px solid var(--line);
+    border-radius: 24px;
+    padding: 8px;
+    margin: 0 auto 12px;
+}
+
+.about-logo img {
+    width: 74px;
+    height: 74px;
+    object-fit: contain;
+}
+
+.about-brand h2 {
+    font-size: 23px;
+    margin: 0 0 6px;
+}
+
+.about-brand p {
+    margin: 0;
+}
+
+.about-description {
+    text-align: center;
+    max-width: 590px;
+    margin: 0 auto;
+    line-height: 1.6;
+}
+
+.about-chips {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+}
+
+.about-chips>span {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 10px;
+    background: var(--selection);
+    border-radius: 10px;
+    font-size: 11px;
+    color: var(--accent);
+}
+
+.about-chips .material-icons {
+    font-size: 15px;
+}
+
+.about-features {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+}
+
+.about-features section {
+    padding: 16px;
+    background: var(--raised);
+    border-radius: 20px;
+}
+
+.about-features section>.material-icons {
+    color: var(--accent);
+    font-size: 27px;
+}
+
+.about-features h3 {
+    font-size: 14px;
+    margin: 10px 0 7px;
+}
+
+.about-features p {
+    font-size: 12px;
+    color: var(--muted);
+    line-height: 1.5;
+    margin: 0;
+}
+
+.about-developer {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    border-top: 1px solid var(--line);
+    padding-top: 14px;
+}
+
+.about-developer>div {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+}
+
+.about-developer small {
+    color: var(--muted);
+}
+
+.about-developer>.material-icons {
+    color: var(--accent);
+}
+
+.about-developer .button {
+    margin: 0;
+}
+
+@media(max-width:599px) {
+    .about-features {
+        grid-template-columns: 1fr;
+    }
+
+    .about-page {
+        gap: 12px;
+    }
+
+    .action-state {
+        max-width: 85px;
+        text-align: right;
+    }
+
+    .activity-dock {
+        max-height: 27dvh;
+    }
+}
+
+/* Прогресс открыт в текущем контексте: внутри окна либо над вводом чата. */
+.activity-dock {
+    z-index: auto;
+}
+
+.dialog>.activity-dock {
+    flex-shrink: 0;
+    max-height: 150px;
+    margin: 8px 12px 0;
+}
+
+.progress-caption {
+    display: block;
+    color: var(--muted);
+    margin-top: 4px;
+    font-variant-numeric: tabular-nums;
+}
+
+.progress-track {
+    position: relative;
+    display: block;
+    width: 100%;
+    height: 6px;
+    border-radius: 999px;
+    overflow: hidden;
+    background: var(--selection);
+}
+
+.activity-dock .progress-track {
+    height: 6px;
+}
+
+.progress-fill {
+    display: block;
+    width: 100%;
+    height: 100%;
+    background: var(--accent);
+    border-radius: inherit;
+    transform-origin: left center;
+    transition: transform 180ms linear;
+}
+
+.progress-fill.indeterminate {
+    width: 35%;
+    animation: progress-travel 1400ms ease-in-out infinite;
+}
+
+@keyframes progress-travel {
+    from {
+        transform: translateX(-100%)
+    }
+
+    to {
+        transform: translateX(390%)
+    }
+}
+
+@media(prefers-reduced-motion:reduce) {
+    .progress-fill {
+        transition: none
+    }
+
+    .progress-fill.indeterminate {
+        animation: none;
+        transform: translateX(90%)
+    }
+}
+
+.activity-item[data-state=error] {
+    border-color: var(--danger-edge);
+}
+
+.activity-item[data-state=error] .progress-fill {
+    background: var(--danger-ink);
+}
+
+/* Вне чата уведомления закреплены в углу приложения, отдельно от прокрутки окон. */
+.activity-corner {
+    position: fixed;
+    top: 12px;
+    right: 12px;
+    width: min(380px, calc(100vw - 24px));
+    z-index: 90;
+    pointer-events: none;
+}
+
+.activity-corner .activity-dock {
+    max-height: 40dvh;
+    margin: 0;
+}
+
+.activity-corner .activity-item {
+    pointer-events: auto;
+    box-shadow: 0 4px 16px #0002;
+}
+
+.dialog-body {
+    overscroll-behavior: contain;
+    overflow-anchor: none;
+}
+

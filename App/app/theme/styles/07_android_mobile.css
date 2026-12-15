@@ -1,0 +1,112 @@
+/* Системные панели Android занимают реальные Insets; IME уменьшает visualViewport. */
+.app[data-platform=android] {
+    height: var(--app-viewport-height, 100dvh);
+    padding: var(--safe-top, 0px) var(--safe-right, 0px) var(--safe-bottom, 0px) var(--safe-left, 0px);
+    contain: layout;
+}
+
+.app[data-platform=android] .modal-backdrop {
+    top: var(--safe-top, 0px);
+    right: var(--safe-right, 0px);
+    bottom: var(--safe-bottom, 0px);
+    left: var(--safe-left, 0px);
+}
+
+.app[data-platform=android] .dialog {
+    height: min(708px, calc(var(--app-viewport-height, 100dvh) - var(--safe-top, 0px) - var(--safe-bottom, 0px) - 48px));
+    max-height: calc(var(--app-viewport-height, 100dvh) - var(--safe-top, 0px) - var(--safe-bottom, 0px) - 48px);
+}
+
+.app[data-platform=android] .activity-corner {
+    top: calc(var(--safe-top, 0px) + 12px);
+    right: calc(var(--safe-right, 0px) + 12px);
+}
+
+
+.agent-mode-label {max-width:135px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+@media (max-width: 600px) {
+    .agent-mode-label { max-width: 62px; }
+    .verification-label { display: none; }
+    .verification-control { width: 36px; }
+    .composer-tools { flex-wrap: wrap; }
+}
+.live-phase {max-width:140px;font-size:12px;}
+
+/* Размер холста зависит от рисунка. Жест на белой области рисует, вокруг — прокручивает окно. */
+.drawing-editor {
+    display: grid;
+    gap: 12px;
+    justify-items: start;
+}
+
+.drawing-tools label {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+}
+
+.drawing-tools input[type="color"] {
+    width: 34px;
+    height: 34px;
+    padding: 3px;
+    cursor: pointer;
+}
+
+.drawing-tools input[type="range"] {
+    width: 80px;
+    padding: 0;
+    accent-color: var(--accent);
+}
+
+.drawing-surface {
+    display: block;
+    width: auto;
+    height: auto;
+    max-width: 100%;
+    max-height: min(400px, 48dvh);
+    border-radius: 10px;
+    outline: 1px solid var(--edge);
+    background: white;
+    touch-action: none;
+    cursor: crosshair;
+}
+
+/* Метка показывает участок края, который Android выделил для бокового меню. */
+:root[data-xopilot-drawer-edge="true"] .app[data-platform="android"]::before {
+    content: "";
+    position: fixed;
+    left: 1px;
+    top: var(--drawer-edge-mid);
+    width: 6px;
+    height: 32px;
+    transform: translateY(-50%);
+    border-radius: 3px;
+    background: var(--accent);
+    opacity: .55;
+    pointer-events: none;
+    z-index: 4;
+}
+
+.reply-draft {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.reply-preview {
+    display: block;
+    min-width: 0;
+    max-width: 100%;
+    margin-bottom: 4px;
+    padding: 4px 8px;
+    border: 0;
+    border-inline-start: 2px solid currentColor;
+    background: transparent;
+    color: inherit;
+    text-align: start;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
