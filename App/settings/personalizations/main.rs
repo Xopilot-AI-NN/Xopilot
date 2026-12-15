@@ -267,8 +267,34 @@ pub fn build_personalizations(
                     },
                 }
             }
-            div {
-                class: "preference-row",
+            button {
+                id: "auto-chat-title-toggle",
+                r#type: "button",
+                class: "preference-row preference-switch-row",
+                role: "switch",
+                "aria-checked": if *auto_chat_title.read() { "true" } else { "false" },
+                "aria-label": "Автоназвание чата",
+                onclick: move |_| {
+                    let enabled = !*auto_chat_title.peek();
+                    auto_chat_title.set(enabled);
+                    spawn(async move {
+                        let result = async {
+                            let store = state::store(state)?;
+                            services::runtime::blocking(move || {
+                                services::chat_title::set_enabled(&store, enabled)
+                            })
+                            .await?;
+                            status.set(if enabled {
+                                "Автоназвание чата включено".into()
+                            } else {
+                                "Автоназвание чата выключено".into()
+                            });
+                            Ok(())
+                        }
+                        .await;
+                        state::report(state, result);
+                    });
+                },
                 div {
                     class: "preference-heading",
                     span {
@@ -287,38 +313,7 @@ pub fn build_personalizations(
                         }
                     }
                 }
-                label {
-                    class: "row",
-                    input {
-                        id: "auto-chat-title-toggle",
-                        r#type: "checkbox",
-                        checked: *auto_chat_title.read(),
-                        onchange: move |event| {
-                            let enabled = event.checked();
-                            auto_chat_title.set(enabled);
-                            spawn(async move {
-                                let result = async {
-                                    let store = state::store(state)?;
-                                    services::runtime::blocking(move || {
-                                        services::chat_title::set_enabled(&store, enabled)
-                                    })
-                                    .await?;
-                                    status.set(if enabled {
-                                        "Автоназвание чата включено".into()
-                                    } else {
-                                        "Автоназвание чата выключено".into()
-                                    });
-                                    Ok(())
-                                }
-                                .await;
-                                state::report(state, result);
-                            });
-                        },
-                    }
-                    span {
-                        if *auto_chat_title.read() { "Включено" } else { "Выключено" }
-                    }
-                }
+                span { class: "preference-switch-track", "aria-hidden": "true" }
             }
             {editor}
             h2 {
