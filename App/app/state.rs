@@ -29,6 +29,7 @@ pub struct AppState {
     pub active_request: Option<i64>,
     pub follow_up: Option<(i64, CancellationToken)>,
     pub history_revision: u64,
+    pub title_revision: u64,
     pub reply_jump: Option<i64>,
     pub changing_chat: bool,
     pub writing_workspace: bool,
@@ -828,12 +829,13 @@ pub async fn refresh(
     requested: Option<i64>,
 ) -> Result<()> {
     let store = store(state)?;
-    let (active, session, revision) = {
+    let (active, session, revision, title_rev) = {
         let value = state.peek();
         (
             value.active,
             value.session_revision,
             value.history_revision,
+            value.title_revision,
         )
     };
     let snapshot =
@@ -866,9 +868,11 @@ pub async fn refresh(
     let draft = (value.active == Some(snapshot.active))
         .then(|| value.draft.clone());
     // Старый снимок закладок или заголовка не должен заменить только что отправленные реплики.
-    if value.active == Some(snapshot.active)
-        && value.history_revision != revision
-    {
+    if value.snapshot_stale(
+        snapshot.active,
+        revision,
+        title_rev,
+    ) {
         value.bookmarks = snapshot.bookmarks;
         return Ok(());
     }
@@ -1244,12 +1248,7 @@ pub(crate) async fn edit_chat(
     {
         return Ok(());
     }
-    if let Some(item) =
-        app.chats.iter_mut().find(|item| item.id == chat)
-    {
-        item.title = new_title;
-        app.history_revision += 1;
-    }
+    app.set_chat_title(chat, new_title);
     if app.active == Some(chat) {
         let moved = app.workspace.as_ref().map(|w| &w.id)
             != workspace.as_ref().map(|w| &w.id);
@@ -2314,20 +2313,40 @@ fn publish_reply_for(
     Ok(id)
 }
 
+impl AppState {
+    pub(crate) fn set_chat_title(
+        &mut self,
+        chat_id: i64,
+        title: String,
+    ) {
+        if let Some(chat) = self
+            .chats
+            .iter_mut()
+            .find(|item| item.id == chat_id)
+        {
+            chat.title = title;
+            self.title_revision += 1;
+        }
+    }
+
+    pub(crate) fn snapshot_stale(
+        &self,
+        chat_id: i64,
+        history_rev: u64,
+        title_rev: u64,
+    ) -> bool {
+        self.active == Some(chat_id)
+            && (self.history_revision != history_rev
+                || self.title_revision != title_rev)
+    }
+}
+
 fn apply_chat_title(
     mut state: Signal<AppState>,
     chat_id: i64,
     title: String,
 ) {
-    let mut value = state.write();
-    if let Some(chat) = value
-        .chats
-        .iter_mut()
-        .find(|item| item.id == chat_id)
-    {
-        chat.title = title;
-        value.history_revision += 1;
-    }
+    state.write().set_chat_title(chat_id, title);
 }
 
 async fn spawn_chat_title_generation(
@@ -2568,4 +2587,69 @@ async fn send_follow_ups(
         state.write().note_background_reply(chat);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::AppState;
+    use crate::services::chat_store::Chat;
+    use advanced_xopilot::db::StoredMessage;
+
+    #[test]
+    fn title_update_preserves_history_revision_and_invalidates_stale_snapshot()
+     {
+        let mut state = AppState {
+            active: Some(7),
+            chats: vec![Chat {
+                id: 7,
+                title: "Новый чат".into(),
+                count: 1,
+            }],
+            ..Default::default()
+        };
+        let initial_history = state.history_revision;
+        let initial_title = state.title_revision;
+
+        state.set_chat_title(7, "Краткий заголовок".into());
+
+        assert_eq!(
+            state.chats[0].title,
+            "Краткий заголовок"
+        );
+        assert_eq!(state.history_revision, initial_history);
+        assert_eq!(state.title_revision, initial_title + 1);
+        assert!(state.snapshot_stale(
+            7,
+            initial_history,
+            initial_title
+        ));
+        assert!(!state.snapshot_stale(
+            7,
+            state.history_revision,
+            state.title_revision
+        ));
+
+        let updated_title_rev = state.title_revision;
+        state.append_visible(StoredMessage {
+            id: 11,
+            role: "user".into(),
+            content: "Сообщение".into(),
+            quote: None,
+            reply_to: None,
+            attachments: Vec::new(),
+            created_at: 0,
+            elapsed_seconds: None,
+        });
+
+        assert_eq!(state.title_revision, updated_title_rev);
+        assert_eq!(
+            state.history_revision,
+            initial_history + 1
+        );
+        assert!(state.snapshot_stale(
+            7,
+            initial_history,
+            updated_title_rev
+        ));
+    }
 }

@@ -1,10 +1,11 @@
 // Описание: Новые сценарии агента, автоматического профиля и настоящей локальной Gemma.
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
-async function checkChatMenu({evaluate,wait,click,check,resize}) {
+async function checkChatMenu({evaluate,wait,click,check,until,resize}) {
     resize(1000);await wait(350);
     if(await evaluate("return !!document.querySelector('button[title=\"Закрыть поиск\"]');"))await click('Закрыть поиск');
     await click('Действия чата');
-    await check('Фокус меню пропускает скрытую кнопку нового чата', "return document.activeElement?.lastChild?.textContent.trim()==='Закладки';");
+    await until("return !!document.querySelector('#chat-tools-menu[data-positioned]') && !!document.activeElement?.closest('#chat-tools-menu');", 'Меню действий чата не получило фокус');
+    await check('Фокус меню пропускает скрытую кнопку нового чата', "return document.activeElement?.lastChild?.textContent.trim()==='Редактировать и перенести чат';");
     resize(390);await wait(350);
     await check('Открытое меню следует за кнопкой действий при изменении ширины', "const menu=document.querySelector('#chat-tools-menu').getBoundingClientRect(),anchor=document.querySelector('#chat-tools-toggle').getBoundingClientRect();return menu.left>=0&&menu.right<=innerWidth&&menu.top>=anchor.bottom;");
     if (await evaluate("return innerWidth<600;")) {
@@ -26,7 +27,7 @@ async function checkAgentActivity({root,evaluate,wait,click,input,close,check,un
     await click('Адаптивный агент');await input('#chat-prompt','Измени example.txt');await click('Отправить сообщение');await click('Пауза');
     await check('Текущий этап и пауза размещены в ленте', "return !!document.querySelector('.messages .agent-inline')&&!document.querySelector('.composer-area .agent-status');");
     await wait(650);
-    await check('Пауза удерживает следующие действия агента',"return !document.querySelector('.agent-approval')&&!![...document.querySelectorAll('button')].find(x=>x.innerText==='Продолжить');");
+    await check('Пауза удерживает следующие действия агента',"return !document.querySelector('.agent-approval')&&!![...document.querySelectorAll('button')].find(x=>x.innerText.includes('Продолжить'));");
     assert.equal(fs.readFileSync(path.join(project,'example.txt'),'utf8'),'До действий агента');
     await click('Продолжить');await until("return !!document.querySelector('.agent-approval');",'Нет подтверждения записи');
     await check('Журнал показывает чтение и ожидание записи конкретного файла', `
@@ -48,32 +49,40 @@ async function checkAgentActivity({root,evaluate,wait,click,input,close,check,un
         const log=action?.closest('.chat-work-log');
         const artifact=document.querySelector('.agent-action[data-tool=write_project_file][data-state=completed]');
         return !!action&&!action.open&&!action.querySelector('.action-technical').open
-            && !log.open && !action.closest('.work-group').open
-
-            && artifact?.closest('.work-group').querySelector('summary').textContent.includes('Файлы и результаты')
+            && !log.open
+            && !!artifact?.querySelector('summary')?.textContent.includes('example.txt')
             && !!document.querySelector('.agent-action[data-tool=write_project_file][data-state=failed]')
             && !document.querySelector('.composer-area .task-completion,.agent-inline');
     `);
     const firstRead = "[...document.querySelectorAll('.agent-action[data-tool=read_project_file][data-state=completed]')].at(-1)";
-    await evaluate(`setTimeout(()=>{const card=${firstRead};card.closest('.chat-work-log').open=true;card.closest('.work-group').open=true;card.open=true;card.querySelector('.action-technical summary').click();},0);return true;`);
+    await evaluate(`setTimeout(()=>{const card=${firstRead};card.closest('.chat-work-log').open=true;card.open=true;card.querySelector('.action-technical summary').click();},0);return true;`);
     await until(`const details=(${firstRead})?.querySelector('.action-technical');return details?.open&&!!details.querySelector('pre').getClientRects().length;`, 'Технические детали действия не раскрылись');
     await check('Результат чтения и аргументы разделены', `const card=${firstRead};return card.querySelector('.work-tool-result pre')?.textContent.includes('До действий агента') && card.querySelector('.action-technical pre')?.textContent.includes('example.txt');`);
     await evaluate(`(${firstRead}).scrollIntoView({block:'center'});return true;`);
     await wait(240);
     screenshot('work-log-tool-result');
-    await evaluate(`setTimeout(()=>(${firstRead}).closest('.work-group').querySelector('summary').click(),0);return true;`);
-    await until(`const card=${firstRead};return !card.closest('.work-group').open;`, 'Группа не свернулась');
+    await evaluate(`setTimeout(()=>(${firstRead}).closest('.chat-work-log').querySelector('summary').click(),0);return true;`);
+    await until(`const card=${firstRead};return !card.closest('.chat-work-log').open;`, 'Журнал работы не свернулся');
     screenshot('desktop-agent-actions');
     await click('Агентность');await click('Обычный чат');
 }
 
 module.exports=async function({root,evaluate,wait,click,input,close,check,until,resize,requests,modelDirectory,screenshot}){
-    await checkChatMenu({evaluate,wait,click,check,resize});
+    await checkChatMenu({evaluate,wait,click,check,until,resize});
     await checkAgentActivity({root,evaluate,wait,click,input,close,check,until,screenshot});
     await input('#chat-prompt','Черновик автоматического профиля');
     const accountRequests=requests.length;
     await checkProfile({evaluate,wait,click,input,close,check,until,resize,requests,screenshot});
-    await check('Карточки действий находятся в ленте и показывают результаты', "return !!document.querySelector('.messages .agent-actions')&&!!document.querySelector('.agent-action[data-state=completed]')&&!!document.querySelector('.agent-action[data-state=failed]')&&!document.querySelector('.composer-area .agent-trace');");
+    await check('Карточки действий находятся в ленте и показывают результаты', `
+        const log = document.querySelector('.messages .message-turn .chat-work-activity .chat-work-log');
+        const timeline = log?.querySelector('.work-timeline');
+        const completed = timeline?.querySelector('.agent-action[data-state=completed]');
+        const failed = timeline?.querySelector('.agent-action[data-state=failed]');
+        const hasResult = !!completed?.querySelector('.work-tool-result pre')?.textContent.trim();
+        const hasError = !!failed?.querySelector('.work-log-error')?.textContent.trim();
+        return !!log && !!timeline && hasResult && hasError
+            && !document.querySelector('.composer-area .chat-work-activity, .composer-area .chat-work-log, .composer-area .agent-action, .composer-area .agent-trace');
+    `);
     const model=process.env.XOPILOT_TEST_MODEL;
     if(model){
         // Отдельный Rust-стенд проверяет тот же поток импорта; UI проверяет одиночный chooser.
@@ -108,7 +117,7 @@ async function checkProfile({evaluate,wait,click,input,close,check,until,resize,
             && cards[3].bottom<=body.bottom && cards.every(card=>Math.abs(card.left-cards[0].left)<1 && Math.abs(card.right-cards[0].right)<1);
     `).catch(error=>{throw Error(error.message+' '+JSON.stringify(layout));});
     const leaveField = async () => {
-        await evaluate("setTimeout(()=>document.querySelector('.dialog-account').focus({preventScroll:true}),0);return true;");
+        await evaluate("setTimeout(()=>{const active=document.activeElement;document.querySelector('.dialog-account')?.focus({preventScroll:true});if(document.activeElement===active&&active?.blur)active.blur();},0);return true;");
         await wait(170);
     };
     await click('Изменить возраст');

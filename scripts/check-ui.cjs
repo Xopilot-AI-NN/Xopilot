@@ -193,7 +193,7 @@ const server = http.createServer(async (request, response) => {
     }
     if (latest.startsWith('Исправь блок кода Xopilot №')) { jsonReply('Предлагаю:\n\n```rhai\nprint(99);\n```'); return; }
     if(await replySeries.mock(system,message.messages,jsonReply,response))return;
-    if(process.env.XOPILOT_ADAPTIVE_AGENT_ONLY && system.includes('You coordinate a team')) {
+    if((process.env.XOPILOT_ADAPTIVE_AGENT_ONLY || latest.includes('Задача нового режима')) && system.includes('You coordinate a team')) {
         await wait(450);
         jsonReply(JSON.stringify({specialists:[
             {role:'Архитектор',task:'Проверить документы',depends_on:[]},
@@ -771,6 +771,7 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
     }
     await input('#chat-prompt', 'Черновик первого чата');
     await click('Открыть меню');
+    await until("return !document.querySelector('.drawer-layer').inert && document.activeElement.classList.contains('drawer');", 'Выдвижное меню не получило фокус');
     await check('Выдвижное меню принимает клики и получает фокус', "return !document.querySelector('.drawer-layer').inert && document.activeElement.classList.contains('drawer');");
     await check('Затемнение меню сохраняет доступное имя без всплывающей подсказки', "const scrim=document.querySelector('.drawer-scrim');return scrim.getAttribute('aria-label')==='Закрыть меню'&&!scrim.hasAttribute('title');");
     await click('Настройки');
@@ -791,7 +792,7 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
         if (section === 'Профиль и аккаунт') {
             await click('Изменить имя');
             await input('input.profile-name-input', 'Имя UI-проверки');
-            await evaluate("setTimeout(()=>document.querySelector('.dialog-account').focus({preventScroll:true}),0);return true;");
+            await evaluate("setTimeout(()=>{const active=document.activeElement;document.querySelector('.dialog-account')?.focus({preventScroll:true});if(document.activeElement===active&&active?.blur)active.blur();},0);return true;");
             await until("return document.querySelector('.profile-name span:first-child')?.textContent==='Имя UI-проверки';", 'Ник не сохранился при выходе из поля');
         }
         if (section === 'Модели') {
@@ -834,14 +835,17 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
     await input('.dialog textarea', 'Инструкции тестового проекта');
     await input('.dialog input[placeholder="/home/user/project"]', project);
     await close(); await click('Остаться'); await click('Сохранить проект');
+    await click('Чаты');
     await click('Привязать текущий чат');
     await check('Привязка проекта обновляет заголовок чата', "return document.querySelector('.header-title').innerText.includes('Проект UI-проверки');");
     await click('Новый чат в проекте');
     await check('Новый чат сразу получает контекст проекта и чистый черновик', "return !document.querySelector('.dialog') && document.querySelector('.header-title').innerText.includes('Проект UI-проверки') && document.querySelector('#chat-prompt').value==='';");
     await click('Рабочие пространства'); await click('Проект UI-проверки');
+    await click('Чаты');
     await evaluate("setTimeout(()=>document.querySelector('.workspaces-chat[aria-current=false]').click(),0);return true;");
     await until("return document.querySelector('#chat-prompt').value==='Черновик первого чата';", 'Старый черновик проекта не восстановлен');
     await click('Рабочие пространства'); await click('Проект UI-проверки');
+    await click('Файлы');
     await click('Открыть файлы'); await click('Список файлов');
     await check('Список показывает файлы выбранного проекта', "return document.querySelector('.dialog pre').innerText.includes('example.txt');");
     await input('.dialog input[placeholder="src/main.rs"]', 'example.txt'); await click('Открыть файл');
@@ -912,7 +916,7 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
     await until("return !document.querySelector('button[title="+JSON.stringify('Остановить ответ')+"]');", 'Ответ не завершился');
     await check('Ответы не стирают новый черновик', "return document.querySelector('#chat-prompt').value === 'Новый черновик во время ответа';");
     assert(requests.some(request => request.messages.some(message => message.role === 'user' && message.content === 'Следующий запрос из очереди')), 'Очередь не отправлена на сервер');
-    await check('Очередь запускается после первого ответа', "return document.querySelectorAll('.message.assistant').length === 2;");
+    await check('Уточнение из очереди завершает ответ', "return document.querySelectorAll('.message.assistant').length === 1 && document.querySelector('.message.assistant').innerText.includes('окончание ответа');");
     await input('#chat-prompt', '');
     await click('Действия сообщения'); await click('Изменить');
     await input('textarea[aria-label="Текст сообщения"]', 'Правка, которую отменили'); await click('Отмена');
@@ -959,7 +963,7 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
         await click('Настройки'); await click('Профиль и аккаунт');
         await click('Изменить имя'); await input('input.profile-name-input', 'Имя на узком экране');
         screenshot('mobile-profile-name');
-        await evaluate("setTimeout(()=>document.querySelector('.dialog-account').focus({preventScroll:true}),0);return true;");
+        await evaluate("setTimeout(()=>{const active=document.activeElement;document.querySelector('.dialog-account')?.focus({preventScroll:true});if(document.activeElement===active&&active?.blur)active.blur();},0);return true;");
         await until("return document.querySelector('.profile-name span:first-child')?.textContent==='Имя на узком экране';", 'Ник не сохранился в узком окне');
         await close();
         resize(1000); await wait(350);

@@ -3,7 +3,7 @@ module.exports=async({evaluate,click,input,check,until,screenshot,start,stop,res
  const cards = "[...document.querySelectorAll('.team-card')]";
  let previousCardId;
  await click('Агентность');
- await check('В меню только два режима', "return document.querySelectorAll('#agent-mode-menu .agent-mode-option').length===2;");
+ await check('В меню только два режима', "return document.querySelectorAll('#agent-mode-menu [aria-label=\"Режим работы\"] .agent-mode-option').length===2;");
  await click('Адаптивный агент');
  for(const [index, mode] of ['с подтверждением','автоматически'].entries()){
   if(index) {
