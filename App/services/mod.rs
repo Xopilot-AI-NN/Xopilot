@@ -160,15 +160,15 @@ mod voice_native;
 // Рабочие пространства и операции с файлами проекта.
 #[path = "workspaces/project_inspection.rs"]
 pub mod project_inspection;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 #[path = "workspaces/project_snapshot.rs"]
 mod project_snapshot;
 #[path = "workspaces/project_tools.rs"]
 pub mod project_tools;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 #[path = "workspaces/workspace_document/mod.rs"]
 pub mod workspace_document;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 #[path = "workspaces/workspace_layout.rs"]
 pub mod workspace_layout;
 #[cfg(target_os = "linux")]

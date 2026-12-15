@@ -4,7 +4,7 @@ use anyhow::Result;
 
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(
-    target_os = "linux",
+    any(target_os = "linux", target_os = "windows"),
     derive(serde::Serialize, serde::Deserialize),
     serde(default)
 )]
@@ -34,43 +34,53 @@ impl Default for Layout {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(
+    target_os = "linux",
+    target_os = "windows"
+)))]
 pub fn load(
     _store: &Store,
     _workspace: &Workspace,
 ) -> Result<Layout> {
     anyhow::bail!(
-        "Раскладка Workbench доступна только на Linux"
+        "Раскладка Workbench доступна только на Desktop (Linux и Windows)"
     )
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(
+    target_os = "linux",
+    target_os = "windows"
+)))]
 pub fn save(
     _store: &Store,
     _workspace: &Workspace,
     _layout: &Layout,
 ) -> Result<()> {
     anyhow::bail!(
-        "Раскладка Workbench доступна только на Linux"
+        "Раскладка Workbench доступна только на Desktop (Linux и Windows)"
     )
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(
+    target_os = "linux",
+    target_os = "windows"
+))]
 pub use linux::{load, save};
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 mod linux {
     use super::{Layout, Result, Store, Workspace};
     use crate::services::{
-        project_snapshot::ProjectRoot,
+        project_snapshot::{
+            ProjectRoot, file_id_bytes, fstat,
+        },
         workspace_document::valid_path,
     };
     use anyhow::{Context, ensure};
     use serde_json::{Map, Value};
     use sha2::{Digest, Sha256};
     use std::{
-        collections::HashSet, os::unix::fs::MetadataExt,
-        path::Path, time::UNIX_EPOCH,
+        collections::HashSet, path::Path, time::UNIX_EPOCH,
     };
 
     const MAX_TABS: usize = 32;
@@ -88,14 +98,14 @@ mod linux {
         let dir = ProjectRoot::open_root(Path::new(
             &workspace.folder,
         ))?;
+        let stat = fstat(&dir)?;
         let meta = dir.metadata()?;
         let mut hash = Sha256::new();
         hash.update(
             (workspace.id.len() as u64).to_le_bytes(),
         );
         hash.update(workspace.id.as_bytes());
-        hash.update(meta.dev().to_le_bytes());
-        hash.update(meta.ino().to_le_bytes());
+        hash.update(file_id_bytes(&stat));
         // ctime меняется при работе с папкой; время создания, если доступно, отсеивает переиспользованный inode.
         if let Ok(created) = meta.created()
             && let Ok(age) =
@@ -227,7 +237,9 @@ mod linux {
         use super::*;
         use advanced_xopilot::db::Database;
         use serde_json::json;
-        use std::{fs, os::unix::fs::symlink};
+        use std::fs;
+        #[cfg(unix)]
+        use std::os::unix::fs::symlink;
 
         fn workspace(id: &str, folder: &Path) -> Workspace {
             Workspace {
@@ -300,12 +312,18 @@ mod linux {
                     .unwrap(),
                 Layout::default()
             );
-            let alias = dir.path().join("alias");
-            symlink(&root, &alias).unwrap();
-            assert!(
-                load(&store, &workspace("alpha", &alias))
+            #[cfg(unix)]
+            {
+                let alias = dir.path().join("alias");
+                symlink(&root, &alias).unwrap();
+                assert!(
+                    load(
+                        &store,
+                        &workspace("alpha", &alias)
+                    )
                     .is_err()
-            );
+                );
+            }
             fs::rename(&root, dir.path().join("retired"))
                 .unwrap();
             fs::create_dir(&root).unwrap();

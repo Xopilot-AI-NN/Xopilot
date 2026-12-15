@@ -16,10 +16,9 @@ use std::{
     ptr::NonNull,
 };
 
-const MAX_PATH: usize = 1024;
-const MAX_DEPTH: usize = 16;
-const MAX_FILES: usize = 10_000;
-const MAX_ENTRIES: usize = 50_000;
+use super::super::shared::{
+    MAX_DEPTH, MAX_ENTRIES, MAX_FILES, MAX_PATH,
+};
 
 pub(in crate::services) fn valid_path(path: &str) -> bool {
     path.len() <= MAX_PATH

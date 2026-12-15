@@ -1,6 +1,7 @@
 // Описание: Атомарная запись и замена документов Workbench с проверкой ревизии и xattr.
 use super::super::Document;
-use super::read::{editable_text, read_document};
+use super::super::shared::editable_text;
+use super::read::read_document;
 use super::tree::valid_path;
 use crate::services::{
     project_inspection::MAX_FILE,
