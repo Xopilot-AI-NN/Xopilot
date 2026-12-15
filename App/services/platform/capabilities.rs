@@ -38,6 +38,7 @@ pub struct PlatformCapabilities {
     pub web_preview: SupportStatus,
     pub workspace_sandbox: SupportStatus,
     pub local_code_execution: SupportStatus,
+    pub computer_control: SupportStatus,
 }
 
 pub const fn current_platform() -> PlatformKind {
@@ -93,6 +94,16 @@ pub fn capabilities() -> PlatformCapabilities {
             },
             workspace_sandbox: SupportStatus::Supported,
             local_code_execution: SupportStatus::Supported,
+            computer_control: if cfg!(all(
+                target_os = "linux",
+                feature = "desktop"
+            )) {
+                SupportStatus::Supported
+            } else {
+                SupportStatus::Unsupported(
+                    "Управление ПК доступно только в desktop-сборке Linux.",
+                )
+            },
         },
         PlatformKind::Windows => PlatformCapabilities {
             platform: PlatformKind::Windows,
@@ -131,6 +142,9 @@ pub fn capabilities() -> PlatformCapabilities {
                 SupportStatus::Unsupported(
                     "Изолированное выполнение кода на Windows (AppContainer) будет подключено на этапе 9.",
                 ),
+            computer_control: SupportStatus::Unsupported(
+                "Управление ПК на Windows будет подключено на этапе 9 вместе с AppContainer.",
+            ),
         },
         PlatformKind::Android => PlatformCapabilities {
             platform: PlatformKind::Android,
@@ -151,6 +165,9 @@ pub fn capabilities() -> PlatformCapabilities {
                 SupportStatus::Unsupported(
                     "Локальное выполнение произвольного кода и терминала недоступно в песочнице Android OS.",
                 ),
+            computer_control: SupportStatus::Unsupported(
+                "Управление локальным компьютером недоступно на Android.",
+            ),
         },
         PlatformKind::Other => PlatformCapabilities {
             platform: PlatformKind::Other,
@@ -180,6 +197,9 @@ pub fn capabilities() -> PlatformCapabilities {
                 SupportStatus::Unsupported(
                     "Платформа не поддерживается.",
                 ),
+            computer_control: SupportStatus::Unsupported(
+                "Платформа не поддерживается.",
+            ),
         },
     }
 }

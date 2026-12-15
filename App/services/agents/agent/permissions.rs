@@ -1,0 +1,414 @@
+// Описание: Единая политика разрешений для инструментов координатора, исполнителя и специалистов.
+use super::events::ContextData;
+use crate::services::platform_capabilities;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum ApprovalMode {
+    #[default]
+    Manual,
+    Safe,
+    Autonomous,
+}
+
+impl ApprovalMode {
+    pub const ALL: [Self; 3] =
+        [Self::Manual, Self::Safe, Self::Autonomous];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Manual => "Ручной режим",
+            Self::Safe => "Безопасный режим",
+            Self::Autonomous => "Автономный режим",
+        }
+    }
+
+    pub const fn description(self) -> &'static str {
+        match self {
+            Self::Manual => {
+                "Подтверждение перед любыми действиями с проектом, сетью и системой."
+            }
+            Self::Safe => {
+                "Свободное чтение и анализ; изменения, код и управление ПК — с подтверждением."
+            }
+            Self::Autonomous => {
+                "Обратимые правки в рабочем пространстве без пауз; чувствительные операции — с подтверждением."
+            }
+        }
+    }
+
+    pub const fn as_setting(self) -> &'static str {
+        match self {
+            Self::Manual => "manual",
+            Self::Safe => "safe",
+            Self::Autonomous => "autonomous",
+        }
+    }
+
+    /// Безопасная миграция со старых настроек без незаметного повышения привилегий.
+    pub fn from_setting(
+        raw: Option<&str>,
+        legacy_automatic: bool,
+    ) -> Self {
+        match raw {
+            Some("autonomous") => Self::Autonomous,
+            Some("safe") => Self::Safe,
+            // Прежний automatic давал право только на обратимые правки Canvas,
+            // поэтому при миграции не повышаем его до Autonomous.
+            Some("automatic") => Self::Safe,
+            Some("manual") => Self::Manual,
+            _ if legacy_automatic => Self::Safe,
+            _ => Self::Manual,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OperationKind {
+    ReadLocal,
+    ProjectRead,
+    ExternalRead,
+    ReversibleWrite,
+    SensitivePrivacy,
+    CodeExecution,
+    ComputerControl,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RiskLevel {
+    Low,
+    Medium,
+    High,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PermissionDecision {
+    Allow,
+    Confirm {
+        title: &'static str,
+        details: String,
+    },
+    Deny(String),
+}
+
+pub(crate) fn classify(
+    tool: &str,
+    arguments: &Value,
+) -> Option<(OperationKind, RiskLevel)> {
+    match tool {
+        "list_canvases"
+        | "read_canvas"
+        | "search_memory"
+        | "discover_tools"
+        | "rename_chat"
+        | "inspect_workspace"
+        | "get_execution_status"
+        | "read_execution_output"
+        | "list_executions"
+        | "collect_workspace_changes" => {
+            Some((OperationKind::ReadLocal, RiskLevel::Low))
+        }
+        "search_chats" => {
+            let include_other = arguments
+                .get("include_other_chats")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            if include_other {
+                Some((
+                    OperationKind::SensitivePrivacy,
+                    RiskLevel::High,
+                ))
+            } else {
+                Some((
+                    OperationKind::ReadLocal,
+                    RiskLevel::Low,
+                ))
+            }
+        }
+        "list_project_files" | "read_project_file"
+        | "search_project" | "git_project" => Some((
+            OperationKind::ProjectRead,
+            RiskLevel::Low,
+        )),
+        "search_web" | "read_website" => Some((
+            OperationKind::ExternalRead,
+            RiskLevel::Medium,
+        )),
+        "create_canvas" | "update_canvas"
+        | "write_project_file" => Some((
+            OperationKind::ReversibleWrite,
+            RiskLevel::Medium,
+        )),
+        "save_memory" | "list_recent_chats" => Some((
+            OperationKind::SensitivePrivacy,
+            RiskLevel::High,
+        )),
+        "create_execution"
+        | "write_execution_input"
+        | "stop_execution" => Some((
+            OperationKind::CodeExecution,
+            RiskLevel::High,
+        )),
+        "inspect_computer_folder" => Some((
+            OperationKind::ComputerControl,
+            RiskLevel::High,
+        )),
+        _ => None,
+    }
+}
+
+/// Единая точка принятия решений о разрешениях для координатора, исполнителя и специалистов.
+pub(crate) fn evaluate(
+    tool: &str,
+    arguments: &Value,
+    context: &ContextData,
+) -> PermissionDecision {
+    let Some((kind, _risk)) = classify(tool, arguments)
+    else {
+        return PermissionDecision::Deny(format!(
+            "Неизвестный инструмент {tool}. Используйте discover_tools"
+        ));
+    };
+
+    let caps = platform_capabilities::capabilities();
+    match kind {
+        OperationKind::CodeExecution
+            if !caps
+                .local_code_execution
+                .is_supported() =>
+        {
+            return PermissionDecision::Deny(
+                caps.local_code_execution
+                    .reason()
+                    .unwrap_or("Выполнение кода недоступно на этой платформе.")
+                    .to_owned(),
+            );
+        }
+        OperationKind::ComputerControl
+            if !caps.computer_control.is_supported() =>
+        {
+            return PermissionDecision::Deny(
+                caps.computer_control
+                    .reason()
+                    .unwrap_or("Управление компьютером недоступно на этой платформе.")
+                    .to_owned(),
+            );
+        }
+        _ => {}
+    }
+
+    if matches!(
+        kind,
+        OperationKind::ComputerControl
+            | OperationKind::SensitivePrivacy
+    ) && tool != "save_memory"
+        && !context.settings.enabled
+    {
+        return PermissionDecision::Deny(
+            "Включите адаптивный агент".to_owned(),
+        );
+    }
+
+    let mode = context.settings.effective_approval_mode();
+
+    // Специалисты всегда работают в режиме чтения и не могут получать больше прав, чем координатор.
+    if context.settings.read_only {
+        return match kind {
+            OperationKind::ReadLocal => {
+                PermissionDecision::Allow
+            }
+            OperationKind::ProjectRead
+            | OperationKind::ExternalRead => {
+                if mode == ApprovalMode::Manual {
+                    PermissionDecision::Deny(
+                        "В ручном режиме для чтения проекта или сети нужно подтверждение пользователя."
+                            .to_owned(),
+                    )
+                } else {
+                    PermissionDecision::Allow
+                }
+            }
+            _ if tool == "search_chats" => PermissionDecision::Deny(
+                "Исследователь может искать только в текущем чате"
+                    .to_owned(),
+            ),
+            _ => PermissionDecision::Deny(
+                "Исследователь не может изменять данные или выполнять привилегированные действия."
+                    .to_owned(),
+            ),
+        };
+    }
+
+    match kind {
+        OperationKind::ReadLocal => {
+            PermissionDecision::Allow
+        }
+        OperationKind::ProjectRead => match mode {
+            ApprovalMode::Manual => {
+                PermissionDecision::Confirm {
+                    title: "Чтение файлов проекта",
+                    details: format_details(
+                        tool, arguments, context,
+                    ),
+                }
+            }
+            ApprovalMode::Safe
+            | ApprovalMode::Autonomous => {
+                PermissionDecision::Allow
+            }
+        },
+        OperationKind::ExternalRead => match mode {
+            ApprovalMode::Manual => {
+                PermissionDecision::Confirm {
+                    title: "Запрос к внешним ресурсам",
+                    details: format_details(
+                        tool, arguments, context,
+                    ),
+                }
+            }
+            ApprovalMode::Safe
+            | ApprovalMode::Autonomous => {
+                PermissionDecision::Allow
+            }
+        },
+        OperationKind::ReversibleWrite => match mode {
+            ApprovalMode::Manual | ApprovalMode::Safe => {
+                PermissionDecision::Confirm {
+                    title: match tool {
+                        "write_project_file" => {
+                            "Запись файла"
+                        }
+                        "update_canvas" => {
+                            "Изменение Canvas"
+                        }
+                        _ => "Создание Canvas",
+                    },
+                    details: format_details(
+                        tool, arguments, context,
+                    ),
+                }
+            }
+            ApprovalMode::Autonomous => {
+                PermissionDecision::Allow
+            }
+        },
+        OperationKind::SensitivePrivacy => {
+            PermissionDecision::Confirm {
+                title: match tool {
+                    "save_memory" => {
+                        "Запомнить сведения о вас"
+                    }
+                    "list_recent_chats" => {
+                        "Доступ к списку других чатов"
+                    }
+                    _ => "Поиск по другим чатам",
+                },
+                details: format_details(
+                    tool, arguments, context,
+                ),
+            }
+        }
+        OperationKind::CodeExecution => {
+            PermissionDecision::Confirm {
+                title: "Запуск кода в песочнице",
+                details: format_details(
+                    tool, arguments, context,
+                ),
+            }
+        }
+        OperationKind::ComputerControl => {
+            PermissionDecision::Confirm {
+                title: "Управление компьютером",
+                details: format_details(
+                    tool, arguments, context,
+                ),
+            }
+        }
+    }
+}
+
+fn format_details(
+    tool: &str,
+    arguments: &Value,
+    context: &ContextData,
+) -> String {
+    match tool {
+        "write_project_file" => format!(
+            "Проект: {}\nФайл: {}\n\n{}",
+            context.workspace.folder,
+            arguments["path"].as_str().unwrap_or(""),
+            arguments["content"].as_str().unwrap_or("")
+        ),
+        "read_project_file" => format!(
+            "Проект: {}\nФайл: {}",
+            context.workspace.folder,
+            arguments["path"].as_str().unwrap_or("")
+        ),
+        "search_project" => format!(
+            "Проект: {}\nПоиск: {}",
+            context.workspace.folder,
+            arguments["query"].as_str().unwrap_or("")
+        ),
+        "list_project_files" | "git_project" => format!(
+            "Проект: {}",
+            context.workspace.folder
+        ),
+        "search_web" => format!(
+            "Поисковый запрос: {}",
+            arguments["query"].as_str().unwrap_or("")
+        ),
+        "read_website" => format!(
+            "URL: {}",
+            arguments["url"].as_str().unwrap_or("")
+        ),
+        "create_canvas" => format!(
+            "{}\n\n{}",
+            arguments["title"]
+                .as_str()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or("Новый Canvas"),
+            arguments["content"].as_str().unwrap_or("")
+        ),
+        "update_canvas" => format!(
+            "Canvas: {}\n\n{}",
+            arguments["id"].as_str().unwrap_or(""),
+            arguments["content"].as_str().unwrap_or("")
+        ),
+        "save_memory" => {
+            arguments["text"].as_str().unwrap_or("").to_owned()
+        }
+        "list_recent_chats" => {
+            "Агент запрашивает названия и сводки других чатов. При использовании внешнего API эти данные могут быть переданы провайдеру.".to_owned()
+        }
+        "search_chats" => format!(
+            "Запрос: {}\nАгент запрашивает доступ к истории других чатов. При использовании внешнего API найденные фрагменты могут быть переданы провайдеру.",
+            arguments["query"].as_str().unwrap_or("")
+        ),
+        "inspect_computer_folder" => format!(
+            "Команда: {}\nПапка: {}",
+            arguments["command"].as_str().unwrap_or(""),
+            arguments["path"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| {
+                    if context.workspace.folder.is_empty() {
+                        "текущая сессия ПК"
+                    } else {
+                        context.workspace.folder.as_str()
+                    }
+                })
+        ),
+        _ => format!("{tool}: {arguments}"),
+    }
+}

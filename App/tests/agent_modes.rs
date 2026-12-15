@@ -233,7 +233,7 @@ async fn adaptive_agent_runs_directly_when_team_not_needed()
 }
 
 #[tokio::test]
-async fn manual_thinking_runs_selected_checks_without_enabling_agent()
+async fn simple_chat_ignores_legacy_manual_verification_rounds()
 -> Result<()> {
     let directory = tempfile::tempdir()?;
     let store =
@@ -264,34 +264,15 @@ async fn manual_thinking_runs_selected_checks_without_enabling_agent()
         },
     ).await?;
     let requests = requests.lock().unwrap();
-    assert_eq!(requests.len(), 4);
-    for request in &requests[..3] {
-        assert!(
-            request["messages"][0]["content"]
-                .as_str()
-                .unwrap()
-                .contains("Give a short public work plan")
-        );
-    }
-    let reply_context = &requests[3]["messages"];
-    assert_eq!(reply_context[0]["content"], "Инструкции");
-    assert_eq!(
-        reply_context[2]["content"],
-        "Сколько будет 2+2?"
-    );
-    assert!(
-        reply_context[1]["content"]
-            .as_str()
-            .unwrap()
-            .contains("Проверю данные и результат")
-    );
-    let mut completed = 0;
+    assert_eq!(requests.len(), 1);
     while let Ok(event) = traces.try_recv() {
         match event {
             Event::Deliberation { state, .. }
                 if state == "completed" =>
             {
-                completed += 1
+                panic!(
+                    "Простой запрос не должен запускать лишние проходы проверки"
+                );
             }
             Event::Team(_) => panic!(
                 "В обычном чате не должно быть команды"
@@ -299,7 +280,6 @@ async fn manual_thinking_runs_selected_checks_without_enabling_agent()
             _ => {}
         }
     }
-    assert_eq!(completed, 3);
     server.abort();
     Ok(())
 }
@@ -787,12 +767,12 @@ fn advanced_preferences_survive_reload() -> Result<()> {
         )?);
     let chat =
         store.with(|db| Ok(db.create_chat("Тест")?))?;
-    // Имитация сохранённых настроек старого формата с mode/reasoning.
+    // Имитация сохранённых настроек старого формата: automatic=true мигрирует в Safe, thinking сбрасывается.
     store.write(
         &format!("agent_preferences:{chat}"),
         &json!({
             "enabled": true,
-            "automatic": false,
+            "automatic": true,
             "max_steps": 12,
             "mode": "reinforced",
             "reasoning": true,
@@ -802,12 +782,16 @@ fn advanced_preferences_survive_reload() -> Result<()> {
     )?;
     let restored = agent::settings(&store, chat)?;
     assert_eq!(restored.depth, Depth::Maximum);
-    assert_eq!(restored.verification, Some(Depth::Medium));
+    assert_eq!(restored.verification, None);
+    assert_eq!(
+        restored.approval_mode,
+        agent::ApprovalMode::Safe
+    );
     assert_eq!(restored.reasoning_effort, None);
-    assert!(!restored.automatic);
     assert!(!restored.read_only);
     let settings = Settings {
         enabled: true,
+        approval_mode: agent::ApprovalMode::Autonomous,
         depth: Depth::High,
         verification: Some(Depth::Light),
         reasoning_effort: Some(Effort::High),
@@ -816,8 +800,12 @@ fn advanced_preferences_survive_reload() -> Result<()> {
     agent::save_settings(&store, chat, &settings)?;
     let restored = agent::settings(&store, chat)?;
     assert!(restored.enabled);
+    assert_eq!(
+        restored.approval_mode,
+        agent::ApprovalMode::Autonomous
+    );
     assert_eq!(restored.depth, Depth::High);
-    assert_eq!(restored.verification, Some(Depth::Light));
+    assert_eq!(restored.verification, None);
     assert_eq!(
         restored.reasoning_effort,
         Some(Effort::High)

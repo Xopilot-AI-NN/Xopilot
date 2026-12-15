@@ -67,7 +67,7 @@ mod research_tests {
                 },
                 settings: Settings {
                     read_only,
-                    automatic: true,
+                    approval_mode: crate::services::agent::ApprovalMode::Autonomous,
                     ..Default::default()
                 },
                 control: Default::default(),
@@ -221,7 +221,7 @@ mod research_tests {
             },
             settings: Settings {
                 read_only: true,
-                automatic: true,
+                approval_mode: crate::services::agent::ApprovalMode::Autonomous,
                 ..Default::default()
             },
             control: Default::default(),
@@ -285,7 +285,7 @@ mod research_tests {
             settings: Settings {
                 enabled: true,
                 read_only: true,
-                automatic: true,
+                approval_mode: crate::services::agent::ApprovalMode::Autonomous,
                 ..Default::default()
             },
             control: Default::default(),
@@ -334,7 +334,7 @@ mod research_tests {
             settings: Settings {
                 enabled: true,
                 read_only: false,
-                automatic: true,
+                approval_mode: crate::services::agent::ApprovalMode::Autonomous,
                 ..Default::default()
             },
             control: Default::default(),
@@ -368,7 +368,7 @@ mod research_tests {
             settings: Settings {
                 enabled: true,
                 read_only: false,
-                automatic: true,
+                approval_mode: crate::services::agent::ApprovalMode::Autonomous,
                 ..Default::default()
             },
             control: Default::default(),
@@ -393,5 +393,203 @@ mod research_tests {
         assert_eq!(all_arr.len(), 1);
         assert_eq!(all_arr[0]["chat_id"], chat_b);
         Ok(())
+    }
+
+    #[test]
+    fn permission_policy_enforces_three_modes_and_specialist_bounds()
+     {
+        use crate::services::agent::events::ContextData;
+        use crate::services::agent::permissions::{
+            self, ApprovalMode, PermissionDecision,
+        };
+        use serde_json::json;
+        use tokio::sync::mpsc;
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::services::db::Store::new(
+            advanced_xopilot::db::Database::open(
+                &dir.path().join("policy.db"),
+                "key",
+            )
+            .unwrap(),
+        );
+        let chat = store
+            .with(|db| Ok(db.create_chat("Тест")?))
+            .unwrap();
+        let (events, _) = mpsc::unbounded_channel();
+        let mut ctx = ContextData {
+            store,
+            chat,
+            workspace: Default::default(),
+            settings: Settings {
+                enabled: true,
+                approval_mode: ApprovalMode::Manual,
+                ..Default::default()
+            },
+            control: Default::default(),
+            events,
+        };
+
+        // Manual: project reads, web reads, writes, and sensitive actions require confirmation.
+        assert!(matches!(
+            permissions::evaluate(
+                "list_canvases",
+                &json!({}),
+                &ctx
+            ),
+            PermissionDecision::Allow
+        ));
+        assert!(matches!(
+            permissions::evaluate(
+                "read_project_file",
+                &json!({"path": "a.txt"}),
+                &ctx
+            ),
+            PermissionDecision::Confirm { .. }
+        ));
+        assert!(matches!(
+            permissions::evaluate(
+                "search_web",
+                &json!({"query": "rust"}),
+                &ctx
+            ),
+            PermissionDecision::Confirm { .. }
+        ));
+        assert!(matches!(
+            permissions::evaluate(
+                "create_canvas",
+                &json!({"content": "hi"}),
+                &ctx
+            ),
+            PermissionDecision::Confirm { .. }
+        ));
+
+        // Specialist in Manual mode cannot bypass confirmation for project/web reads.
+        ctx.settings.read_only = true;
+        assert!(matches!(
+            permissions::evaluate(
+                "read_project_file",
+                &json!({"path": "a.txt"}),
+                &ctx
+            ),
+            PermissionDecision::Deny(_)
+        ));
+        assert!(matches!(
+            permissions::evaluate(
+                "create_canvas",
+                &json!({"content": "hi"}),
+                &ctx
+            ),
+            PermissionDecision::Deny(_)
+        ));
+        ctx.settings.read_only = false;
+
+        // Safe: reads allowed, writes & privileged actions require confirmation.
+        ctx.settings.approval_mode = ApprovalMode::Safe;
+        assert!(matches!(
+            permissions::evaluate(
+                "read_project_file",
+                &json!({"path": "a.txt"}),
+                &ctx
+            ),
+            PermissionDecision::Allow
+        ));
+        assert!(matches!(
+            permissions::evaluate(
+                "search_web",
+                &json!({"query": "rust"}),
+                &ctx
+            ),
+            PermissionDecision::Allow
+        ));
+        assert!(matches!(
+            permissions::evaluate(
+                "write_project_file",
+                &json!({"path": "a.txt", "content": "x"}),
+                &ctx
+            ),
+            PermissionDecision::Confirm { .. }
+        ));
+        assert!(
+            matches!(
+                permissions::evaluate(
+                    "inspect_computer_folder",
+                    &json!({"command": "list"}),
+                    &ctx
+                ),
+                PermissionDecision::Confirm { .. }
+            ) || matches!(
+                permissions::evaluate(
+                    "inspect_computer_folder",
+                    &json!({"command": "list"}),
+                    &ctx
+                ),
+                PermissionDecision::Deny(_)
+            )
+        );
+
+        // Autonomous: reversible workspace writes allowed, sensitive/privacy/PC still require confirmation.
+        ctx.settings.approval_mode =
+            ApprovalMode::Autonomous;
+        assert!(matches!(
+            permissions::evaluate(
+                "create_canvas",
+                &json!({"content": "hi"}),
+                &ctx
+            ),
+            PermissionDecision::Allow
+        ));
+        assert!(matches!(
+            permissions::evaluate(
+                "write_project_file",
+                &json!({"path": "a.txt", "content": "x"}),
+                &ctx
+            ),
+            PermissionDecision::Allow
+        ));
+        assert!(matches!(
+            permissions::evaluate(
+                "save_memory",
+                &json!({"text": "fact"}),
+                &ctx
+            ),
+            PermissionDecision::Confirm { .. }
+        ));
+        assert!(matches!(
+            permissions::evaluate(
+                "list_recent_chats",
+                &json!({}),
+                &ctx
+            ),
+            PermissionDecision::Confirm { .. }
+        ));
+    }
+
+    #[test]
+    fn legacy_automatic_migrates_to_safe_without_elevation()
+    {
+        use crate::services::agent::ApprovalMode;
+        assert_eq!(
+            ApprovalMode::from_setting(None, false),
+            ApprovalMode::Manual
+        );
+        assert_eq!(
+            ApprovalMode::from_setting(
+                Some("automatic"),
+                false
+            ),
+            ApprovalMode::Safe
+        );
+        assert_eq!(
+            ApprovalMode::from_setting(None, true),
+            ApprovalMode::Safe
+        );
+        assert_eq!(
+            ApprovalMode::from_setting(
+                Some("autonomous"),
+                false
+            ),
+            ApprovalMode::Autonomous
+        );
     }
 }

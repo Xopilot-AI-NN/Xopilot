@@ -4,6 +4,7 @@ mod events;
 mod executor;
 #[cfg(target_os = "linux")]
 mod managed_tools;
+pub mod permissions;
 mod runner;
 #[cfg(test)]
 mod tests;
@@ -12,6 +13,10 @@ mod tools;
 pub use control::{Control, ControlLifetime};
 pub use events::{
     Approval, ContextData, Event, TeamMember, TeamSignal,
+};
+pub use permissions::{
+    ApprovalMode, OperationKind, PermissionDecision,
+    RiskLevel,
 };
 pub(crate) use runner::chat_reply;
 pub use runner::{chat, run};
@@ -27,11 +32,18 @@ use serde::{Deserialize, Serialize};
 #[serde(default)]
 pub struct Settings {
     pub enabled: bool,
+    pub approval_mode: ApprovalMode,
+    /// Устаревшее поле для обратной совместимости при чтении старых настроек.
+    #[serde(default, skip_serializing)]
     pub automatic: bool,
     pub max_steps: usize,
     pub depth: crate::services::agent_modes::Depth,
-    /// Ручное число проверок; без явного выбора решает координатор агента.
-    #[serde(rename = "thinking")]
+    /// Устаревшее поле ручных проверок; при загрузке сбрасывается в None (автовыбор координатора).
+    #[serde(
+        rename = "thinking",
+        default,
+        skip_serializing
+    )]
     pub verification:
         Option<crate::services::agent_modes::Depth>,
     pub reasoning_effort: Option<
@@ -42,11 +54,13 @@ pub struct Settings {
     #[serde(skip)]
     pub verify_canvas_count: bool,
 }
+
 impl Default for Settings {
-    /// Задаёт исходное состояние без запущенных действий.
+    /// Задаёт исходное состояние: обычный чат, ручной режим разрешений.
     fn default() -> Self {
         Self {
             enabled: false,
+            approval_mode: ApprovalMode::Manual,
             automatic: false,
             max_steps: 12,
             depth: Default::default(),
@@ -57,51 +71,83 @@ impl Default for Settings {
         }
     }
 }
-/// Восстанавливает разрешения агента для выбранного чата.
+
+impl Settings {
+    pub fn effective_approval_mode(&self) -> ApprovalMode {
+        self.approval_mode
+    }
+}
+
+/// Восстанавливает разрешения агента для выбранного чата с безопасной миграцией.
 pub fn settings(
     store: &Store,
     chat: i64,
 ) -> Result<Settings> {
-    let advanced: Settings =
+    let mut advanced: Settings =
         store.read(&format!("agent_preferences:{chat}"))?;
+    let legacy_automatic = advanced.automatic;
+    // Ручной выбор проверочных проходов удалён: старые значения не должны влиять на выполнение.
+    advanced.verification = None;
+    advanced.automatic = false;
+
     store.with(|db| {
+        let raw_approval = db.get_setting(&format!(
+            "chat_approval:{chat}"
+        ))?;
+        let approval_mode = if advanced.approval_mode
+            != ApprovalMode::Manual
+        {
+            match raw_approval.as_deref() {
+                Some("manual") => ApprovalMode::Manual,
+                Some("safe") | Some("automatic") => {
+                    ApprovalMode::Safe
+                }
+                Some("autonomous") => {
+                    ApprovalMode::Autonomous
+                }
+                None => advanced.approval_mode,
+                Some(_) => ApprovalMode::Manual,
+            }
+        } else {
+            ApprovalMode::from_setting(
+                raw_approval.as_deref(),
+                legacy_automatic,
+            )
+        };
         Ok(Settings {
             enabled: db
                 .get_setting("agent_enabled")?
                 .as_deref()
                 == Some("true"),
-            automatic: db
-                .get_setting(&format!(
-                    "chat_approval:{chat}"
-                ))?
-                .as_deref()
-                == Some("automatic"),
+            approval_mode,
+            automatic: false,
+            verification: None,
             ..advanced
         })
     })
 }
-/// Сохраняет явный режим подтверждений, не включая автоматические действия молча.
+
+/// Сохраняет явный режим работы и разрешений без повышения привилегий.
 pub fn save_settings(
     store: &Store,
     chat: i64,
     settings: &Settings,
 ) -> Result<()> {
+    let mut clean = settings.clone();
+    clean.verification = None;
+    clean.automatic = false;
     store.write(
         &format!("agent_preferences:{chat}"),
-        settings,
+        &clean,
     )?;
     store.with(|db| {
         db.set_setting(
             "agent_enabled",
-            if settings.enabled { "true" } else { "false" },
+            if clean.enabled { "true" } else { "false" },
         )?;
         db.set_setting(
             &format!("chat_approval:{chat}"),
-            if settings.automatic {
-                "automatic"
-            } else {
-                "manual"
-            },
+            clean.approval_mode.as_setting(),
         )?;
         Ok(())
     })

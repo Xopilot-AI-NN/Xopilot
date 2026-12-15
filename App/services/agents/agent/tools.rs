@@ -226,9 +226,9 @@ const TOOL_CATALOG: &[(&str, &str, ToolScope, &str)] = {
         ),
         (
             "inspect_computer_folder",
-            "{command:location|list|size}",
+            "{command:location|list|size,path?:string}",
             Computer,
-            "Only for an explicit request to inspect the folder granted by the computer access switch. Use only a listed command with no other arguments. Output stays in the local journal; never claim you can see it.",
+            "Inspect a non-system folder on the computer in an isolated sandbox when the user asks to check a folder, its contents, or size. Always requires explicit confirmation. Output stays in the local journal; never claim you can see it.",
         ),
         (
             "discover_tools",
@@ -292,10 +292,18 @@ pub(super) fn instructions(
     let execution_contract = "";
     let mode = if settings.read_only {
         "Research-only mode. Changes and commands are unavailable. Use observations for factual claims about current data."
-    } else if settings.automatic {
-        "Automatic mode is selected. Respect any confirmation the app still requires."
     } else {
-        "The app asks for confirmation before changes or commands."
+        match settings.effective_approval_mode() {
+            super::ApprovalMode::Manual => {
+                "Manual permission mode: the app asks for confirmation before project reads, external requests, changes, or commands."
+            }
+            super::ApprovalMode::Safe => {
+                "Safe permission mode: read and analysis tools run freely in permitted scope; changes, code execution, and computer control ask for confirmation."
+            }
+            super::ApprovalMode::Autonomous => {
+                "Autonomous permission mode: reversible workspace edits run without pauses; sensitive, privacy, code execution, and computer control actions still require confirmation."
+            }
+        }
     };
     let folder = if workspace.folder.is_empty() {
         "No project folder is attached. For project requests, explain how to attach the folder through Workspaces."

@@ -1,10 +1,11 @@
-// Описание: Подтверждение и выполнение отдельных вызовов инструментов агента.
+// Описание: Подтверждение через единую политику разрешений и выполнение инструментов агента.
 use super::events::{Approval, ContextData, Event};
 #[cfg(target_os = "linux")]
 use super::managed_tools;
+use super::permissions::{self, PermissionDecision};
 use super::tools::{Call, available_tools, tool_scope};
 use crate::services::{
-    canvases, pc_session, profile,
+    canvases, pc_session, platform_capabilities, profile,
     project_inspection as project, project_tools, runtime,
     user_memory, web,
 };
@@ -12,7 +13,7 @@ use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
 use tokio::sync::oneshot;
@@ -27,18 +28,15 @@ pub(super) fn string<'a>(
         format!("Нужен строковый параметр {key}")
     })
 }
-/// Ожидает конкретного разрешения перед выполнением изменяющего действия.
+
+/// Запрашивает явное подтверждение пользователя; смена режима позже не одобряет текущий запрос.
 pub(super) async fn approve(
     context: &ContextData,
     token: &CancellationToken,
     title: &str,
     details: String,
-    always: bool,
 ) -> Result<()> {
     ensure!(!token.is_cancelled(), "Задача остановлена");
-    if context.settings.automatic && !always {
-        return Ok(());
-    }
     let (tx, rx) = oneshot::channel();
     context
         .events
@@ -48,23 +46,28 @@ pub(super) async fn approve(
             response: Arc::new(Mutex::new(Some(tx))),
         }))
         .context("Окно задачи закрыто")?;
-    let accepted = tokio::select! {_=token.cancelled()=>false,result=rx=>result.unwrap_or(false)};
+    let accepted = tokio::select! {
+        _ = token.cancelled() => false,
+        result = rx => result.unwrap_or(false),
+    };
     ensure!(
         accepted && !token.is_cancelled(),
         "Пользователь не подтвердил действие"
     );
     Ok(())
 }
+
 pub(super) fn computer_granted(
     context: &ContextData,
 ) -> bool {
     context.settings.enabled
         && !context.settings.read_only
-        && pc_session::find(&context.store, context.chat)
-            .is_some()
+        && platform_capabilities::capabilities()
+            .computer_control
+            .is_supported()
 }
 
-/// Проверяет область доступа и выполняет только объявленный инструмент.
+/// Проверяет область доступа, единую политику разрешений и выполняет объявленный инструмент.
 pub(super) async fn execute(
     call: &Call,
     context: &ContextData,
@@ -76,14 +79,11 @@ pub(super) async fn execute(
         "Запуск команд проекта временно недоступен: изолированный доступ к рабочей папке ещё не реализован"
     );
     let scope = tool_scope(&call.tool).with_context(|| {
-        format!("Неизвестный инструмент {}. Используйте discover_tools", call.tool)
+        format!(
+            "Неизвестный инструмент {}. Используйте discover_tools",
+            call.tool
+        )
     })?;
-    if context.settings.read_only {
-        ensure!(
-            scope.research_allowed(),
-            "Исследователь не может изменять данные или запускать команды"
-        );
-    }
     let arguments = &call.arguments;
     let root = PathBuf::from(&context.workspace.folder);
     if scope.needs_folder() {
@@ -98,6 +98,45 @@ pub(super) async fn execute(
             "Нужно рабочее пространство с идентификатором"
         );
     }
+
+    let decision = permissions::evaluate(
+        &call.tool, arguments, context,
+    );
+    if let PermissionDecision::Deny(reason) = decision {
+        bail!("{reason}");
+    }
+
+    // Предварительная проверка целостности write_project_file до запроса подтверждения.
+    if call.tool == "write_project_file" {
+        let path = string(arguments, "path")?.to_owned();
+        let content =
+            string(arguments, "content")?.to_owned();
+        ensure!(
+            content.len() <= project::MAX_FILE as usize,
+            "Файл больше 1 МиБ"
+        );
+        let expected = revisions.get(&path).cloned();
+        let check_root = root.clone();
+        let check_path = path.clone();
+        let exists = runtime::blocking(move || {
+            Ok(project::resolve(&check_root, &check_path)
+                .is_ok())
+        })
+        .await?;
+        ensure!(
+            !exists || expected.is_some(),
+            "Сначала прочитайте существующий файл"
+        );
+    }
+
+    if let PermissionDecision::Confirm { title, details } =
+        decision
+        && !scope.needs_workspace_id()
+    {
+        approve(context, token, title, details).await?;
+        context.control.checkpoint(token).await?;
+    }
+
     match call.tool.as_str() {
         #[cfg(target_os = "linux")]
         _ if scope.needs_workspace_id() => {
@@ -112,15 +151,40 @@ pub(super) async fn execute(
             computer_granted(context),
         ))),
         "inspect_computer_folder" => {
-            ensure!(
-                context.settings.enabled,
-                "Включите адаптивный агент"
-            );
+            if pc_session::find(
+                &context.store,
+                context.chat,
+            )
+            .is_none()
+            {
+                let requested = arguments
+                    .get("path")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .or_else(|| {
+                        (!context.workspace.folder.is_empty())
+                            .then_some(
+                                context.workspace.folder.as_str(),
+                            )
+                    })
+                    .context(
+                        "Укажите путь к папке или подключите папку проекта в Рабочих пространствах",
+                    )?;
+                pc_session::Session::begin(
+                    context.store.clone(),
+                    context.chat,
+                    Path::new(requested),
+                )?;
+            }
+            let command = json!({
+                "command": string(arguments, "command")?,
+            });
             Ok(json!(
                 pc_session::run_action(
                     &context.store,
                     context.chat,
-                    arguments,
+                    &command,
                     token
                 )
                 .await?
@@ -170,40 +234,7 @@ pub(super) async fn execute(
                 string(arguments, "path")?.to_owned();
             let content =
                 string(arguments, "content")?.to_owned();
-            ensure!(
-                content.len() <= project::MAX_FILE as usize,
-                "Файл больше 1 МиБ"
-            );
             let expected = revisions.get(&path).cloned();
-            // Прежде чем спрашивать пользователя, проверяем путь и необходимость чтения.
-            let check_root = root.clone();
-            let check_path = path.clone();
-            let exists = runtime::blocking(move || {
-                Ok(project::resolve(
-                    &check_root,
-                    &check_path,
-                )
-                .is_ok())
-            })
-            .await?;
-            ensure!(
-                !exists || expected.is_some(),
-                "Сначала прочитайте существующий файл"
-            );
-            approve(
-                context,
-                token,
-                "Запись файла",
-                format!(
-                    "Проект: {}\nФайл: {}\n\n{}",
-                    root.display(),
-                    path,
-                    content
-                ),
-                true,
-            )
-            .await?;
-            context.control.checkpoint(token).await?;
             let write_path = path.clone();
             let fingerprint =
                 project_tools::fingerprint(&content);
@@ -262,17 +293,6 @@ pub(super) async fn execute(
             if call.tool == "update_canvas" {
                 document.content =
                     string(arguments, "content")?.into();
-                approve(
-                    context,
-                    token,
-                    "Изменение Canvas",
-                    format!(
-                        "{}\n\n{}",
-                        document.title, document.content
-                    ),
-                    false,
-                )
-                .await?;
                 document = canvases::save_document(
                     &context.store,
                     document,
@@ -300,14 +320,6 @@ pub(super) async fn execute(
                 .as_str()
                 .unwrap_or("text")
                 .to_owned();
-            approve(
-                context,
-                token,
-                "Создание Canvas",
-                format!("{title}\n\n{content}"),
-                false,
-            )
-            .await?;
             Ok(json!(canvases::save_document(
                 &context.store,
                 canvases::Document {
@@ -349,14 +361,6 @@ pub(super) async fn execute(
                 text.chars().count() <= 1000,
                 "Факт слишком длинный"
             );
-            approve(
-                context,
-                token,
-                "Запомнить сведения о вас",
-                text.clone(),
-                true,
-            )
-            .await?;
             user_memory::save(
                 &context.store,
                 "",
@@ -379,29 +383,15 @@ pub(super) async fn execute(
             })?;
             Ok(json!({"ok": true, "title": title}))
         }
-        "list_recent_chats" => {
-            ensure!(
-                context.settings.enabled,
-                "Включите адаптивный агент"
-            );
-            approve(
-                context,
-                token,
-                "Доступ к списку других чатов",
-                "Агент запрашивает названия и сводки других чатов. При использовании внешнего API эти данные могут быть переданы провайдеру.".into(),
-                true,
-            )
-            .await?;
-            context.store.with(|db| {
-                Ok(json!(
-                    db.list_chat_summaries()?
-                        .into_iter()
-                        .filter(|c| c.0 != context.chat)
-                        .take(20)
-                        .collect::<Vec<_>>()
-                ))
-            })
-        }
+        "list_recent_chats" => context.store.with(|db| {
+            Ok(json!(
+                db.list_chat_summaries()?
+                    .into_iter()
+                    .filter(|c| c.0 != context.chat)
+                    .take(20)
+                    .collect::<Vec<_>>()
+            ))
+        }),
         "search_chats" => {
             let query =
                 string(arguments, "query")?.to_lowercase();
@@ -410,24 +400,6 @@ pub(super) async fn execute(
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
             if include_other {
-                ensure!(
-                    !context.settings.read_only,
-                    "Исследователь может искать только в текущем чате"
-                );
-                ensure!(
-                    context.settings.enabled,
-                    "Включите адаптивный агент"
-                );
-                approve(
-                    context,
-                    token,
-                    "Поиск по другим чатам",
-                    format!(
-                        "Запрос: {query}\nАгент запрашивает доступ к истории других чатов. При использовании внешнего API найденные фрагменты могут быть переданы провайдеру."
-                    ),
-                    true,
-                )
-                .await?;
                 context.store.with(|db| {
                     let mut hits = Vec::new();
                     for (id, title, _) in

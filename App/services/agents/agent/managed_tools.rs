@@ -279,7 +279,7 @@ pub(in crate::services::agent) async fn execute(
                 "Проект: {}\nТочка входа: {}\nФайлы снимка: {}\nАргументы: {}",
                 scope.root.display(), params.entry,
                 serde_json::to_string(&params.files)?, serde_json::to_string(&params.args)?,
-            ), true).await?;
+            )).await?;
             context.control.checkpoint(token).await?;
             let session =
                 execution::create(scope, params).await?;
@@ -310,7 +310,7 @@ pub(in crate::services::agent) async fn execute(
             approve(context, token, "Ввод в песочницу", format!(
                 "Проект: {}\nЗапуск: {id}\nВвод: {}\nЗакрыть stdin: {eof}",
                 scope.root.display(), serde_json::to_string(&data)?,
-            ), true).await?;
+            )).await?;
             context.control.checkpoint(token).await?;
             execution::input(
                 &scope,
@@ -333,7 +333,6 @@ pub(in crate::services::agent) async fn execute(
                     "Проект: {}\nЗапуск: {id}",
                     scope.root.display(),
                 ),
-                true,
             )
             .await?;
             context.control.checkpoint(token).await?;

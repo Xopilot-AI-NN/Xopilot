@@ -658,7 +658,7 @@ async fn specialists(
 - Максимум {} специалистов. Не создавай специалистов ради количества.\n\
 - Специалисты умеют только читать и искать. Все изменения сделает основной исполнитель.\n\
 - Поле depends_on перечисляет индексы (с нуля) специалистов, чьи результаты нужны этому специалисту. Указывай только меньшие индексы.\n\
-- verification_rounds: сколько проходов проверки запросить (0–{}).\n\
+- verification_rounds: 0 для простых вопросов; 1–{} только для сложных задач, проверки инструментов или противоречий.\n\
 Ответь строго JSON без пояснений:\n\
 {{\"specialists\":[{{\"role\":\"краткая роль\",\"task\":\"конкретное поручение\",\"depends_on\":[]}}],\"verification_rounds\":0}}\n\nЗадача:\n{task}",
         MAX_SPECIALISTS,
@@ -901,9 +901,7 @@ pub(crate) async fn run_reply(
             add_material(&mut messages, note);
         }
     }
-    if let Some(depth) = context.settings.verification {
-        rounds = depth.rounds();
-    }
+    // Проверочные проходы всегда определяет координатор автоматически.
     if rounds > 0 {
         let task = task_text(&messages);
         let mut previous = String::new();
