@@ -164,7 +164,7 @@ mod project_snapshot;
 #[path = "workspaces/project_tools.rs"]
 pub mod project_tools;
 #[cfg(target_os = "linux")]
-#[path = "workspaces/workspace_document.rs"]
+#[path = "workspaces/workspace_document/mod.rs"]
 pub mod workspace_document;
 #[cfg(target_os = "linux")]
 #[path = "workspaces/workspace_layout.rs"]
