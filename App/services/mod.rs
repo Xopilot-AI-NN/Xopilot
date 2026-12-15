@@ -110,6 +110,8 @@ mod android_exports;
 pub(crate) mod external_editor;
 #[path = "platform/mobile_documents.rs"]
 pub mod mobile_documents;
+#[path = "platform/capabilities.rs"]
+pub mod platform_capabilities;
 #[path = "platform/platform_links.rs"]
 pub mod platform_links;
 
