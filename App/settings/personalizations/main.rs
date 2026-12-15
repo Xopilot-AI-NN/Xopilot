@@ -18,7 +18,7 @@ pub fn build_personalizations(
     let mut memory = use_signal(String::new);
     let mut saved_memory = use_signal(String::new);
     let entry_dirty = use_signal(|| false);
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     let editor_form = use_signal(|| None);
     let mut saving = use_signal(|| false);
     let mut language = use_signal(|| "ru".to_owned());
@@ -31,12 +31,15 @@ pub fn build_personalizations(
             let instructions_dirty =
                 *memory.read() != *saved_memory.read();
             let entry_changed = *entry_dirty.read();
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "windows"))]
             let editor_changed = !memory_only
                 && editor_form.read().as_ref().is_some_and(
                     super::external_editor::EditorForm::is_dirty,
                 );
-            #[cfg(not(target_os = "linux"))]
+            #[cfg(not(any(
+                target_os = "linux",
+                target_os = "windows"
+            )))]
             let editor_changed = false;
             instructions_dirty
                 || entry_changed
@@ -94,16 +97,19 @@ pub fn build_personalizations(
         not(target_os = "android")
     )))]
     let pets = rsx! { p { class:"notice", "Питомцы доступны в настольной версии Xopilot." } };
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     let editor = rsx! {
         self::build_preference_card {
             icon: "code",
             title: "Внешний редактор",
-            description: "Редактор для открытия файлов по умолчанию в Linux.",
+            description: "Редактор для открытия файлов по умолчанию на Desktop.",
             super::external_editor::build_external_editor { form: editor_form }
         }
     };
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(
+        target_os = "linux",
+        target_os = "windows"
+    )))]
     let editor = rsx! {};
     rsx! {
         if memory_only {

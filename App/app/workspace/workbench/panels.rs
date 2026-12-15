@@ -217,7 +217,23 @@ pub(super) fn WorkspacePanels(
                 FilePanel {}
                 EditorPanel {}
                 if *pane.read() == Pane::Runs {
-                    super::super::project_runs::ProjectRuns { key: "{session}:{active_chat:?}", chat: active_chat, workspace: workspace.id.clone(), folder: workspace.folder.clone() }
+                    if let Some(reason) = crate::services::platform_capabilities::capabilities()
+                        .local_code_execution
+                        .reason()
+                    {
+                        div { class: "workbench-empty", role: "status", "{reason}" }
+                    } else {
+                        {
+                            #[cfg(target_os = "linux")]
+                            {
+                                rsx! { super::super::project_runs::ProjectRuns { key: "{session}:{active_chat:?}", chat: active_chat, workspace: workspace.id.clone(), folder: workspace.folder.clone() } }
+                            }
+                            #[cfg(not(target_os = "linux"))]
+                            {
+                                rsx! { div { class: "workbench-empty", role: "status", "Среда запуска недоступна на текущей платформе." } }
+                            }
+                        }
+                    }
                 }
                 if *pane.read() == Pane::Preview { WorkspacePreview {} }
             }

@@ -450,6 +450,13 @@ impl Bench {
         if files.is_empty() {
             return;
         }
+        if !crate::services::platform_capabilities::capabilities()
+            .workspace_watch
+            .is_supported()
+        {
+            self.observe_disk().await;
+            return;
+        }
         let Ok(root) = self.root() else {
             return;
         };

@@ -123,7 +123,7 @@ pub fn build_chat() -> Element {
                         &msg.content,
                     )
                 }));
-        let show_workspace = cfg!(target_os = "linux")
+        let show_workspace = crate::services::platform_capabilities::capabilities().workspace_filesystem.is_supported()
             && value
                 .workspace
                 .as_ref()

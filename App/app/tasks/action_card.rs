@@ -448,7 +448,7 @@ fn ToolCard(
 ) -> Element {
     let mut state = use_context::<Signal<AppState>>();
     let subject = action_subject(&action);
-    let file = (cfg!(target_os = "linux")
+    let file = (crate::services::platform_capabilities::capabilities().workspace_filesystem.is_supported()
         && action.state == "completed"
         && matches!(
             action.tool.as_str(),

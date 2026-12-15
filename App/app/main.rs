@@ -213,7 +213,7 @@ pub fn build_window() -> Element {
         )
     })();
     let approval_open = approval.is_some();
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     let workspace = use_memo(move || {
         state
             .read()
@@ -270,7 +270,7 @@ pub fn build_window() -> Element {
         not(target_os = "android")
     )))]
     let pet = rsx! {};
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     let main_content = rsx! {
         super::workspace::workbench::WorkspaceFrame {
             workspace,
@@ -278,7 +278,10 @@ pub fn build_window() -> Element {
             {pet}
         }
     };
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(
+        target_os = "linux",
+        target_os = "windows"
+    )))]
     let main_content =
         rsx! { chat::chat::build_chat {} {pet} };
     rsx! {

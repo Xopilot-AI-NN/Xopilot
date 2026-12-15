@@ -105,7 +105,7 @@ pub mod android;
 #[cfg_attr(test, allow(dead_code))]
 #[path = "platform/android_exports.rs"]
 mod android_exports;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 #[path = "platform/external_editor.rs"]
 pub(crate) mod external_editor;
 #[path = "platform/mobile_documents.rs"]
@@ -171,7 +171,7 @@ pub mod workspace_document;
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 #[path = "workspaces/workspace_layout.rs"]
 pub mod workspace_layout;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 #[path = "workspaces/workspace_watch.rs"]
 pub(crate) mod workspace_watch;
 #[path = "workspaces/workspaces.rs"]

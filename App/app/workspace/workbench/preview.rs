@@ -135,26 +135,33 @@ pub(super) fn ExternalEditorControls(
         },
     );
     let busy = *launching.read();
+    let editor_reason = crate::services::platform_capabilities::capabilities()
+        .external_editor
+        .reason();
+    let editor_disabled = editor_reason.is_some();
     rsx! {
         details { class: "workbench-external",
             summary { "Внешний редактор" }
+            if let Some(reason) = editor_reason {
+                p { class: "workbench-hint", role: "status", "{reason}" }
+            }
             label {
                 "Открыть в"
                 select {
                     "aria-label": "Внешний редактор для открытия",
                     value: "{choice}",
-                    disabled: busy,
+                    disabled: busy || editor_disabled,
                     onchange: move |event| choice.set(event.value()),
                     option { value: "preferred", "По настройкам" }
                     option { value: "code", "VS Code" }
                     option { value: "zed", "Zed" }
                 }
             }
-            button { r#type: "button", disabled: locked || busy || active.is_none(),
+            button { r#type: "button", disabled: locked || busy || editor_disabled || active.is_none(),
                 onclick: move |_| { if let Some(path) = active.clone() { launch.call(Some(path)); } },
                 "Открыть файл во внешнем редакторе"
             }
-            button { r#type: "button", disabled: locked || busy, onclick: move |_| launch.call(None),
+            button { r#type: "button", disabled: locked || busy || editor_disabled, onclick: move |_| launch.call(None),
                 "Открыть папку во внешнем редакторе"
             }
             p { class: "workbench-hint", "Откроется отдельное приложение со своими правами. Несохранённые вкладки не передаются." }

@@ -3,6 +3,7 @@ name: Build Xopilot
 on:
   workflow_dispatch:
   push:
+    branches: [develop]
     tags: ["v*", "dev-*"]
   pull_request:
 
@@ -26,6 +27,24 @@ jobs:
           node-version: '24'
       - run: ./scripts/check.sh
       - run: ./scripts/test.sh bridges
+
+  windows-checks:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Configure Windows native toolchain
+        uses: ilammy/msvc-dev-cmd@v1
+      - name: Configure Windows Perl
+        shell: pwsh
+        run: |
+          if (-not (Test-Path 'C:\Strawberry\perl\bin\perl.exe')) { choco install strawberryperl --yes --no-progress }
+          'C:\Strawberry\perl\bin' | Out-File -FilePath $env:GITHUB_PATH -Append
+      - run: cargo test --workspace --no-default-features --locked
+      - run: cargo clippy --workspace --all-targets --no-default-features --locked -- -D warnings
+      - run: cargo check -p xopilot --features "desktop dev-test" --locked
 
   build:
     if: github.event_name != 'pull_request'

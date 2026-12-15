@@ -451,7 +451,7 @@ pub fn build_workspaces_dialog() -> Element {
                                 "Новый чат в проекте"
                             }
                             }
-                            if cfg!(target_os = "linux") && !workspace.folder.is_empty() {
+                            if crate::services::platform_capabilities::capabilities().workspace_filesystem.is_supported() && !workspace.folder.is_empty() {
                                 button {
                                     class: "button",
                                     disabled: chat_locked,
@@ -666,8 +666,11 @@ pub fn build_workspaces_dialog() -> Element {
                             }
                         }
                         if section == Section::Runtime {
-                            if cfg!(target_os = "linux") { p { class: "workspaces-empty", "Откройте чат этого проекта, затем вкладку «Запуск / Терминал» в рабочей панели." } }
-                            else { p { class: "workspaces-empty", "Изолированный Runtime доступен на Linux." } }
+                            if let Some(reason) = crate::services::platform_capabilities::capabilities().local_code_execution.reason() {
+                                p { class: "workspaces-empty", "{reason}" }
+                            } else {
+                                p { class: "workspaces-empty", "Откройте чат этого проекта, затем вкладку «Запуск / Терминал» в рабочей панели." }
+                            }
                         }
                     }
                 }

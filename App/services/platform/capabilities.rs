@@ -97,8 +97,12 @@ pub fn capabilities() -> PlatformCapabilities {
         PlatformKind::Windows => PlatformCapabilities {
             platform: PlatformKind::Windows,
             workspace_filesystem: SupportStatus::Supported,
-            workspace_watch: SupportStatus::Supported,
-            external_editor: SupportStatus::Supported,
+            workspace_watch: SupportStatus::Unsupported(
+                "Наблюдение за изменениями каталога на Windows будет подключено на следующем этапе.",
+            ),
+            external_editor: SupportStatus::Unsupported(
+                "Запуск внешнего редактора на Windows будет подключён на следующем этапе.",
+            ),
             audio_capture: if cfg!(feature = "desktop") {
                 SupportStatus::Supported
             } else {
@@ -120,8 +124,13 @@ pub fn capabilities() -> PlatformCapabilities {
                     "Предпросмотр WebView2 доступен в desktop-сборке.",
                 )
             },
-            workspace_sandbox: SupportStatus::Supported,
-            local_code_execution: SupportStatus::Supported,
+            workspace_sandbox: SupportStatus::Unsupported(
+                "Изолированная среда запуска Windows (AppContainer) будет подключена на этапе 9.",
+            ),
+            local_code_execution:
+                SupportStatus::Unsupported(
+                    "Изолированное выполнение кода на Windows (AppContainer) будет подключено на этапе 9.",
+                ),
         },
         PlatformKind::Android => PlatformCapabilities {
             platform: PlatformKind::Android,
@@ -224,10 +233,6 @@ mod tests {
             );
             assert!(
                 caps.workspace_filesystem.is_supported()
-            );
-            assert!(caps.workspace_sandbox.is_supported());
-            assert!(
-                caps.local_code_execution.is_supported()
             );
         }
         #[cfg(target_os = "android")]
