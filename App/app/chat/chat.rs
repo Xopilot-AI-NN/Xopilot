@@ -392,20 +392,6 @@ pub fn build_chat() -> Element {
                                 "{label}"
                             }
                         }
-                        if cfg!(all(target_os = "linux", feature = "desktop")) {
-                            button {
-                                class: "popup-item",
-                                role: "menuitem",
-                                "aria-haspopup": "dialog",
-                                disabled: active.is_none(),
-                                onclick: move |_| {
-                                    popup.set(false);
-                                    state.write().pc_panel_chat = active;
-                                },
-                                icons::build_icon { name: "folder_open" }
-                                "Управление ПК"
-                            }
-                        }
                         {pet_menu}
                     }
                     if active.is_some() {

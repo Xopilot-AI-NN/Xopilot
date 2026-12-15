@@ -644,15 +644,6 @@ pub fn build_workspaces_dialog() -> Element {
                             section { class: "workspaces-panel workspaces-context",
                                 h3 { "Инструменты и разрешения" }
                                 p { "Адаптивный агент использует разрешения текущего чата. Доступ к ПК выдаётся отдельно и не открывает запись или терминал. Запуски выполняются в изолированной среде." }
-                                if cfg!(all(target_os = "linux", feature = "desktop")) {
-                                    button { class: "button", disabled: chat_locked || active.is_none() || assigned.as_deref() != Some(workspace.id.as_str()),
-                                        onclick: move |_| {
-                                            if workspace_locked(state) || state.peek().active != active { return; }
-                                            state::navigate(state, Screen::Chat);
-                                            state.write().pc_panel_chat = active;
-                                        }, "Разрешения и журнал ПК текущего чата"
-                                    }
-                                }
                             }
                         }
                         if section == Section::Editor {

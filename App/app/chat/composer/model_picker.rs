@@ -3,7 +3,11 @@ use crate::{
         shared::{icons, popover::build_popover},
         state::{self, AppState, Screen},
     },
-    services::{self, api_chat, model_installer},
+    services::{
+        self,
+        api_chat::{self, reasoning},
+        model_installer,
+    },
     settings::models::main::{CloudIcon, api_provider},
 };
 use dioxus::prelude::*;
@@ -161,6 +165,14 @@ struct Choice {
     untrusted_url: Option<String>,
 }
 
+#[derive(Clone, PartialEq)]
+struct ReasoningTarget {
+    endpoint: String,
+    model: String,
+    control: reasoning::Control,
+    saved: Option<reasoning::Effort>,
+}
+
 #[component]
 fn QuickModelMenu(
     saving: bool,
@@ -180,12 +192,80 @@ fn QuickModelMenu(
         })
         .await
     });
+    let model_key = use_memo(move || {
+        let value = state.read();
+        (
+            value.session_revision,
+            value.model_metadata_revision,
+            value.model.clone(),
+            value.model_local,
+        )
+    });
+    let reasoning_info = use_resource(move || {
+        let key = model_key();
+        let store = state.peek().store.clone();
+        async move {
+            if key.2.is_empty() || key.3 {
+                return (key, None::<ReasoningTarget>);
+            }
+            let Some(store) = store else {
+                return (key, None);
+            };
+            let expected = key.2.clone();
+            let loaded =
+                services::runtime::blocking(move || {
+                    let config =
+                        api_chat::selected_configuration(
+                            &store,
+                        )?;
+                    if config.model != expected {
+                        return Ok(None);
+                    }
+                    let Some(control) =
+                        api_chat::reasoning_control(
+                            &config,
+                        )
+                    else {
+                        return Ok(None);
+                    };
+                    let endpoint =
+                        api_chat::endpoint(&config);
+                    let saved = reasoning::load_for_api(
+                        &store,
+                        &endpoint,
+                        &config.model,
+                    )?;
+                    Ok::<_, anyhow::Error>(Some(
+                        ReasoningTarget {
+                            endpoint,
+                            model: config.model,
+                            control,
+                            saved,
+                        },
+                    ))
+                })
+                .await
+                .ok()
+                .flatten();
+            (key, loaded)
+        }
+    });
+    let mut draft_effort =
+        use_signal(|| None::<(String, reasoning::Effort)>);
+
     let app = state.read();
     let locked =
         app.busy || app.live_active || app.uploading;
     let local_name =
         app.model_local.then(|| app.model.clone());
     drop(app);
+    let key = model_key();
+    let active_reasoning = reasoning_info
+        .read()
+        .as_ref()
+        .filter(|(k, _)| *k == key)
+        .and_then(|(_, target)| target.clone());
+
     let remote_value = remote.read();
     let mut choices = model_installer::MODELS
         .iter()
@@ -217,10 +297,24 @@ fn QuickModelMenu(
     if let Some(Ok(models)) = remote_value.as_ref() {
         choices.extend(models.iter().map(|model| {
             let provider = api_provider(&model.url);
+            let has_reasoning =
+                reqwest::Url::parse(&model.url)
+                    .ok()
+                    .is_some_and(|u| {
+                        reasoning::Control::for_chat(
+                            &u,
+                            &model.model,
+                        )
+                        .is_some()
+                    });
             Choice {
                 id: model.id.clone(),
                 name: model.model.clone(),
-                details: format!("{provider} · API"),
+                details: if has_reasoning {
+                    format!("{provider} · API · мышление")
+                } else {
+                    format!("{provider} · API")
+                },
                 search: format!(
                     "{} {} {} api облако",
                     model.model, model.url, provider
@@ -246,6 +340,32 @@ fn QuickModelMenu(
     choices.sort_by_cached_key(|model| {
         (!model.selected, model.name.to_lowercase())
     });
+
+    let persist_effort =
+        move |target: ReasoningTarget,
+              effort: reasoning::Effort| {
+            let mut draft = draft_effort;
+            draft.set(Some((target.model.clone(), effort)));
+            let store = state.peek().store.clone();
+            if let Some(store) = store {
+                spawn(async move {
+                    let result =
+                        services::runtime::blocking(
+                            move || {
+                                reasoning::save_for_api(
+                                    &store,
+                                    &target.endpoint,
+                                    &target.model,
+                                    Some(effort),
+                                )
+                            },
+                        )
+                        .await;
+                    state::report(state, result);
+                });
+            }
+        };
+
     rsx! {
         build_popover { id: MENU, anchor: TRIGGER, role: "dialog", label: "Готовые модели", searchable: true, onclose: on_close,
             div { class: "outlined-search quick-model-search",
@@ -290,6 +410,102 @@ fn QuickModelMenu(
                         if choice.untrusted_url.is_some() { small { "Требуется доверие к HTTP" } }
                     }
                     if choice.selected { icons::build_icon { name: "check" } }
+                }
+            }
+            if let Some(target) = active_reasoning {
+                {
+                    let levels = target.control.levels();
+                    let default_effort = levels
+                        .iter()
+                        .copied()
+                        .find(|e| *e == reasoning::Effort::Medium)
+                        .or_else(|| levels.first().copied())
+                        .unwrap_or(reasoning::Effort::Medium);
+                    let current = draft_effort
+                        .read()
+                        .as_ref()
+                        .filter(|(m, e)| *m == target.model && levels.contains(e))
+                        .map(|(_, e)| *e)
+                        .or_else(|| target.saved.filter(|e| levels.contains(e)))
+                        .unwrap_or(default_effort);
+                    let max_idx = levels.len().saturating_sub(1);
+                    let idx = levels.iter().position(|e| *e == current).unwrap_or(0);
+                    let pct = if max_idx == 0 {
+                        0.0
+                    } else {
+                        (idx as f64 / max_idx as f64) * 100.0
+                    };
+                    let target_input = target.clone();
+                    let target_change = target.clone();
+                    rsx! {
+                        div {
+                            id: "model-reasoning-slider",
+                            class: "reasoning-slider-card",
+                            div { class: "reasoning-slider-header",
+                                span { class: "reasoning-slider-title", "Уровень мышления" }
+                                strong { class: "reasoning-slider-value", "{current.label()}" }
+                            }
+                            div { class: "reasoning-slider-track-wrap",
+                                div { class: "reasoning-slider-track",
+                                    div {
+                                        class: "reasoning-slider-fill",
+                                        style: "width: {pct:.2}%;",
+                                    }
+                                    div { class: "reasoning-slider-dots",
+                                        for (step_idx, _) in levels.iter().enumerate() {
+                                            span {
+                                                key: "{step_idx}",
+                                                class: if step_idx <= idx { "reasoning-slider-dot active" } else { "reasoning-slider-dot" },
+                                            }
+                                        }
+                                    }
+                                    span {
+                                        class: "reasoning-slider-thumb",
+                                        style: "left: {pct:.2}%;",
+                                    }
+                                }
+                                input {
+                                    id: "reasoning-effort-range",
+                                    class: "reasoning-slider-input",
+                                    r#type: "range",
+                                    min: "0",
+                                    max: "{max_idx}",
+                                    step: "1",
+                                    value: "{idx}",
+                                    "aria-label": "Уровень мышления",
+                                    "aria-valuetext": "{current.label()}",
+                                    oninput: move |event| {
+                                        if let Ok(next_idx) = event.value().parse::<usize>()
+                                            && let Some(&next) = levels.get(next_idx)
+                                        {
+                                            draft_effort.set(Some((target_input.model.clone(), next)));
+                                        }
+                                    },
+                                    onchange: move |event| {
+                                        if let Ok(next_idx) = event.value().parse::<usize>()
+                                            && let Some(&next) = levels.get(next_idx)
+                                        {
+                                            persist_effort(target_change.clone(), next);
+                                        }
+                                    },
+                                }
+                            }
+                            div { class: "reasoning-slider-labels",
+                                for (step_idx, &effort) in levels.iter().enumerate() {
+                                    button {
+                                        key: "{step_idx}",
+                                        r#type: "button",
+                                        class: if effort == current { "reasoning-slider-stop active" } else { "reasoning-slider-stop" },
+                                        onclick: {
+                                            let target_stop = target.clone();
+                                            move |_| persist_effort(target_stop.clone(), effort)
+                                        },
+                                        "{effort.short_label()}"
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
             button { class: "popup-item quick-model-catalog", disabled: saving,
