@@ -1,0 +1,169 @@
+// Описание: Предпросмотр документа и управление внешним редактором.
+use super::bench::Bench;
+use crate::services::{
+    external_editor::{self, Editor},
+    runtime::{background, blocking},
+    workspace_document,
+};
+use dioxus::prelude::*;
+
+#[derive(Clone)]
+enum PreviewDocument {
+    Server(String),
+    Html(String),
+}
+
+#[component]
+pub(super) fn WorkspacePreview() -> Element {
+    let bench = use_context::<Bench>();
+    let mut port = use_signal(String::new);
+    let mut file = use_signal(|| "index.html".to_owned());
+    let mut showing =
+        use_signal(|| None::<(u64, PreviewDocument)>);
+    let mut serial = use_signal(|| 0u64);
+    let mut error = use_signal(|| None::<String>);
+    let mut loading = use_signal(|| false);
+    let source = showing.read().clone();
+    let server = source.as_ref().and_then(|(_, item)| {
+        if let PreviewDocument::Server(url) = item {
+            Some(url.clone())
+        } else {
+            None
+        }
+    });
+    rsx! {
+        section { class: "workbench-preview", "aria-label": "Превью проекта",
+            label { class: "field", "Порт локального сервера (127.0.0.1)"
+                input { value: "{port}", placeholder: "5173", inputmode: "numeric", oninput: move |event| port.set(event.value()) }
+            }
+            label { class: "field", "Или HTML-файл в папке проекта"
+                input { value: "{file}", oninput: move |event| file.set(event.value()) }
+            }
+            div { class: "row workspaces-actions",
+                button { r#type: "button", disabled: *loading.read(),
+                    onclick: move |_| {
+                        if *loading.peek() { return; }
+                        error.set(None);
+                        let port_text = port.peek().trim().to_owned();
+                        let update = serial.peek().wrapping_add(1);
+                        serial.set(update);
+                        if !port_text.is_empty() {
+                            match port_text.parse::<u16>() {
+                                Ok(port) if port != 0 => showing.set(Some((update, PreviewDocument::Server(format!("http://127.0.0.1:{port}/"))))),
+                                _ => error.set(Some("Введите порт от 1 до 65535".into())),
+                            }
+                            return;
+                        }
+                        let file = file.peek().trim().to_owned();
+                        let root = bench.root();
+                        loading.set(true);
+                        spawn(async move {
+                            let result = blocking(move || workspace_document::preview_html(&root?, &file)).await;
+                            loading.set(false);
+                            match result {
+                                Ok(text) => showing.set(Some((update, PreviewDocument::Html(text)))),
+                                Err(err) => error.set(Some(format!("{err:#}"))),
+                            }
+                        });
+                    },
+                    "Открыть / обновить"
+                }
+                if let Some(url) = server {
+                    button { r#type: "button",
+                        onclick: move |_| if let Err(err) = crate::services::platform_links::open(&url) { error.set(Some(format!("{err:#}"))); },
+                        "Открыть в браузере"
+                    }
+                }
+            }
+            if let Some(err) = error.read().as_ref() { p { role: "alert", "{err}" } }
+            if matches!(source, Some((_, PreviewDocument::Server(_)))) {
+                small { "Во встроенном превью скрипты отключены. Для интерактивного просмотра откройте сервер в браузере." }
+            }
+            if let Some((revision, item)) = source {
+                match item {
+                    PreviewDocument::Server(url) => rsx! { iframe { key: "{revision}", title: "Локальный сервер", src: "{url}", "sandbox": "", referrerpolicy: "no-referrer" } },
+                    PreviewDocument::Html(text) => rsx! { iframe { key: "{revision}", title: "Статический HTML проекта", "sandbox": "", referrerpolicy: "no-referrer",
+                        srcdoc: format!("<!doctype html><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'\">{text}") } },
+                }
+            }
+        }
+    }
+}
+
+#[component]
+pub(super) fn ExternalEditorControls(
+    active: Option<String>,
+    locked: bool,
+) -> Element {
+    let bench = use_context::<Bench>();
+    let mut choice =
+        use_signal(|| String::from("preferred"));
+    let mut launching = use_signal(|| false);
+    let mut result =
+        use_signal(|| None::<Result<(), String>>);
+    let launch = EventHandler::new(
+        move |path: Option<String>| {
+            if *launching.peek() || bench.locked() {
+                return;
+            }
+            let override_kind = match choice.peek().as_str()
+            {
+                "code" => Some(Editor::VsCode),
+                "zed" => Some(Editor::Zed),
+                _ => None,
+            };
+            let store = bench.state.peek().store.clone();
+            let workspace = bench.workspace.clone();
+            launching.set(true);
+            result.set(None);
+            spawn(async move {
+                let opened = background(async move {
+                let mut preference = blocking(move || {
+                    let store = store.ok_or_else(|| anyhow::anyhow!("Хранилище недоступно"))?;
+                    external_editor::load(&store)
+                }).await?;
+                if let Some(editor) = override_kind { preference.kind = editor; }
+                anyhow::ensure!(preference.kind != Editor::BuiltIn,
+                    "Выберите VS Code, Zed или укажите внешний редактор в «Персонализации»");
+                external_editor::open(&workspace, path.as_deref(), &preference).await
+            }).await;
+                launching.set(false);
+                result.set(Some(opened.map_err(|error| {
+                    format!("{error:#}")
+                })));
+            });
+        },
+    );
+    let busy = *launching.read();
+    rsx! {
+        details { class: "workbench-external",
+            summary { "Внешний редактор" }
+            label {
+                "Открыть в"
+                select {
+                    "aria-label": "Внешний редактор для открытия",
+                    value: "{choice}",
+                    disabled: busy,
+                    onchange: move |event| choice.set(event.value()),
+                    option { value: "preferred", "По настройкам" }
+                    option { value: "code", "VS Code" }
+                    option { value: "zed", "Zed" }
+                }
+            }
+            button { r#type: "button", disabled: locked || busy || active.is_none(),
+                onclick: move |_| { if let Some(path) = active.clone() { launch.call(Some(path)); } },
+                "Открыть файл во внешнем редакторе"
+            }
+            button { r#type: "button", disabled: locked || busy, onclick: move |_| launch.call(None),
+                "Открыть папку во внешнем редакторе"
+            }
+            p { class: "workbench-hint", "Откроется отдельное приложение со своими правами. Несохранённые вкладки не передаются." }
+            if busy { p { role: "status", "Запуск редактора…" } }
+            match result.read().as_ref() {
+                Some(Ok(())) => rsx! { p { role: "status", "Запрос передан внешнему редактору." } },
+                Some(Err(error)) => rsx! { p { role: "alert", "{error}" } },
+                None => rsx! {},
+            }
+        }
+    }
+}
