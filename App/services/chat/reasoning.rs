@@ -1,5 +1,8 @@
+use crate::services::db::Store;
+use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 #[derive(
     Clone,
@@ -12,47 +15,87 @@ use serde_json::{Value, json};
 )]
 #[serde(rename_all = "snake_case")]
 pub enum Effort {
+    Off,
+    Minimal,
     Low,
     Medium,
     High,
+    Maximum,
+    Auto,
 }
 
 impl Effort {
-    pub(crate) fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
+            Self::Off => "Выкл",
+            Self::Minimal => "Минимальное",
             Self::Low => "Низкое",
             Self::Medium => "Среднее",
             Self::High => "Высокое",
+            Self::Maximum => "Максимальное",
+            Self::Auto => "Авто",
+        }
+    }
+
+    pub fn short_label(self) -> &'static str {
+        match self {
+            Self::Off => "Выкл",
+            Self::Minimal => "Мин",
+            Self::Low => "Низ",
+            Self::Medium => "Сред",
+            Self::High => "Выс",
+            Self::Maximum => "Макс",
+            Self::Auto => "Авто",
         }
     }
 
     fn wire_level(self) -> &'static str {
         match self {
+            Self::Off => "none",
+            Self::Minimal => "minimal",
             Self::Low => "low",
             Self::Medium => "medium",
             Self::High => "high",
+            Self::Maximum => "xhigh",
+            Self::Auto => "auto",
         }
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Control {
+pub enum Control {
     GeminiBudget,
+    GeminiBudgetRequired,
     GeminiLevel,
     GeminiLowHigh,
     OpenAi,
+    OpenAiGpt5,
 }
 
 impl Control {
-    pub(crate) fn levels(self) -> &'static [Effort] {
-        use Effort::{High, Low, Medium};
+    pub fn levels(self) -> &'static [Effort] {
+        use Effort::{
+            Auto, High, Low, Medium, Minimal, Off,
+        };
         match self {
+            Self::GeminiBudget => {
+                &[Off, Low, Medium, High, Auto]
+            }
+            Self::GeminiBudgetRequired => {
+                &[Low, Medium, High, Auto]
+            }
             Self::GeminiLowHigh => &[Low, High],
-            _ => &[Low, Medium, High],
+            Self::GeminiLevel => {
+                &[Minimal, Low, Medium, High]
+            }
+            Self::OpenAi => &[Low, Medium, High],
+            Self::OpenAiGpt5 => {
+                &[Minimal, Low, Medium, High]
+            }
         }
     }
 
-    pub(super) fn for_chat(
+    pub fn for_chat(
         url: &reqwest::Url,
         model: &str,
     ) -> Option<Self> {
@@ -64,7 +107,9 @@ impl Control {
         if super::is_google_ai_studio(url)
             && gemini_summaries(model)
         {
-            return if model.starts_with("gemini-2.5-") {
+            return if model.starts_with("gemini-2.5-pro") {
+                Some(Self::GeminiBudgetRequired)
+            } else if model.starts_with("gemini-2.5-") {
                 Some(Self::GeminiBudget)
             } else if model.starts_with("gemini-3-pro") {
                 Some(Self::GeminiLowHigh)
@@ -114,12 +159,15 @@ impl Control {
                         )
                 })
                 .map_or(model, |(base, _)| base);
-            return matches!(
+            if matches!(
                 base,
-                "o1" | "o3"
-                    | "o3-mini"
-                    | "o4-mini"
-                    | "gpt-5"
+                "o1" | "o3" | "o3-mini" | "o4-mini"
+            ) {
+                return Some(Self::OpenAi);
+            }
+            if matches!(
+                base,
+                "gpt-5"
                     | "gpt-5-mini"
                     | "gpt-5-nano"
                     | "gpt-5.1"
@@ -132,8 +180,9 @@ impl Control {
                     | "gpt-6.1-sol"
                     | "gpt-6.2-sol"
                     | "gpt-6.3-astra"
-            )
-            .then_some(Self::OpenAi);
+            ) {
+                return Some(Self::OpenAiGpt5);
+            }
         }
         None
     }
@@ -147,11 +196,16 @@ impl Control {
             return;
         }
         match self {
-            Self::GeminiBudget => {
+            Self::GeminiBudget
+            | Self::GeminiBudgetRequired => {
                 let budget = match effort {
+                    Effort::Off => 0,
+                    Effort::Minimal => 512,
                     Effort::Low => 1024,
                     Effort::Medium => 8192,
                     Effort::High => 24576,
+                    Effort::Maximum => 32768,
+                    Effort::Auto => -1,
                 };
                 body["extra_body"]["google"]["thinking_config"]
                     ["thinking_budget"] = json!(budget);
@@ -161,11 +215,80 @@ impl Control {
                     ["thinking_level"] =
                     json!(effort.wire_level());
             }
-            Self::OpenAi => {
+            Self::OpenAi | Self::OpenAiGpt5 => {
                 body["reasoning_effort"] =
                     json!(effort.wire_level())
             }
         }
+    }
+}
+
+fn storage_key(url: &str, model: &str) -> String {
+    let normalized_url = url.trim().trim_end_matches('/');
+    let normalized_model = model
+        .trim()
+        .strip_prefix("models/")
+        .unwrap_or(model.trim());
+    let mut hasher = Sha256::new();
+    hasher.update(normalized_url.as_bytes());
+    hasher.update(b"\0");
+    hasher.update(normalized_model.as_bytes());
+    let digest = hex::encode(hasher.finalize());
+    format!("model_reasoning:{}", &digest[..24])
+}
+
+/// Загружает сохранённый уровень мышления для конкретной пары (провайдер, модель).
+pub fn load_for_api(
+    store: &Store,
+    url: &str,
+    model: &str,
+) -> Result<Option<Effort>> {
+    let key = storage_key(url, model);
+    let parsed: Option<Effort> = store.read(&key)?;
+    if let Some(effort) = parsed
+        && let Ok(parsed_url) = reqwest::Url::parse(url)
+        && let Some(control) =
+            Control::for_chat(&parsed_url, model)
+        && control.levels().contains(&effort)
+    {
+        return Ok(Some(effort));
+    }
+    Ok(None)
+}
+
+/// Сохраняет уровень мышления отдельно для конкретной модели и провайдера.
+pub fn save_for_api(
+    store: &Store,
+    url: &str,
+    model: &str,
+    effort: Option<Effort>,
+) -> Result<()> {
+    let key = storage_key(url, model);
+    let filtered = effort.filter(|value| {
+        reqwest::Url::parse(url).ok().is_some_and(|u| {
+            Control::for_chat(&u, model)
+                .is_some_and(|c| c.levels().contains(value))
+        })
+    });
+    store.write(&key, &filtered)
+}
+
+pub(crate) fn load_for_configuration(
+    store: &Store,
+    config: &crate::services::generation::Configuration,
+) -> Option<Effort> {
+    match config {
+        crate::services::generation::Configuration::Api(
+            api,
+        ) => {
+            let endpoint = super::endpoint(api);
+            load_for_api(store, &endpoint, &api.model)
+                .ok()
+                .flatten()
+        }
+        crate::services::generation::Configuration::Local {
+            ..
+        } => None,
     }
 }
 
@@ -191,4 +314,92 @@ pub(super) fn gemini_summaries(model: &str) -> bool {
         && !["-image", "-tts", "-native-audio", "-live"]
             .iter()
             .any(|suffix| model.contains(suffix))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn provider_capabilities_and_per_model_storage()
+    -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = Store::new(
+            advanced_xopilot::db::Database::open(
+                &dir.path().join("reasoning.db"),
+                "key",
+            )?,
+        );
+
+        let gemini_url = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
+        let openai_url =
+            "https://api.openai.com/v1/chat/completions";
+
+        // Gemini 2.5 Flash supports Off/Low/Medium/High/Auto; Pro does not support Off.
+        let flash = Control::for_chat(
+            &reqwest::Url::parse(gemini_url)?,
+            "gemini-2.5-flash",
+        )
+        .unwrap();
+        assert!(flash.levels().contains(&Effort::Off));
+        assert!(flash.levels().contains(&Effort::Auto));
+
+        let pro = Control::for_chat(
+            &reqwest::Url::parse(gemini_url)?,
+            "gemini-2.5-pro",
+        )
+        .unwrap();
+        assert!(!pro.levels().contains(&Effort::Off));
+
+        // Unknown model returns None and never stores/sends unsupported values.
+        assert!(
+            Control::for_chat(
+                &reqwest::Url::parse(openai_url)?,
+                "gpt-4o",
+            )
+            .is_none()
+        );
+
+        save_for_api(
+            &store,
+            gemini_url,
+            "gemini-2.5-flash",
+            Some(Effort::Off),
+        )?;
+        save_for_api(
+            &store,
+            openai_url,
+            "o3-mini",
+            Some(Effort::High),
+        )?;
+
+        assert_eq!(
+            load_for_api(
+                &store,
+                gemini_url,
+                "gemini-2.5-flash"
+            )?,
+            Some(Effort::Off)
+        );
+        assert_eq!(
+            load_for_api(&store, openai_url, "o3-mini")?,
+            Some(Effort::High)
+        );
+        // Switching to a model that does not support Off does not inherit Off.
+        save_for_api(
+            &store,
+            gemini_url,
+            "gemini-2.5-pro",
+            Some(Effort::Off),
+        )?;
+        assert_eq!(
+            load_for_api(
+                &store,
+                gemini_url,
+                "gemini-2.5-pro"
+            )?,
+            None
+        );
+        Ok(())
+    }
 }

@@ -353,10 +353,13 @@ async fn send_one(
                 Some(pinned) => pinned,
                 None => services::generation::selected(&worker_store)?,
             };
+            let mut agent_settings = services::agent::settings(&worker_store, id)?;
+            agent_settings.reasoning_effort =
+                services::api_chat::reasoning::load_for_configuration(&worker_store, &config);
             Ok((
                 config,
                 services::workspaces::chat_workspace(&worker_store, id)?,
-                services::agent::settings(&worker_store, id)?,
+                agent_settings,
             ))
         }).await?;
         // Кодеки WebView работают в UI-контексте. Подготовленные данные
