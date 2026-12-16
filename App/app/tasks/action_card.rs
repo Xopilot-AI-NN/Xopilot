@@ -287,16 +287,18 @@ pub fn build_action_cards(
                                             key: "step-{index}-{action.id}",
                                             class: "claude-flow-item",
                                             "data-state": action.state.clone(),
-                                            if group.len() > 1 {
-                                                {
-                                                    let seconds: f64 = group.iter().map(|a| a.seconds.max(0.0)).sum();
-                                                    rsx! {
-                                                        div { class: "work-service-step", "data-tool": task_history::MODEL_STEP, "data-state": "completed",
-                                                            span { class: "work-service-title", "Запросы к модели · {group.len()}" }
-                                                            span { class: "work-service-meta",
-                                                                if seconds > 0.05 { small { "{seconds:.1} с" } }
-                                                                span { class: "work-timeline-status", "data-state": "completed", "Готово" }
-                                                            }
+                                            if compact_step(action) {
+                                                details { class: "work-services work-disclosure",
+                                                    summary { class: "work-entry-header",
+                                                        span { class: "work-service-title",
+                                                            if group.len() == 1 { "Запрос к модели" }
+                                                            else { "Запросы к модели · {group.len()}" }
+                                                        }
+                                                        span { class: "work-caret", icons::build_icon { name: "expand_more" } }
+                                                    }
+                                                    div { class: "work-reveal",
+                                                        for step in group.iter().copied() {
+                                                            ServiceStep { action: step.clone() }
                                                         }
                                                     }
                                                 }
