@@ -426,6 +426,7 @@
     display: flex;
     flex-direction: column;
     gap: 4px;
+    flex-shrink: 0;
 }
 
 .drawer-item {
@@ -463,6 +464,7 @@
 .drawer-history {
     flex: 1;
     min-height: 0;
+    overflow: hidden;
     display: flex;
     flex-direction: column;
     gap: 10px;
@@ -682,4 +684,30 @@
     pointer-events: none;
     background: #0008;
     animation: fade-in var(--motion-surface) var(--motion-out);
+}
+
+
+@media (max-height: 540px) {
+    .drawer {
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        padding: 10px;
+    }
+
+    .drawer-item {
+        min-height: 42px;
+        padding: 6px 8px;
+    }
+
+    .drawer-history {
+        flex: 0 0 auto;
+        min-height: auto;
+        overflow: visible;
+        margin: 10px 0;
+    }
+
+    .recent-chats {
+        flex: 0 0 auto;
+        overflow: visible;
+    }
 }

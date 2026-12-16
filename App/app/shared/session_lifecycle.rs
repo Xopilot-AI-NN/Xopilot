@@ -177,6 +177,13 @@ pub fn build_session_lifecycle() -> Element {
                 // У жеста нет снимка прокрутки. Оставляем текущую позицию чата.
                 continue;
             }
+            if event.kind == "close_drawer" {
+                #[cfg(target_os = "android")]
+                if state.peek().sidebar {
+                    state.write().sidebar = false;
+                }
+                continue;
+            }
             {
                 let mut value = state.write();
                 value.session_scrolls = event.scrolls;

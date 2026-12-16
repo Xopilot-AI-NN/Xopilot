@@ -19,6 +19,7 @@ if (document.querySelector('.app')?.dataset.platform === 'android') {
     installDrawerSwipe(
         () => dioxus.send({kind: 'open_drawer'}),
         edge => dioxus.send({kind: 'drawer_edge', edge}),
+        () => dioxus.send({kind: 'close_drawer'}),
     );
 }
 // Снимок прокрутки применяется после первого пакета DOM с загруженной перепиской.

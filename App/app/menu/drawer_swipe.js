@@ -1,20 +1,82 @@
-// Полоса жеста идёт вдоль всей левой стороны окна. Нативное исключение ограничено Android.
-function installDrawerSwipe(onOpen, onEdgeChange) {
-    const swipeBandWidth = 160;
+// Полоса жеста идёт вдоль всей левой стороны окна, а закрытие работает свайпом справа налево.
+function installDrawerSwipe(onOpen, onEdgeChange, onClose) {
+    const swipeBandWidth = 180;
     const exclusionHeight = 160;
-    const minimumDistance = 72;
-    const directionThreshold = 16;
-    const verticalLimit = 44;
+    const openDistance = 64;
+    const closeDistance = 56;
+    const flickVelocity = 0.35;
+    const directionThreshold = 14;
+    const verticalLimit = 48;
     const blocked = 'input, textarea, select, button, a, summary, pre, table, canvas, [contenteditable]:not([contenteditable="false"])';
     const root = document.documentElement;
+    const hasModal = () => Boolean(document.querySelector('.modal-backdrop, .floating-menu, [aria-modal="true"]:not(.drawer)'));
+    const isDrawerOpen = () => Boolean(document.querySelector('.drawer-layer.open'));
     const canOpen = () => !document.hidden &&
         (window.visualViewport?.scale ?? 1) === 1 &&
         document.querySelector('.app')?.dataset.ready === 'true' &&
         !document.querySelector('.drawer-layer.open, .modal-backdrop, .floating-menu, [aria-modal="true"]') &&
         (window.getSelection()?.isCollapsed ?? true);
+    const canClose = () => !document.hidden &&
+        (window.visualViewport?.scale ?? 1) === 1 &&
+        isDrawerOpen() &&
+        !hasModal();
     const passive = {passive: true};
     let swipe;
-    const reset = () => { swipe = undefined; };
+
+    const drawerElements = () => {
+        const layer = document.querySelector('.drawer-layer');
+        const drawer = layer?.querySelector('.drawer');
+        const scrim = layer?.querySelector('.drawer-scrim');
+        return {layer, drawer, scrim};
+    };
+
+    const clearDragStyles = () => {
+        const {layer, drawer, scrim} = drawerElements();
+        if (layer) {
+            layer.style.visibility = '';
+            layer.style.transition = '';
+        }
+        if (drawer) {
+            drawer.style.transition = '';
+            drawer.style.transform = '';
+        }
+        if (scrim) {
+            scrim.style.transition = '';
+            scrim.style.opacity = '';
+        }
+    };
+
+    const applyDrag = (mode, dx) => {
+        const {layer, drawer, scrim} = drawerElements();
+        if (!layer || !drawer) return;
+        const width = Math.max(220, drawer.getBoundingClientRect().width || 280);
+        if (mode === 'open') {
+            const offset = Math.min(0, Math.max(-width, -width + dx));
+            const progress = Math.max(0, Math.min(1, 1 + offset / width));
+            layer.style.visibility = 'visible';
+            layer.style.transition = 'none';
+            drawer.style.transition = 'none';
+            drawer.style.transform = `translate3d(${offset}px, 0, 0)`;
+            if (scrim) {
+                scrim.style.transition = 'none';
+                scrim.style.opacity = `${progress}`;
+            }
+        } else {
+            const offset = Math.min(0, Math.max(-width, dx));
+            const progress = Math.max(0, Math.min(1, 1 + offset / width));
+            drawer.style.transition = 'none';
+            drawer.style.transform = `translate3d(${offset}px, 0, 0)`;
+            if (scrim) {
+                scrim.style.transition = 'none';
+                scrim.style.opacity = `${progress}`;
+            }
+        }
+    };
+
+    const reset = () => {
+        if (swipe?.dragging) clearDragStyles();
+        swipe = undefined;
+    };
 
     const systemInset = () => Number.parseFloat(window.getComputedStyle(root).getPropertyValue('--system-gesture-left')) || 0;
     let lastEdge;
@@ -59,16 +121,38 @@ function installDrawerSwipe(onOpen, onEdgeChange) {
 
     document.addEventListener('touchstart', event => {
         reset();
-        if (event.touches.length !== 1 || !canOpen()) return;
+        if (event.touches.length !== 1) return;
         const touch = event.touches[0];
         const target = event.target;
+        if (canClose() && target.closest?.('.drawer-layer.open')) {
+            if (target.closest('input, textarea, select')) return;
+            swipe = {
+                mode: 'close',
+                id: touch.identifier,
+                x: touch.clientX,
+                y: touch.clientY,
+                t: performance.now(),
+                horizontal: false,
+                dragging: false,
+            };
+            return;
+        }
+        if (!canOpen()) return;
         const app = target.closest?.('.app');
         if (!app || target.closest(blocked)) return;
         const rect = app.getBoundingClientRect();
         // Разметка чата может иметь отступы. Считаем полосу от края всего приложения.
         if (touch.clientX < rect.left || touch.clientX >= Math.min(rect.right, rect.left + swipeBandWidth)
             || touch.clientY < rect.top || touch.clientY >= rect.bottom) return;
-        swipe = {id: touch.identifier, x: touch.clientX, y: touch.clientY, horizontal: false};
+        swipe = {
+            mode: 'open',
+            id: touch.identifier,
+            x: touch.clientX,
+            y: touch.clientY,
+            t: performance.now(),
+            horizontal: false,
+            dragging: false,
+        };
     }, passive);
 
     document.addEventListener('touchmove', event => {
@@ -80,26 +164,47 @@ function installDrawerSwipe(onOpen, onEdgeChange) {
         }
         const dx = touch.clientX - swipe.x;
         const dy = Math.abs(touch.clientY - swipe.y);
-        if (dy > verticalLimit) {
-            reset();
-            return;
+        if (!swipe.horizontal) {
+            if (dy > verticalLimit) {
+                reset();
+                return;
+            }
+            if (Math.max(Math.abs(dx), dy) >= directionThreshold) {
+                const validDir = swipe.mode === 'open' ? dx > dy * 1.2 : -dx > dy * 1.2;
+                if (!validDir) {
+                    reset();
+                    return;
+                }
+                swipe.horizontal = true;
+                swipe.dragging = true;
+            }
         }
-        // После первых пикселей запоминаем направление. Прокрутку нельзя довести до свайпа.
-        if (!swipe.horizontal && Math.max(Math.abs(dx), dy) >= directionThreshold) {
-            if (dx <= dy * 1.25) reset();
-            else swipe.horizontal = true;
+        if (swipe.horizontal) {
+            applyDrag(swipe.mode, dx);
         }
     }, passive);
 
     document.addEventListener('touchend', event => {
         const start = swipe;
-        reset();
-        if (!start || event.touches.length || !canOpen()) return;
+        if (!start) return;
         const touch = Array.from(event.changedTouches).find(item => item.identifier === start.id);
-        if (!touch) return;
+        reset();
+        if (!touch || event.touches.length) return;
         const dx = touch.clientX - start.x;
         const dy = Math.abs(touch.clientY - start.y);
-        if (dx >= minimumDistance && dy <= Math.min(verticalLimit, dx / 2)) onOpen();
+        const dt = Math.max(1, performance.now() - start.t);
+        if (start.mode === 'open' && canOpen()) {
+            const vel = dx / dt;
+            if ((dx >= openDistance || (dx >= 32 && vel >= flickVelocity)) && dy <= Math.max(verticalLimit, Math.abs(dx) * 0.65)) {
+                onOpen();
+            }
+        } else if (start.mode === 'close' && canClose() && typeof onClose === 'function') {
+            const dist = -dx;
+            const vel = dist / dt;
+            if ((dist >= closeDistance || (dist >= 28 && vel >= flickVelocity)) && dy <= Math.max(verticalLimit, dist * 0.65)) {
+                onClose();
+            }
+        }
     }, passive);
 
     document.addEventListener('touchcancel', reset, passive);

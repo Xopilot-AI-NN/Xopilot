@@ -539,3 +539,181 @@
     overflow-anchor: none;
 }
 
+
+
+/* Живые, плавные и тактильные анимации интерфейса. */
+@media (prefers-reduced-motion: no-preference) {
+    @keyframes backdrop-fade-in {
+        from { opacity: 0; }
+        to { opacity: 1; }
+    }
+
+    @keyframes dialog-spring-in {
+        0% {
+            opacity: 0;
+            transform: translate3d(0, 16px, 0) scale(.955);
+        }
+        100% {
+            opacity: 1;
+            transform: translate3d(0, 0, 0) scale(1);
+        }
+    }
+
+    @keyframes popup-pop-in {
+        0% {
+            opacity: 0;
+            transform: translate3d(0, -6px, 0) scale(.94);
+        }
+        100% {
+            opacity: 1;
+            transform: translate3d(0, 0, 0) scale(1);
+        }
+    }
+
+    @keyframes message-rise-in {
+        0% {
+            opacity: 0;
+            transform: translate3d(0, 12px, 0) scale(.985);
+        }
+        100% {
+            opacity: 1;
+            transform: translate3d(0, 0, 0) scale(1);
+        }
+    }
+
+    @keyframes empty-hero-float {
+        0%, 100% {
+            transform: translate3d(0, 0, 0);
+        }
+        50% {
+            transform: translate3d(0, -5px, 0);
+        }
+    }
+
+    .modal-backdrop {
+        animation: backdrop-fade-in 190ms cubic-bezier(.22, 1, .36, 1);
+    }
+
+    .dialog,
+    .confirmation {
+        animation: dialog-spring-in 250ms cubic-bezier(.22, 1, .36, 1);
+    }
+
+    .floating-menu[data-positioned],
+    .header-popup {
+        transform-origin: top right;
+        animation: popup-pop-in 190ms cubic-bezier(.22, 1, .36, 1);
+    }
+
+    .message-turn {
+        animation: message-rise-in 250ms cubic-bezier(.22, 1, .36, 1);
+    }
+
+    .empty > .material-icons {
+        animation: empty-hero-float 3.6s ease-in-out infinite;
+    }
+
+    .empty h1,
+    .empty p {
+        animation: message-rise-in 300ms cubic-bezier(.22, 1, .36, 1) backwards;
+    }
+
+    .empty p {
+        animation-delay: 55ms;
+    }
+
+    .drawer {
+        transition: transform 250ms cubic-bezier(.22, 1, .36, 1);
+    }
+
+    .drawer-scrim {
+        transition: opacity 240ms cubic-bezier(.22, 1, .36, 1);
+    }
+
+    .drawer-layer.open .drawer-item,
+    .drawer-layer.open .drawer-history {
+        animation: message-rise-in 240ms cubic-bezier(.22, 1, .36, 1);
+    }
+
+    .composer {
+        transition: border-color 180ms ease, box-shadow 220ms cubic-bezier(.22, 1, .36, 1), background-color 180ms ease;
+    }
+
+    .composer:focus-within {
+        border-color: var(--accent);
+        box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent);
+    }
+
+    :is(
+        .button,
+        .plain-icon,
+        .brand-button,
+        .model-button,
+        .agent-mode-button,
+        .verification-control,
+        .api-preset-btn,
+        .api-probe-chip,
+        .api-reset-btn,
+        .api-load-btn
+    ) {
+        transition:
+            transform 180ms cubic-bezier(.22, 1, .36, 1),
+            background-color 160ms ease,
+            border-color 160ms ease,
+            color 160ms ease,
+            box-shadow 180ms ease,
+            opacity 150ms ease;
+    }
+
+    :is(
+        .button,
+        .plain-icon,
+        .brand-button,
+        .model-button,
+        .agent-mode-button,
+        .verification-control,
+        .api-preset-btn,
+        .api-probe-chip,
+        .api-reset-btn,
+        .api-load-btn
+    ):not(:disabled):active {
+        transform: scale(.95);
+        opacity: .88;
+        transition-duration: 75ms;
+    }
+
+    :is(
+        .settings-navigation-row,
+        .popup-item,
+        .drawer-item,
+        .recent-chat,
+        .catalog-row,
+        .model-card,
+        .chat-list-row
+    ) {
+        transition:
+            transform 190ms cubic-bezier(.22, 1, .36, 1),
+            background-color 160ms ease,
+            border-color 160ms ease,
+            opacity 150ms ease;
+    }
+
+    :is(
+        .settings-navigation-row,
+        .popup-item,
+        .drawer-item,
+        .recent-chat,
+        .catalog-row,
+        .chat-list-row
+    ):not(:disabled):active {
+        transform: scale(.985);
+        opacity: .9;
+        transition-duration: 75ms;
+    }
+
+    .api-card,
+    .settings-navigation-row,
+    .model-card {
+        animation: surface-enter 220ms cubic-bezier(.22, 1, .36, 1);
+    }
+}

@@ -2,6 +2,39 @@
 if (!window.xopilotSetInsets) {
     let edges = {top: 0, right: 0, bottom: 0, left: 0, gesture_left: 0, ime_visible: null};
     let frame = 0;
+    let lastHeight = null;
+    let composerTimer = 0;
+
+    const animateComposer = (delta) => {
+        if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+        const composer = document.querySelector('.app[data-platform=android] .composer-area');
+        if (!composer) return;
+        if (composerTimer) {
+            clearTimeout(composerTimer);
+            composerTimer = 0;
+        }
+        // delta < 0: клавиатура открылась (экран сжался); delta > 0: клавиатура скрылась.
+        const startY = delta < 0
+            ? Math.min(64, Math.max(28, Math.round(-delta * 0.22)))
+            : -Math.min(Math.round(delta), 420);
+        const duration = delta < 0 ? 230 : 260;
+        composer.style.transition = 'none';
+        composer.style.willChange = 'transform';
+        composer.style.transform = `translate3d(0, ${startY}px, 0)`;
+        void composer.offsetHeight;
+        requestAnimationFrame(() => {
+            composer.style.transition = `transform ${duration}ms cubic-bezier(0.22, 1, 0.36, 1)`;
+            composer.style.transform = 'translate3d(0, 0, 0)';
+        });
+        const cleanup = () => {
+            composer.style.transition = '';
+            composer.style.transform = '';
+            composer.style.willChange = '';
+            composerTimer = 0;
+        };
+        composerTimer = setTimeout(cleanup, duration + 40);
+    };
+
     const update = () => {
         frame = 0;
         const viewport = window.visualViewport;
@@ -19,6 +52,10 @@ if (!window.xopilotSetInsets) {
             const value = side === 'bottom' && keyboard ? 0 : edges[side] / scale;
             style.setProperty(`--safe-${side}`, `${Math.max(0, value)}px`);
         }
+        if (lastHeight !== null && Math.abs(height - lastHeight) > 80) {
+            animateComposer(height - lastHeight);
+        }
+        lastHeight = height;
         // Android иногда прокручивает layout viewport к прежней позиции поля после показа IME.
         if (window.scrollY) window.scrollTo(0, 0);
         window.dispatchEvent(new Event('xopilot-insets'));
