@@ -7,18 +7,8 @@
     font-size: 13px;
 }
 
-/* Минималистичный заголовок в стиле Claude: без тяжёлой рамки в свёрнутом виде */
 .chat-work-log {
-    border: 1px solid transparent;
-    border-radius: var(--work-radius);
-    background: transparent;
-    overflow: hidden;
-    transition: border-color .16s ease, background-color .16s ease;
-}
-
-.chat-work-log[open] {
-    border-color: var(--line);
-    background: color-mix(in srgb, var(--raised) 55%, var(--surface));
+    min-inline-size: 0;
 }
 
 .work-disclosure > summary {
@@ -45,10 +35,6 @@
 }
 
 .chat-work-log[open] > .work-log-header {
-    padding: 8px 12px;
-    border-end-start-radius: 0;
-    border-end-end-radius: 0;
-    border-block-end: 1px solid var(--line);
     color: var(--text);
 }
 
@@ -181,37 +167,49 @@
 }
 
 .claude-flow-item {
+    position: relative;
     min-inline-size: 0;
+    padding-inline-start: 18px;
 }
 
+.claude-flow-item:not(:last-child)::before {
+    content: "";
+    position: absolute;
+    inset-inline-start: 4px;
+    inset-block: 15px -23px;
+    width: 1px;
+    background: var(--line);
+}
+
+.claude-flow-item::after {
+    content: "";
+    position: absolute;
+    inset-inline-start: 1px;
+    inset-block-start: 12px;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--muted);
+}
+
+.claude-flow-item[data-state=running]::after,
+.claude-flow-item[data-state=completed]::after { background: var(--accent); }
+.claude-flow-item[data-state=failed]::after { background: var(--danger-ink); }
+
 .claude-thought-box {
-    border: 1px solid var(--line);
-    border-radius: 10px;
-    background: color-mix(in srgb, var(--surface) 88%, var(--raised));
-    padding: 8px 12px 10px;
+    min-inline-size: 0;
+    padding-inline: 8px;
 }
 
 .claude-thought-meta {
     display: flex;
     align-items: center;
     gap: 7px;
-    margin-block-end: 6px;
+    min-height: 30px;
     color: var(--muted);
     font-size: .75rem;
     font-weight: 500;
     font-variant-numeric: tabular-nums;
-}
-
-.claude-thought-dot {
-    inline-size: 6px;
-    block-size: 6px;
-    border-radius: 50%;
-    background: var(--muted);
-}
-
-.claude-thought-dot[data-state=running],
-.claude-thought-dot[data-state=completed] {
-    background: var(--accent);
 }
 
 .work-entry-header {
@@ -457,6 +455,9 @@
 
 @media (max-width: 460px) {
     .work-entry-header { gap: 6px; }
+    .work-log-header { flex-wrap: wrap; gap: 5px; }
+    .work-log-heading { flex-basis: 100px; }
+    .work-log-panel { padding-inline: 4px; }
     .work-reasoning-body, .action-details { padding-inline-end: 8px; }
     .work-state { max-inline-size: 6.25rem; }
 }
@@ -466,7 +467,7 @@
     .work-disclosure > summary { transition: background-color var(--motion-quick) ease, color var(--motion-quick) ease; }
     .work-disclosure[open] > .work-reveal { animation: fade-in var(--motion-quick) ease-out; }
     .work-state[data-state=running]::before,
-    .claude-thought-dot[data-state=running] { animation: work-live 1.5s ease-in-out infinite alternate; }
+    .claude-flow-item[data-state=running]::after { animation: work-live 1.5s ease-in-out infinite alternate; }
     @keyframes work-live { from { opacity: .4; } to { opacity: 1; } }
 
     @supports selector(details::details-content) {

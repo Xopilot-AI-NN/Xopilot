@@ -183,3 +183,47 @@ fn open_drawer_removes_inert_instead_of_setting_it_to_false()
     );
     assert!(html.contains("aria-modal=\"true\""));
 }
+
+#[test]
+fn work_log_preserves_order_and_collapses_public_summaries()
+{
+    fn fixture() -> Element {
+        use xopilot::services::task_history::Action;
+        use_context_provider(|| {
+            Signal::new(AppState::default())
+        });
+        let actions = ["search_web", "model_step_v1", "read_project_file", "model_reasoning"]
+            .into_iter()
+            .enumerate()
+            .map(|(id, tool)| Action {
+                id,
+                tool: tool.into(),
+                state: "completed".into(),
+                output: serde_json::json!({"result":format!("entry-{id}")}),
+                ..Default::default()
+            })
+            .collect::<Vec<_>>();
+        rsx! {
+            app::tasks::action_card::build_action_cards {
+                request_id: 1, actions, active: false,
+            }
+        }
+    }
+
+    let mut dom = VirtualDom::new(fixture);
+    dom.rebuild_in_place();
+    let html = dioxus_ssr::render(&dom);
+    assert!(html.contains("3 шага"));
+    assert!(
+        html.contains("<details class=\"reasoning-trace")
+    );
+    assert!(
+        html.find("entry-0").unwrap()
+            < html.find("entry-1").unwrap()
+    );
+    assert!(
+        html.find("entry-1").unwrap()
+            < html.find("entry-2").unwrap()
+    );
+    assert!(!html.contains("entry-3"));
+}

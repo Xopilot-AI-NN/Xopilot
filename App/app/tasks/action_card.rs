@@ -98,55 +98,10 @@ fn work_group(action: &Action) -> WorkGroup {
     }
 }
 
-enum ServiceTimelineEntry<'a> {
-    Single(&'a Action),
-    ModelSummaryGroup { count: usize, seconds: f64 },
-}
-
-fn group_service_steps<'a>(
-    service_steps: Vec<&'a Action>,
-) -> Vec<ServiceTimelineEntry<'a>> {
-    let completed_model_count = service_steps
-        .iter()
-        .filter(|action| {
-            action.tool == task_history::MODEL_STEP
-                && action.state == "completed"
-        })
-        .count();
-    if completed_model_count <= 1 {
-        return service_steps
-            .into_iter()
-            .map(ServiceTimelineEntry::Single)
-            .collect();
-    }
-    let completed_model_seconds: f64 = service_steps
-        .iter()
-        .filter(|action| {
-            action.tool == task_history::MODEL_STEP
-                && action.state == "completed"
-        })
-        .map(|action| action.seconds.max(0.0))
-        .sum();
-    let mut entries =
-        Vec::with_capacity(service_steps.len());
-    let mut inserted_group = false;
-    for action in service_steps {
-        if action.tool == task_history::MODEL_STEP
-            && action.state == "completed"
-        {
-            if !inserted_group {
-                entries.push(ServiceTimelineEntry::ModelSummaryGroup {
-                    count: completed_model_count,
-                    seconds: completed_model_seconds,
-                });
-                inserted_group = true;
-            }
-        } else {
-            entries
-                .push(ServiceTimelineEntry::Single(action));
-        }
-    }
-    entries
+fn compact_step(action: &Action) -> bool {
+    action.tool == task_history::MODEL_STEP
+        && action.state == "completed"
+        && model_summary(action).is_none()
 }
 
 fn format_step_noun(step_count: usize) -> &'static str {
@@ -168,18 +123,11 @@ pub fn build_action_cards(
 ) -> Element {
     let mut state = use_context::<Signal<AppState>>();
     let team = TeamState::from_actions(&actions);
-    let mut groups = std::collections::BTreeMap::<
-        WorkGroup,
-        Vec<&Action>,
-    >::new();
-    let mut summaries = Vec::new();
-    let mut service_steps = Vec::new();
+    let mut timeline = Vec::new();
     let mut reply_status = None;
     let mut total_seconds = 0.0_f64;
-
-    for action in actions
-        .iter()
-        .filter(|action| action.is_work_log_entry())
+    for action in
+        actions.iter().filter(|a| a.is_work_log_entry())
     {
         total_seconds += action.seconds.max(0.0);
         match action.tool.as_str() {
@@ -187,29 +135,18 @@ pub fn build_action_cards(
                 reply_status = Some(action)
             }
             task_history::TEAM_SUMMARY => {}
-            _ if model_summary(action).is_some() => {
-                summaries.push(action);
-            }
-            _ if action.is_service_step() => {
-                service_steps.push(action)
-            }
-            _ => groups
-                .entry(work_group(action))
-                .or_default()
-                .push(action),
+            _ => timeline.push(action),
         }
     }
-
-    let summary_streaming = summaries
-        .iter()
-        .any(|action| action.state == "running");
-    let summary_count = summaries.len();
-    let tool_count: usize =
-        groups.values().map(Vec::len).sum();
-    let step_count =
-        summary_count + tool_count + service_steps.len();
-    let grouped_service_steps =
-        group_service_steps(service_steps);
+    let summary_streaming = timeline.iter().any(|action| {
+        action.state == "running"
+            && model_summary(action).is_some()
+    });
+    let step_count = timeline.len();
+    // Объединяем только соседние обращения к модели без публичной сводки.
+    let entries = timeline.chunk_by(|a, b| {
+        compact_step(a) && compact_step(b)
+    });
 
     let mut overview = Vec::new();
     if total_seconds > 0.05 {
@@ -230,7 +167,28 @@ pub fn build_action_cards(
     let overview = overview.join(" · ");
 
     let status = if active {
-        Some(("running", "Думает…"))
+        let value = state.read();
+        if value
+            .cancelled
+            .as_ref()
+            .is_some_and(|token| token.is_cancelled())
+        {
+            Some(("interrupted", "Остановка"))
+        } else if value
+            .agent_control
+            .as_ref()
+            .is_some_and(|control| control.paused())
+        {
+            Some(("paused", "Пауза"))
+        } else if value.approval.is_some() {
+            Some(("approval", "Подтверждение"))
+        } else if !value.streaming.is_empty() {
+            Some(("running", "Пишет ответ"))
+        } else if summary_streaming {
+            Some(("running", "Думает…"))
+        } else {
+            Some(("running", "В работе"))
+        }
     } else {
         reply_status.and_then(|action| {
             match action.state.as_str() {
@@ -252,10 +210,6 @@ pub fn build_action_cards(
     } else {
         None
     };
-
-    let has_timeline = !summaries.is_empty()
-        || !groups.is_empty()
-        || !grouped_service_steps.is_empty();
 
     rsx! {
         div { class: "chat-work-activity",
@@ -323,64 +277,38 @@ pub fn build_action_cards(
                     if let Some(team) = team {
                         super::team_card::build_team_card { team }
                     }
-                    if has_timeline {
-                        div { class: "claude-work-flow",
-                            for (index, action) in summaries.into_iter().enumerate() {
-                                if let Some(text) = model_summary(action) {
-                                    div {
-                                        key: "summary-{index}-{action.id}",
-                                        class: "claude-flow-item",
-                                        "data-state": action.state.clone(),
-                                        ReasoningCard {
-                                            text: text.to_owned(),
-                                            phase: action.state.clone(),
-                                            seconds: action.seconds,
-                                        }
-                                    }
-                                }
-                            }
-                            for (group, entries) in groups {
-                                for (index, action) in entries.into_iter().enumerate() {
-                                    div {
-                                        key: "tool-{group.label()}-{index}-{action.id}",
-                                        class: "claude-flow-item",
-                                        "data-state": action.state.clone(),
-                                        ToolCard {
-                                            action: action.clone(),
-                                            group_label: group.label(),
-                                        }
-                                    }
-                                }
-                            }
-                            for (index, entry) in grouped_service_steps.into_iter().enumerate() {
-                                match entry {
-                                    ServiceTimelineEntry::Single(action) => rsx! {
+                    if step_count > 0 {
+                        div { class: "work-timeline claude-work-flow",
+                            for (index, group) in entries.enumerate() {
+                                {
+                                    let action = group[0];
+                                    rsx! {
                                         div {
-                                            key: "service-{index}-{action.id}",
-                                            class: "claude-flow-item claude-flow-service",
+                                            key: "step-{index}-{action.id}",
+                                            class: "claude-flow-item",
                                             "data-state": action.state.clone(),
-                                            ServiceStep { action: action.clone() }
-                                        }
-                                    },
-                                    ServiceTimelineEntry::ModelSummaryGroup { count, seconds } => rsx! {
-                                        div {
-                                            key: "service-model-group-{index}",
-                                            class: "claude-flow-item claude-flow-service",
-                                            "data-state": "completed",
-                                            div {
-                                                class: "work-service-step",
-                                                "data-tool": task_history::MODEL_STEP,
-                                                "data-state": "completed",
-                                                span { class: "work-service-title", "Запросы к модели · {count} готово" }
-                                                span { class: "work-service-meta",
-                                                    if seconds > 0.05 {
-                                                        small { "{seconds:.1} с" }
+                                            if group.len() > 1 {
+                                                {
+                                                    let seconds: f64 = group.iter().map(|a| a.seconds.max(0.0)).sum();
+                                                    rsx! {
+                                                        div { class: "work-service-step", "data-tool": task_history::MODEL_STEP, "data-state": "completed",
+                                                            span { class: "work-service-title", "Запросы к модели · {group.len()}" }
+                                                            span { class: "work-service-meta",
+                                                                if seconds > 0.05 { small { "{seconds:.1} с" } }
+                                                                span { class: "work-timeline-status", "data-state": "completed", "Готово" }
+                                                            }
+                                                        }
                                                     }
-                                                    span { class: "work-timeline-status", "data-state": "completed", "Готово" }
                                                 }
+                                            } else if let Some(text) = model_summary(action) {
+                                                ReasoningCard { text: text.to_owned(), phase: action.state.clone(), seconds: action.seconds }
+                                            } else if action.is_service_step() {
+                                                ServiceStep { action: action.clone() }
+                                            } else {
+                                                ToolCard { action: action.clone(), group_label: work_group(action).label() }
                                             }
                                         }
-                                    },
+                                    }
                                 }
                             }
                         }
@@ -418,15 +346,15 @@ fn ReasoningCard(
         "Мышление".to_owned()
     };
     rsx! {
-        div {
-            class: "claude-thought-box",
+        details {
+            class: "reasoning-trace work-disclosure claude-thought-box",
             "data-state": phase.clone(),
-            div { class: "claude-thought-meta",
-                span { class: "claude-thought-dot", "data-state": phase }
+            summary { class: "claude-thought-meta",
                 span { "{thought_label}" }
+                span { class: "work-caret", icons::build_icon { name: "expand_more" } }
             }
             div {
-                class: "work-reasoning-body markdown",
+                class: "work-reasoning-body markdown work-reveal",
                 dangerous_inner_html: markdown_html(&text),
             }
         }
