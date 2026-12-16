@@ -319,17 +319,9 @@ pub(crate) fn instructions_for_workspace(
             });
         }
         details.push(if english {
-            format!(
-                "- Current local date & time: {} (UTC: {})",
-                local_datetime_string(),
-                utc_datetime_string()
-            )
+            format!("- Local date & time: {}", local_datetime_string())
         } else {
-            format!(
-                "- Текущее местное время и дата: {} (UTC: {})",
-                local_datetime_string(),
-                utc_datetime_string()
-            )
+            format!("- Местное время и дата: {}", local_datetime_string())
         });
 
         let mut sections = vec![
