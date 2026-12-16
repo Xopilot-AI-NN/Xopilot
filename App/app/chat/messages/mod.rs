@@ -6,6 +6,6 @@ mod chat_media;
     all(target_os = "linux", feature = "desktop")
 ))]
 mod chat_media_source;
-mod code_block;
+pub(crate) mod code_block;
 mod generated_image;
 pub mod message;

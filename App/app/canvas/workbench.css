@@ -286,7 +286,6 @@
     tab-size: 4;
 }
 
-.canvas-content:focus-visible { outline-offset: -3px; }
 
 .canvas-pane-hint {
     margin: 0;
@@ -460,4 +459,27 @@
         min-height: 100%;
     }
     .canvas-content { min-height: 10em; }
+}
+
+.canvas-changes .chat-code-diff {
+    min-height: 0;
+    overflow: auto;
+    border: 0;
+    padding: 12px 18px;
+}
+
+.canvas-changes .chat-code-diff pre {
+    max-height: none;
+    padding: 0;
+}
+
+.canvas-history-icon { font: 22px/1 system-ui, sans-serif; }
+
+.canvas-workbench .canvas-content:focus-visible { outline: none; }
+.canvas-content[spellcheck="true"] { font-family: inherit; }
+
+@media (prefers-reduced-motion: no-preference) {
+    .canvas-preview, .canvas-changes {
+        animation: fade-in var(--motion-quick) var(--motion-out);
+    }
 }

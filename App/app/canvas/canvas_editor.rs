@@ -57,6 +57,7 @@ enum View {
     Edit,
     Split,
     Preview,
+    Changes,
 }
 
 impl View {
@@ -65,6 +66,7 @@ impl View {
             Self::Edit => "edit",
             Self::Split => "split",
             Self::Preview => "preview",
+            Self::Changes => "changes",
         }
     }
 }
@@ -130,10 +132,20 @@ fn insert_markup(
 pub fn build_canvas_dialog() -> Element {
     let mut state = use_context::<Signal<AppState>>();
     let mut docs = use_signal(Vec::<Document>::new);
-    let mut current = use_signal(|| new_document(state));
+    let mut current = use_signal(|| {
+        state
+            .peek()
+            .canvas_import
+            .clone()
+            .unwrap_or_else(|| new_document(state))
+    });
+    let imported =
+        use_hook(|| state.peek().canvas_import.is_some());
+    let mut baseline =
+        use_signal(|| current.peek().content.clone());
     let mut revision = use_signal(|| 0u64);
     let mut status = use_signal(String::new);
-    let mut dirty = use_signal(|| false);
+    let mut dirty = use_signal(|| imported);
     let mut pending = use_signal(|| None::<Document>);
     let mut deleting = use_signal(|| false);
     let mut editor_session = use_signal(|| 0u64);
@@ -142,13 +154,14 @@ pub fn build_canvas_dialog() -> Element {
     let mut removing = use_signal(|| false);
     let mut actions = use_signal(|| false);
     let mut view = use_signal(|| View::Edit);
-    let mut focus_target = use_signal(|| false);
+    let mut focus_target = use_signal(|| imported);
     let mut wrap_source = use_signal(|| false);
     use_effect(move || {
         state.write().unsaved = *dirty.read()
     });
     use_drop(move || state.write().unsaved = false);
     let mut open_document = move |next: Document| {
+        baseline.set(next.content.clone());
         current.set(next);
         save_version.write().document += 1;
         editor_session += 1;
@@ -168,6 +181,9 @@ pub fn build_canvas_dialog() -> Element {
     let mut target =
         use_signal(|| state.peek().canvas_target.clone());
     use_effect(move || {
+        if imported {
+            state.write().canvas_import = None;
+        }
         if state.peek().canvas_target.is_some() {
             state.write().canvas_target = None;
         }
@@ -237,7 +253,9 @@ pub fn build_canvas_dialog() -> Element {
     let can_preview =
         matches!(kind, "text" | "table" | "web" | "site");
     let can_delete = !document.id.is_empty();
-    let active_view = if can_preview {
+    let active_view = if can_preview
+        || (!drawing && *view.read() == View::Changes)
+    {
         *view.read()
     } else {
         View::Edit
@@ -393,6 +411,9 @@ pub fn build_canvas_dialog() -> Element {
                                         let store = store?;
                                         let saved = services::runtime::blocking(move || canvases::save_document(&store, value)).await?;
                                         let active = *save_version.peek();
+                                        if started.document == active.document {
+                                            baseline.set(saved.content.clone());
+                                        }
                                         if started.apply_saved(active, &mut current.write(), saved) == Some(true) {
                                             dirty.set(false);
                                             state.write().unsaved = false;
@@ -480,9 +501,12 @@ pub fn build_canvas_dialog() -> Element {
                             },
                         }
                     }
-                    if can_preview {
+                    if !drawing {
                         div { class: "canvas-views", role: "group", "aria-label": "Режим просмотра Canvas",
-                            for (choice, label) in [(View::Edit, "Редактор"), (View::Split, "Рядом"), (View::Preview, "Предпросмотр")] {
+                            for (choice, label) in [
+                                (View::Edit, "Редактор"), (View::Split, "Рядом"),
+                                (View::Preview, "Предпросмотр"), (View::Changes, "Изменения")
+                            ].into_iter().filter(|(choice, _)| can_preview || matches!(choice, View::Edit | View::Changes)) {
                                 button {
                                     class: "canvas-view",
                                     "aria-pressed": active_view == choice,
@@ -510,9 +534,48 @@ pub fn build_canvas_dialog() -> Element {
                 } else {
                     div { class: "canvas-panes", "data-view": active_view.name(),
                         section { class: "canvas-pane canvas-source", "aria-label": "Редактор Canvas",
-                            hidden: active_view == View::Preview,
+                            hidden: matches!(active_view, View::Preview | View::Changes),
                             div { class: "canvas-pane-heading",
                                 span { "{source_label}" }
+                                div { class: "canvas-source-tools",
+                                    for (command, icon, label) in [("undo", "↶", "Отменить правку"), ("redo", "↷", "Повторить правку")] {
+                                        button {
+                                            class: "canvas-tool", title: label, "aria-label": label,
+                                            onclick: move |_| {
+                                                document::eval(&format!("const field = document.getElementById('canvas-content'); if (field && !field.closest('[hidden], [inert]')) {{ field.focus(); document.execCommand('{command}'); }}"));
+                                            },
+                                            span { class: "canvas-history-icon", "aria-hidden": "true", "{icon}" }
+                                        }
+                                    }
+                                    button {
+                                        class: "canvas-tool", title: "Добавить выделенный фрагмент в черновик чата",
+                                        onclick: move |_| {
+                                            let chat = state.peek().active;
+                                            let edits = save_version.peek().edits;
+                                            spawn(async move {
+                                                let result = document::eval(r#"
+                                                    const field = document.getElementById('canvas-content');
+                                                    return field?.value.slice(field.selectionStart, field.selectionEnd);
+                                                "#).await;
+                                                if session != *editor_session.peek() || edits != save_version.peek().edits
+                                                    || state.peek().active != chat { return; }
+                                                let Ok(serde_json::Value::String(text)) = result else {
+                                                    status.set("Не удалось получить выделение".into());
+                                                    return;
+                                                };
+                                                if text.trim().is_empty() {
+                                                    status.set("Выделите фрагмент в редакторе".into());
+                                                    return;
+                                                }
+                                                let mut app = state.write();
+                                                if !app.draft.text.is_empty() { app.draft.text.push_str("\n\n"); }
+                                                app.draft.text.push_str(&format!("Фрагмент Canvas «{}»:\n{text}\n\n", current.peek().title));
+                                                status.set("Фрагмент добавлен в черновик чата".into());
+                                            });
+                                        },
+                                        "В черновик чата"
+                                    }
+                                }
                                 if kind == "text" {
                                     div {
                                         class: "canvas-markup-tools",
@@ -530,7 +593,13 @@ pub fn build_canvas_dialog() -> Element {
                                                 "aria-keyshortcuts": (!keys.is_empty()).then_some(keys),
                                                 "data-canvas-shortcut": (!shortcut.is_empty()).then_some(shortcut),
                                                 onclick: move |_| insert_markup(prefix, suffix),
-                                                icons::build_icon { name: icon }
+                                                if shortcut == "b" {
+                                                    strong { "B" }
+                                                } else if shortcut == "i" {
+                                                    em { "I" }
+                                                } else {
+                                                    icons::build_icon { name: icon }
+                                                }
                                             }
                                         }
                                     }
@@ -575,7 +644,16 @@ pub fn build_canvas_dialog() -> Element {
                                 }
                             }
                         }
-                        if active_view != View::Edit {
+                        if active_view == View::Changes {
+                            section { class: "canvas-pane canvas-changes", "aria-label": "Изменения Canvas",
+                                div { class: "canvas-pane-heading",
+                                    if can_delete { "Сравнение с последним сохранением" } else { "Сравнение с исходным текстом" }
+                                }
+                                crate::app::chat::messages::code_block::Diff {
+                                    before: baseline.read().clone(), after: document.content.clone()
+                                }
+                            }
+                        } else if active_view != View::Edit {
                             section { class: "canvas-pane canvas-preview", "aria-label": "Предпросмотр",
                                 div { class: "canvas-pane-heading", "Предпросмотр" }
                                 if (kind == "table" && document.content.is_empty()) || (kind != "table" && document.content.trim().is_empty()) {

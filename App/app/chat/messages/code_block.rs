@@ -392,6 +392,40 @@ fn CodeCard(
                             move |_| { draft.set(initial.clone()); compare.set(None); editor.set(true); }
                         }, "Редактировать код" }
                     }
+                    button {
+                        class: "button", title: "Открыть копию в Canvas",
+                        disabled: current.is_none() || *saving.read() || compare.read().is_some(),
+                        onclick: {
+                            let language = block.language.clone();
+                            move |_| {
+                                if state.peek().active != Some(chat) { return; }
+                                let content = if *editor.peek() {
+                                    draft.peek().clone()
+                                } else if let Some(revision) = saved.peek().as_ref() {
+                                    revision.text.clone()
+                                } else {
+                                    return;
+                                };
+                                state::navigate(state, state::Screen::Canvas);
+                                let mut app = state.write();
+                                if app.screen == state::Screen::Canvas {
+                                    app.canvas_target = None;
+                                    app.canvas_import = Some(services::canvases::Document {
+                                        title: format!("Блок {} · {language}", index + 1),
+                                        kind: match language.to_ascii_lowercase().as_str() {
+                                            "html" | "htm" => "web",
+                                            "md" | "markdown" => "text",
+                                            _ => "code",
+                                        }.into(),
+                                        chat_id: Some(chat),
+                                        content,
+                                        ..Default::default()
+                                    });
+                                }
+                            }
+                        },
+                        "В Canvas"
+                    }
                     button { class: "plain-icon", title: "Скачать код", "aria-label": "Скачать код", disabled: current.is_none(),
                         onclick: {
                             let source = if *editor.read() { draft_text.clone() } else { saved_text.to_owned() };
@@ -544,7 +578,10 @@ fn jump_to(id: &str, line: usize) {
 }
 
 #[component]
-fn Diff(before: String, after: String) -> Element {
+pub(crate) fn Diff(
+    before: String,
+    after: String,
+) -> Element {
     let old = before.split('\n').collect::<Vec<_>>();
     let new = after.split('\n').collect::<Vec<_>>();
     let same_start = old

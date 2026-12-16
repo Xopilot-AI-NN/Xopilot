@@ -36,6 +36,7 @@ pub struct AppState {
     pub sidebar: bool,
     pub pc_panel_chat: Option<i64>,
     pub canvas_target: Option<String>,
+    pub canvas_import: Option<services::canvases::Document>,
     pub theme: String,
     pub model: String,
     pub model_local: bool,
