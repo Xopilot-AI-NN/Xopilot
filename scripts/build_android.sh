@@ -13,6 +13,10 @@ if [[ -d target/android-toolchain ]]; then
   export ANDROID_HOME="${ANDROID_HOME:-$PWD/target/android-toolchain/sdk}"
   export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-$ANDROID_HOME/ndk/27.2.12479018}"
   export GRADLE_USER_HOME="${GRADLE_USER_HOME:-$PWD/target/gradle-home}"
+else
+  [[ -z "${ANDROID_HOME:-}" && -d "$HOME/Android/Sdk" ]] && export ANDROID_HOME="$HOME/Android/Sdk"
+  [[ -z "${ANDROID_NDK_HOME:-}" && -n "${ANDROID_HOME:-}" && -d "$ANDROID_HOME/ndk/27.2.12479018" ]] && export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
+  [[ -z "${JAVA_HOME:-}" && -d /usr/lib/jvm/java-21-openjdk ]] && export JAVA_HOME=/usr/lib/jvm/java-21-openjdk
 fi
 : "${ANDROID_HOME:?Укажите каталог Android SDK}"
 : "${ANDROID_NDK_HOME:?Укажите каталог Android NDK}"
