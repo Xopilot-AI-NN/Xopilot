@@ -72,6 +72,7 @@
     border: solid var(--accent);
     border-width: 0 1.5px 1.5px 0;
     transform: rotate(-45deg);
+    transition: transform var(--motion-quick) var(--motion-out);
 }
 
 .themed-disclosure[open] > summary::before {

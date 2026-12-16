@@ -1,6 +1,6 @@
 // Полоса жеста идёт вдоль всей левой стороны окна, а закрытие работает свайпом справа налево.
 function installDrawerSwipe(onOpen, onEdgeChange, onClose) {
-    const swipeBandWidth = 180;
+    const swipeBandWidth = 160;
     const exclusionHeight = 160;
     const openDistance = 64;
     const closeDistance = 56;
@@ -22,6 +22,7 @@ function installDrawerSwipe(onOpen, onEdgeChange, onClose) {
         !hasModal();
     const passive = {passive: true};
     let swipe;
+    let commitTimer = 0;
 
     const drawerElements = () => {
         const layer = document.querySelector('.drawer-layer');
@@ -31,6 +32,10 @@ function installDrawerSwipe(onOpen, onEdgeChange, onClose) {
     };
 
     const clearDragStyles = () => {
+        if (commitTimer) {
+            clearTimeout(commitTimer);
+            commitTimer = 0;
+        }
         const {layer, drawer, scrim} = drawerElements();
         if (layer) {
             layer.style.visibility = '';
@@ -46,7 +51,32 @@ function installDrawerSwipe(onOpen, onEdgeChange, onClose) {
         }
     };
 
+    const commitDrag = (mode) => {
+        const {layer, drawer, scrim} = drawerElements();
+        if (!layer || !drawer) {
+            clearDragStyles();
+            return;
+        }
+        const width = Math.max(220, drawer.getBoundingClientRect().width || 280);
+        const targetX = mode === 'open' ? '0px' : `${-width}px`;
+        const targetOpacity = mode === 'open' ? '1' : '0';
+        layer.style.visibility = 'visible';
+        layer.style.transition = '';
+        drawer.style.transition = 'transform 220ms cubic-bezier(.22, 1, .36, 1)';
+        drawer.style.transform = `translate3d(${targetX}, 0, 0)`;
+        if (scrim) {
+            scrim.style.transition = 'opacity 220ms cubic-bezier(.22, 1, .36, 1)';
+            scrim.style.opacity = targetOpacity;
+        }
+        if (commitTimer) clearTimeout(commitTimer);
+        commitTimer = setTimeout(clearDragStyles, 260);
+    };
+
     const applyDrag = (mode, dx) => {
+        if (commitTimer) {
+            clearTimeout(commitTimer);
+            commitTimer = 0;
+        }
         const {layer, drawer, scrim} = drawerElements();
         if (!layer || !drawer) return;
         const width = Math.max(220, drawer.getBoundingClientRect().width || 280);
@@ -188,23 +218,31 @@ function installDrawerSwipe(onOpen, onEdgeChange, onClose) {
         const start = swipe;
         if (!start) return;
         const touch = Array.from(event.changedTouches).find(item => item.identifier === start.id);
-        reset();
-        if (!touch || event.touches.length) return;
+        swipe = undefined;
+        if (!touch || event.touches.length) {
+            if (start.dragging) clearDragStyles();
+            return;
+        }
         const dx = touch.clientX - start.x;
         const dy = Math.abs(touch.clientY - start.y);
         const dt = Math.max(1, performance.now() - start.t);
         if (start.mode === 'open' && canOpen()) {
             const vel = dx / dt;
             if ((dx >= openDistance || (dx >= 32 && vel >= flickVelocity)) && dy <= Math.max(verticalLimit, Math.abs(dx) * 0.65)) {
+                if (start.dragging) commitDrag('open');
                 onOpen();
+                return;
             }
         } else if (start.mode === 'close' && canClose() && typeof onClose === 'function') {
             const dist = -dx;
             const vel = dist / dt;
             if ((dist >= closeDistance || (dist >= 28 && vel >= flickVelocity)) && dy <= Math.max(verticalLimit, dist * 0.65)) {
+                if (start.dragging) commitDrag('close');
                 onClose();
+                return;
             }
         }
+        if (start.dragging) clearDragStyles();
     }, passive);
 
     document.addEventListener('touchcancel', reset, passive);

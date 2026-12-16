@@ -5,9 +5,15 @@ if (!window.xopilotSetInsets) {
     let lastHeight = null;
     let composerTimer = 0;
 
+    const resetScroll = () => {
+        if (window.scrollX || window.scrollY) {
+            window.scrollTo?.(0, 0);
+        }
+    };
+
     const animateComposer = (delta) => {
         if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
-        const composer = document.querySelector('.app[data-platform=android] .composer-area');
+        const composer = document.querySelector?.('.app[data-platform=android] .composer-area');
         if (!composer) return;
         if (composerTimer) {
             clearTimeout(composerTimer);
@@ -15,9 +21,9 @@ if (!window.xopilotSetInsets) {
         }
         // delta < 0: клавиатура открылась (экран сжался); delta > 0: клавиатура скрылась.
         const startY = delta < 0
-            ? Math.min(64, Math.max(28, Math.round(-delta * 0.22)))
-            : -Math.min(Math.round(delta), 420);
-        const duration = delta < 0 ? 230 : 260;
+            ? Math.min(24, Math.max(12, Math.round(-delta * 0.08)))
+            : -Math.min(Math.round(delta * 0.65), 240);
+        const duration = delta < 0 ? 200 : 240;
         composer.style.transition = 'none';
         composer.style.willChange = 'transform';
         composer.style.transform = `translate3d(0, ${startY}px, 0)`;
@@ -25,18 +31,21 @@ if (!window.xopilotSetInsets) {
         requestAnimationFrame(() => {
             composer.style.transition = `transform ${duration}ms cubic-bezier(0.22, 1, 0.36, 1)`;
             composer.style.transform = 'translate3d(0, 0, 0)';
+            resetScroll();
         });
         const cleanup = () => {
             composer.style.transition = '';
             composer.style.transform = '';
             composer.style.willChange = '';
             composerTimer = 0;
+            resetScroll();
         };
         composerTimer = setTimeout(cleanup, duration + 40);
     };
 
     const update = () => {
         frame = 0;
+        resetScroll();
         const viewport = window.visualViewport;
         const height = Math.min(window.innerHeight, viewport?.height ?? window.innerHeight);
         // При adjustResize Android уменьшает и innerHeight, и visualViewport на одну высоту.
@@ -56,8 +65,7 @@ if (!window.xopilotSetInsets) {
             animateComposer(height - lastHeight);
         }
         lastHeight = height;
-        // Android иногда прокручивает layout viewport к прежней позиции поля после показа IME.
-        if (window.scrollY) window.scrollTo(0, 0);
+        resetScroll();
         window.dispatchEvent(new Event('xopilot-insets'));
     };
     const schedule = () => {
@@ -65,7 +73,9 @@ if (!window.xopilotSetInsets) {
     };
     window.xopilotSetInsets = value => { edges = value; schedule(); };
     window.visualViewport?.addEventListener('resize', schedule);
-    window.visualViewport?.addEventListener('scroll', schedule);
+    window.visualViewport?.addEventListener('scroll', () => { resetScroll(); schedule(); });
     window.addEventListener('resize', schedule);
+    window.addEventListener('scroll', resetScroll, {passive: true});
+    document.addEventListener?.('focusin', () => requestAnimationFrame(resetScroll), {passive: true});
     schedule();
 }

@@ -19,7 +19,7 @@ if ((drawer || dialog.matches('.dialog, .confirmation')) && !matchMedia('(prefer
             resolve(tab);
         };
         const onEnd = event => {
-            if (event.target === dialog && (drawer ? event.propertyName === 'transform' : event.animationName === 'surface-enter')) finish();
+            if (event.target === dialog && (drawer ? event.propertyName === 'transform' : (event.animationName === 'dialog-spring-in' || event.animationName === 'surface-enter'))) finish();
         };
         const onKey = event => {
             if (topDialog() !== dialog || dialog.xopilotFocusTicket !== ticket || dialog.contains(event.target) || event.isComposing) return;
@@ -29,7 +29,7 @@ if ((drawer || dialog.matches('.dialog, .confirmation')) && !matchMedia('(prefer
             if (event.key === 'Escape') dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
             finish(event.key === 'Tab');
         };
-        const timeout = setTimeout(finish, drawer ? 320 : 260);
+        const timeout = setTimeout(finish, drawer ? 320 : 280);
         dialog.addEventListener(eventType, onEnd);
         document.addEventListener('keydown', onKey, true);
     });

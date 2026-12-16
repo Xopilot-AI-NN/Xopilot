@@ -70,6 +70,17 @@ pub fn build_prompt() -> Element {
             None
         }
     });
+    let draft_empty = draft.text.is_empty();
+    use_effect(use_reactive(
+        (&draft_empty,),
+        move |(empty,)| {
+            if empty {
+                document::eval(
+                    "const field=document.getElementById('chat-prompt'); if(field) field.style.height='';",
+                );
+            }
+        },
+    ));
     use_effect(use_reactive((&images,), move |_| {
         let _ = scope();
         mention.set(None);
@@ -175,15 +186,22 @@ pub fn build_prompt() -> Element {
                         class: "files",
                         for (index, (name, _)) in draft.files.into_iter().enumerate() {
                             button {
+                                key: "{index}-{name}",
                                 class: "attachment",
                                 title: "Убрать вложение",
                                 onclick: move |_| {
-                                    state.write().draft.files.remove(index);
+                                    let mut app = state.write();
+                                    if index < app.draft.files.len() {
+                                        app.draft.files.remove(index);
+                                    }
                                 },
                                 icons::build_icon {
                                     name: "description",
                                 }
-                                "{name}"
+                                span {
+                                    class: "attachment-name",
+                                    "{name}"
+                                }
                                 icons::build_icon {
                                     name: "close",
                                 }
@@ -212,7 +230,7 @@ pub fn build_prompt() -> Element {
                         state.write().draft.text = event.value();
                         if !images { spawn(mentions::refresh(state, mention)); }
                         document::eval(
-                            "const field=document.getElementById('chat-prompt'); if(field){field.style.height='auto';field.style.height=Math.max(52,Math.min(field.scrollHeight,138))+'px';}",
+                            "const field=document.getElementById('chat-prompt'); if(field){field.style.height='auto';const cs=getComputedStyle(field);const minH=parseFloat(cs.minHeight)||52;const maxH=parseFloat(cs.maxHeight)||138;field.style.height=Math.max(minH,Math.min(field.scrollHeight,maxH))+'px';}",
                         );
                     },
                     onkeydown: move |event| {

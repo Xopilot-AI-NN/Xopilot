@@ -36,35 +36,9 @@
     from { opacity: 0; }
 }
 
-.dialog,
-.confirmation {
-    animation: surface-enter var(--motion-surface) var(--motion-out);
-}
-
 .floating-menu[data-positioned] {
     --motion-offset: 4px;
     visibility: visible;
-    animation: surface-enter var(--motion-quick) var(--motion-out);
-}
-
-.activity-item,
-.composer .reply-draft,
-.composer .attachment {
-    animation: surface-enter var(--motion-quick) var(--motion-out);
-}
-
-/* Оповещение вне дока уже использует transform для центрирования. */
-.snackbar:not(.activity-item) {
-    animation: fade-in var(--motion-quick) var(--motion-out);
-}
-
-:is(.button, .plain-icon, .brand-button, .settings-navigation-row, .popup-item):not(:disabled) {
-    transition: background-color 120ms ease-out, opacity var(--motion-quick) var(--motion-out);
-}
-
-:is(.button, .plain-icon, .brand-button, .settings-navigation-row, .popup-item):not(:disabled):active {
-    opacity: .78;
-    transition-duration: var(--motion-press);
 }
 
 /* Общая полоса состояния занимает место над вводом и остаётся доступной поверх диалогов. */
@@ -504,6 +478,10 @@
         animation: none;
         transform: translateX(90%)
     }
+
+    .themed-disclosure > summary::before {
+        transition: none;
+    }
 }
 
 .activity-item[data-state=error] {
@@ -539,8 +517,6 @@
     overflow-anchor: none;
 }
 
-
-
 /* Живые, плавные и тактильные анимации интерфейса. */
 @media (prefers-reduced-motion: no-preference) {
     @keyframes backdrop-fade-in {
@@ -567,6 +543,28 @@
         100% {
             opacity: 1;
             transform: translate3d(0, 0, 0) scale(1);
+        }
+    }
+
+    @keyframes popup-up-in {
+        0% {
+            opacity: 0;
+            transform: translate3d(0, 6px, 0) scale(.94);
+        }
+        100% {
+            opacity: 1;
+            transform: translate3d(0, 0, 0) scale(1);
+        }
+    }
+
+    @keyframes chip-pop-in {
+        0% {
+            opacity: 0;
+            transform: scale(.9);
+        }
+        100% {
+            opacity: 1;
+            transform: scale(1);
         }
     }
 
@@ -602,7 +600,50 @@
     .floating-menu[data-positioned],
     .header-popup {
         transform-origin: top right;
-        animation: popup-pop-in 190ms cubic-bezier(.22, 1, .36, 1);
+        animation: popup-pop-in 180ms cubic-bezier(.22, 1, .36, 1);
+    }
+
+    .floating-menu[data-positioned][data-placement="top"] {
+        transform-origin: bottom left;
+        animation: popup-up-in 180ms cubic-bezier(.22, 1, .36, 1);
+    }
+
+    .floating-menu[data-positioned][data-placement="bottom"] {
+        transform-origin: top left;
+    }
+
+    .prompt-mentions {
+        transform-origin: bottom center;
+        animation: popup-up-in 170ms cubic-bezier(.22, 1, .36, 1);
+    }
+
+    .message-popup {
+        transform-origin: bottom left;
+        animation: popup-up-in 170ms cubic-bezier(.22, 1, .36, 1);
+    }
+
+    .user .message-popup {
+        transform-origin: bottom right;
+    }
+
+    .activity-item,
+    .composer .reply-draft,
+    .message-search,
+    .reasoning-slider-card {
+        animation: surface-enter var(--motion-quick) var(--motion-out);
+    }
+
+    .composer .attachment {
+        animation: chip-pop-in 170ms cubic-bezier(.22, 1, .36, 1);
+    }
+
+    .chat-scroll-down {
+        animation: chip-pop-in 180ms cubic-bezier(.22, 1, .36, 1);
+    }
+
+    /* Оповещение вне дока уже использует transform для центрирования. */
+    .snackbar:not(.activity-item) {
+        animation: fade-in var(--motion-quick) var(--motion-out);
     }
 
     .message-turn {
@@ -628,11 +669,6 @@
 
     .drawer-scrim {
         transition: opacity 240ms cubic-bezier(.22, 1, .36, 1);
-    }
-
-    .drawer-layer.open .drawer-item,
-    .drawer-layer.open .drawer-history {
-        animation: message-rise-in 240ms cubic-bezier(.22, 1, .36, 1);
     }
 
     .composer {
@@ -704,6 +740,7 @@
         .drawer-item,
         .recent-chat,
         .catalog-row,
+        .model-card,
         .chat-list-row
     ):not(:disabled):active {
         transform: scale(.985);

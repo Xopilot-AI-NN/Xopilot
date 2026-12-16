@@ -356,12 +356,21 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
+    max-width: 100%;
+    min-width: 0;
     background: var(--selection);
     border: 1px solid var(--line);
     color: var(--text);
     border-radius: 12px;
     padding: 6px 8px;
     font-size: 12px;
+}
+
+.attachment-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .attachment .material-icons {

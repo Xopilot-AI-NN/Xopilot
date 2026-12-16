@@ -15,6 +15,7 @@ if (menu && findAnchor()) {
         menu.style.maxWidth = Math.max(0,width-2*margin)+'px';
         const below = top+height-rect.bottom-margin, above = rect.top-top-margin;
         const upward = below < 180 && above > below;
+        menu.dataset.placement = upward ? 'top' : 'bottom';
         menu.style.maxHeight = Math.max(48,(upward?above:below)-margin)+'px';
         const size = menu.getBoundingClientRect();
         menu.style.left = Math.max(left+margin, Math.min(rect.left,left+width-size.width-margin))+'px';
