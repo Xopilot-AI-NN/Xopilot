@@ -6,7 +6,7 @@ const motion = matchMedia('(prefers-reduced-motion: reduce)');
 const lifetime = new AbortController();
 const signal = lifetime.signal;
 const selector = '[data-reply-tail]';
-const glyphs = Array.from('{+#%λ&/}·*=<>~∷');
+const glyphs = Array.from('✦✧⋆·∗');
 const maxParticles = 16;
 const pool = [];
 const range = document.createRange();
@@ -80,18 +80,18 @@ function emit(x, y, direction) {
     }
     slot.animation?.cancel();
     slot.node.textContent = glyphs[Math.floor(Math.random() * glyphs.length)];
-    const dx = (Math.random() - .32) * 70;
-    const dy = (16 + Math.random() * 25) * direction;
-    const angle = (Math.random() - .5) * 130;
-    const zoom = .72 + Math.random() * .28;
+    const dx = (Math.random() - .28) * 56;
+    const dy = (14 + Math.random() * 22) * direction;
+    const angle = (Math.random() - .5) * 140;
+    const zoom = .76 + Math.random() * .34;
     const place = (left, top, size, rotation) =>
         `translate3d(${left}px, ${top}px, 0) translate(-50%, -50%) rotate(${rotation}deg) scale(${size})`;
     slot.animation = slot.node.animate([
-        { opacity: 0, transform: place(x, y, zoom, angle * .18) },
-        { offset: .18, opacity: .98 },
-        { offset: .55, opacity: .76, transform: place(x + dx * .58, y + dy * .73, zoom * .66, angle * .7) },
-        { opacity: 0, transform: place(x + dx, y + dy, .12, angle) },
-    ], { duration: 370 + Math.random() * 210, easing: 'cubic-bezier(.2, .54, .33, .96)' });
+        { opacity: 0, transform: place(x, y, zoom * .6, angle * .18) },
+        { offset: .2, opacity: .98, transform: place(x + dx * .18, y + dy * .2, zoom, angle * .35) },
+        { offset: .58, opacity: .78, transform: place(x + dx * .62, y + dy * .72, zoom * .72, angle * .72) },
+        { opacity: 0, transform: place(x + dx, y + dy, .16, angle) },
+    ], { duration: 400 + Math.random() * 200, easing: 'cubic-bezier(.2, .54, .33, .96)' });
 }
 
 function update(now) {

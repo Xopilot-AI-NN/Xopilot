@@ -153,9 +153,9 @@
     }
 
     .reply-tail-particle {
-        color: #fff;
-        font: 600 12px / 1 ui-monospace, monospace;
-        text-shadow: 0 1px 3px #142c41b3;
+        color: color-mix(in srgb, var(--accent) 78%, #fff);
+        font: 600 13px / 1 ui-sans-serif, system-ui, sans-serif;
+        text-shadow: 0 0 6px color-mix(in srgb, var(--accent) 55%, transparent);
     }
 
     .reply-tail-flare {
@@ -174,14 +174,20 @@
     }
 
     .reply-tail-flare::before {
-        inset: -14px;
-        background: radial-gradient(circle, #fff9, #518bc77a 37%, transparent 70%);
+        inset: -15px;
+        background: radial-gradient(
+            circle,
+            color-mix(in srgb, var(--accent) 62%, #fff),
+            color-mix(in srgb, var(--accent) 32%, transparent) 42%,
+            transparent 72%
+        );
     }
 
     .reply-tail-flare::after {
         inset: -9px;
-        background: #fff;
+        background: color-mix(in srgb, var(--accent) 72%, #fff);
         clip-path: polygon(50% 0, 60% 39%, 100% 50%, 60% 61%, 50% 100%, 40% 61%, 0 50%, 40% 39%);
+        filter: drop-shadow(0 0 4px color-mix(in srgb, var(--accent) 70%, transparent));
     }
 
     .reply-tail-effects[data-live] .reply-tail-flare::after {
@@ -189,8 +195,8 @@
     }
 
     @keyframes reply-tail-glimmer {
-        from { transform: scale(.78); }
-        to { transform: scale(1.13); }
+        from { transform: rotate(-12deg) scale(.82); }
+        to { transform: rotate(12deg) scale(1.12); }
     }
 
     /* Decorations stay outside the text mask and never affect the size of the bubble. */
@@ -211,10 +217,11 @@
         position: absolute;
         inset-inline-start: 0;
         inset-block-start: 0;
-        width: var(--spark-size, 3px);
-        height: var(--spark-size, 3px);
-        border-radius: var(--spark-radius, 1px);
+        width: var(--spark-size, 5px);
+        height: var(--spark-size, 5px);
+        border-radius: var(--spark-radius, 2px);
         background: var(--accent);
+        box-shadow: 0 0 6px color-mix(in srgb, var(--accent) 60%, transparent);
         opacity: 0;
     }
 
@@ -222,11 +229,11 @@
         animation: reply-ink-burst 620ms ease-out var(--spark-delay, 0ms);
     }
 
-    .reply-ink-sparks-entry .reply-ink-spark:nth-child(1) { --spark-x: -18px; --spark-y: -10px; }
-    .reply-ink-sparks-entry .reply-ink-spark:nth-child(2) { --spark-x: 9px; --spark-y: -19px; --spark-delay: 55ms; --spark-size: 7px; }
-    .reply-ink-sparks-entry .reply-ink-spark:nth-child(3) { --spark-x: 26px; --spark-y: -8px; --spark-delay: 95ms; --spark-size: 2px; --spark-radius: 50%; }
-    .reply-ink-sparks-entry .reply-ink-spark:nth-child(4) { --spark-x: 21px; --spark-y: 10px; --spark-delay: 120ms; }
-    .reply-ink-sparks-entry .reply-ink-spark:nth-child(5) { --spark-x: -9px; --spark-y: 13px; --spark-delay: 70ms; --spark-size: 2px; --spark-radius: 50%; }
+    .reply-ink-sparks-entry .reply-ink-spark:nth-child(1) { --spark-x: -20px; --spark-y: -12px; --spark-size: 5px; }
+    .reply-ink-sparks-entry .reply-ink-spark:nth-child(2) { --spark-x: 10px; --spark-y: -21px; --spark-delay: 55ms; --spark-size: 9px; }
+    .reply-ink-sparks-entry .reply-ink-spark:nth-child(3) { --spark-x: 28px; --spark-y: -9px; --spark-delay: 95ms; --spark-size: 4px; --spark-radius: 50%; }
+    .reply-ink-sparks-entry .reply-ink-spark:nth-child(4) { --spark-x: 22px; --spark-y: 11px; --spark-delay: 120ms; --spark-size: 5px; }
+    .reply-ink-sparks-entry .reply-ink-spark:nth-child(5) { --spark-x: -10px; --spark-y: 14px; --spark-delay: 70ms; --spark-size: 4px; --spark-radius: 50%; }
 
     .reply-ink-sparks-entry .reply-ink-spark:nth-child(2) {
         background: color-mix(in srgb, var(--accent) 55%, #ffc87e);
