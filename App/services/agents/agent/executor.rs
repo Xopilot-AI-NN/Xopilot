@@ -462,6 +462,98 @@ pub(super) async fn execute(
                 })
             }
         }
+        "run_code" => {
+            let code =
+                string(arguments, "code")?.to_owned();
+            ensure!(
+                code.len() <= 32 * 1024,
+                "Код не должен превышать 32 КиБ"
+            );
+            let language = arguments
+                .get("language")
+                .and_then(|v| v.as_str())
+                .unwrap_or("rhai")
+                .trim()
+                .to_ascii_lowercase();
+            match language.as_str() {
+                "" | "rhai" => {
+                    let stdout = std::sync::Arc::new(
+                        std::sync::Mutex::new(
+                            Vec::<String>::new(),
+                        ),
+                    );
+                    let sink = stdout.clone();
+                    let mut engine = rhai::Engine::new();
+                    engine
+                        .set_max_operations(500_000)
+                        .set_max_string_size(64 * 1024)
+                        .set_max_array_size(4096)
+                        .set_max_map_size(1024)
+                        .set_max_call_levels(32)
+                        .set_max_expr_depths(64, 32)
+                        .on_print(move |text| {
+                            if let Ok(mut lines) = sink.lock()
+                                && lines.iter().map(String::len).sum::<usize>() < 16 * 1024
+                            {
+                                lines.push(text.to_owned());
+                            }
+                        })
+                        .register_fn("now_local", profile::local_datetime_string)
+                        .register_fn("now_utc", profile::utc_datetime_string)
+                        .register_fn("unix_timestamp", || -> i64 {
+                            std::time::SystemTime::now()
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .map(|d| d.as_secs() as i64)
+                                .unwrap_or(0)
+                        });
+                    let value = engine
+                        .eval::<rhai::Dynamic>(&code)
+                        .map_err(|e| {
+                            anyhow::anyhow!(
+                                "Ошибка Rhai: {e}"
+                            )
+                        })?;
+                    let printed = stdout
+                        .lock()
+                        .map(|lines| lines.join("\n"))
+                        .unwrap_or_default();
+                    let result = if value.is_unit() {
+                        String::new()
+                    } else {
+                        value.to_string()
+                    };
+                    Ok(json!({
+                        "language": "rhai",
+                        "stdout": printed,
+                        "result": result,
+                    }))
+                }
+                "python" | "py" | "javascript" | "js" => {
+                    let lang = match language.as_str() {
+                        "python" | "py" => crate::services::snippet_runner::Language::Python,
+                        _ => crate::services::snippet_runner::Language::JavaScript,
+                    };
+                    let output = crate::services::snippet_runner::run(
+                        lang,
+                        code,
+                        tokio_util::sync::CancellationToken::new(),
+                    )
+                    .await?;
+                    ensure!(
+                        output.status == crate::services::snippet_runner::Status::Done,
+                        "Ошибка выполнения ({language}): {}",
+                        output.text.trim()
+                    );
+                    Ok(json!({
+                        "language": language,
+                        "stdout": output.text.trim(),
+                    }))
+                }
+                _ => bail!(
+                    "Неподдерживаемый язык {language}. Используйте rhai, python или javascript"
+                ),
+            }
+        }
         _ => bail!(
             "Нет реализации инструмента {}",
             call.tool

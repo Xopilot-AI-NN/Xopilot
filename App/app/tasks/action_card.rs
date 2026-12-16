@@ -31,11 +31,14 @@ fn action_subject(action: &Action) -> String {
             .collect::<Vec<_>>()
             .join(" ");
     }
-    ["path", "entry", "command", "query", "title", "id"]
-        .iter()
-        .find_map(|key| args[*key].as_str())
-        .unwrap_or_default()
-        .to_owned()
+    [
+        "path", "entry", "command", "query", "title",
+        "language", "id",
+    ]
+    .iter()
+    .find_map(|key| args[*key].as_str())
+    .unwrap_or_default()
+    .to_owned()
 }
 
 fn model_summary(action: &Action) -> Option<&str> {
@@ -82,7 +85,8 @@ fn work_group(action: &Action) -> WorkGroup {
         | "read_execution_output"
         | "write_execution_input"
         | "stop_execution"
-        | "list_executions" => WorkGroup::Commands,
+        | "list_executions"
+        | "run_code" => WorkGroup::Commands,
         "read_project_file" | "write_project_file"
         | "list_project_files" | "read_canvas"
         | "create_canvas" | "update_canvas"
@@ -483,7 +487,8 @@ fn ToolCard(
     let icon = match action.tool.as_str() {
         "create_execution"
         | "run_project_command"
-        | "read_execution_output" => "code",
+        | "read_execution_output"
+        | "run_code" => "code",
         "read_project_file" | "read_canvas" => {
             "description"
         }

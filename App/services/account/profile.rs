@@ -140,12 +140,16 @@ fn clean_text(value: Option<&str>) -> Option<&str> {
     })
 }
 
-fn utc_date_string() -> String {
+pub(crate) fn utc_datetime_string() -> String {
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
     let days = secs.div_euclid(86_400);
+    let rem = secs.rem_euclid(86_400);
+    let hour = rem / 3_600;
+    let min = (rem % 3_600) / 60;
+    let sec = rem % 60;
     // Алгоритм Ховарда Хиннанта (civil_from_days) для форматирования YYYY-MM-DD без внешних крейтов.
     let z = days + 719_468;
     let era =
@@ -160,7 +164,36 @@ fn utc_date_string() -> String {
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = y + if m <= 2 { 1 } else { 0 };
-    format!("{y:04}-{m:02}-{d:02}")
+    format!(
+        "{y:04}-{m:02}-{d:02} {hour:02}:{min:02}:{sec:02}"
+    )
+}
+
+pub(crate) fn local_datetime_string() -> String {
+    #[cfg(unix)]
+    {
+        let secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs() as libc::time_t)
+            .unwrap_or(0);
+        let mut tm: libc::tm =
+            unsafe { std::mem::zeroed() };
+        let ok = unsafe {
+            !libc::localtime_r(&secs, &mut tm).is_null()
+        };
+        if ok {
+            return format!(
+                "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
+                tm.tm_year + 1900,
+                tm.tm_mon + 1,
+                tm.tm_mday,
+                tm.tm_hour,
+                tm.tm_min,
+                tm.tm_sec,
+            );
+        }
+    }
+    utc_datetime_string()
 }
 
 /// Собирает язык ответа, имя аккаунта, базовые сведения о сеансе и память пользователя.
@@ -287,13 +320,15 @@ pub(crate) fn instructions_for_workspace(
         }
         details.push(if english {
             format!(
-                "- Current date (UTC): {}",
-                utc_date_string()
+                "- Current local date & time: {} (UTC: {})",
+                local_datetime_string(),
+                utc_datetime_string()
             )
         } else {
             format!(
-                "- Текущая дата (UTC): {}",
-                utc_date_string()
+                "- Текущее местное время и дата: {} (UTC: {})",
+                local_datetime_string(),
+                utc_datetime_string()
             )
         });
 

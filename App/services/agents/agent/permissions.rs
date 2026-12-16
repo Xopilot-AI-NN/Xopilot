@@ -116,7 +116,8 @@ pub(crate) fn classify(
         | "get_execution_status"
         | "read_execution_output"
         | "list_executions"
-        | "collect_workspace_changes" => {
+        | "collect_workspace_changes"
+        | "run_code" => {
             Some((OperationKind::ReadLocal, RiskLevel::Low))
         }
         "search_chats" => {

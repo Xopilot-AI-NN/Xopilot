@@ -226,6 +226,7 @@ pub fn title(tool: &str) -> &str {
         "search_web" => "Поиск DuckDuckGo",
         "read_website" => "Чтение сайта",
         "search_chats" => "Поиск в истории",
+        "run_code" => "Выполнение кода",
         "list_recent_chats" => "Последние чаты",
         "rename_chat" => "Переименование чата",
         "discover_tools" => "Доступные действия",

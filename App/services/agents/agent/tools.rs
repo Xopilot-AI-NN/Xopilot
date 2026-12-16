@@ -231,6 +231,12 @@ const TOOL_CATALOG: &[(&str, &str, ToolScope, &str)] = {
             "Inspect a non-system folder on the computer in an isolated sandbox when the user asks to check a folder, its contents, or size. Always requires explicit confirmation. Output stays in the local journal; never claim you can see it.",
         ),
         (
+            "run_code",
+            "{language?:rhai|python|javascript,code}",
+            Read,
+            "Execute sandboxed code (default rhai; also python/javascript on Linux) for exact math, date/time, logic, and data calculations instead of guessing. Rhai provides now_local(), now_utc(), unix_timestamp(), and print().",
+        ),
+        (
             "discover_tools",
             "{}",
             Read,
