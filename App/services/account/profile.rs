@@ -133,7 +133,37 @@ pub fn avatar_file(
     avatar(store, &bytes)
 }
 
-/// Собирает язык ответа, имя и память пользователя для системного контекста.
+fn clean_text(value: Option<&str>) -> Option<&str> {
+    value.map(str::trim).filter(|text| {
+        !text.is_empty()
+            && !text.chars().any(char::is_control)
+    })
+}
+
+fn utc_date_string() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let days = secs.div_euclid(86_400);
+    // Алгоритм Ховарда Хиннанта (civil_from_days) для форматирования YYYY-MM-DD без внешних крейтов.
+    let z = days + 719_468;
+    let era =
+        if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1_460 + doe / 36_524
+        - doe / 146_096)
+        / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = y + if m <= 2 { 1 } else { 0 };
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
+/// Собирает язык ответа, имя аккаунта, базовые сведения о сеансе и память пользователя.
 pub fn instructions(store: &Store) -> Result<String> {
     instructions_for_workspace(store, "")
 }
@@ -143,23 +173,218 @@ pub(crate) fn instructions_for_workspace(
     workspace_id: &str,
 ) -> Result<String> {
     let profile = read(store)?;
+    let cloud = super::cloud_account::state(store)?;
     let saved_memory =
         super::user_memory::context_for_workspace(
             store,
             workspace_id,
         )?;
     store.with(|db| {
-        let personal = db.get_setting("personal_instructions")?.unwrap_or_default();
-        let language = if db.get_setting("response_language")?.as_deref() == Some("en") {
+        let personal = db
+            .get_setting("personal_instructions")?
+            .unwrap_or_default();
+        let english =
+            db.get_setting("response_language")?.as_deref()
+                == Some("en");
+        let language = if english {
             "Reply in English."
         } else {
             "Отвечай по-русски."
         };
-        Ok(format!(
-            "{language}\nИмя пользователя: {}.\n{}\nСохранённая память пользователя:\n{}",
-            profile["name"].as_str().unwrap_or("Пользователь"),
-            personal,
-            saved_memory
-        ))
+
+        let local_name =
+            clean_text(profile["name"].as_str())
+                .filter(|name| *name != "Пользователь");
+        let cloud_display =
+            cloud.as_ref().and_then(|acc| {
+                clean_text(acc["display_name"].as_str())
+            });
+        let cloud_username =
+            cloud.as_ref().and_then(|acc| {
+                clean_text(acc["username"].as_str())
+            });
+        let cloud_email = cloud.as_ref().and_then(|acc| {
+            clean_text(acc["email"].as_str())
+        });
+        let cloud_subscription =
+            cloud.as_ref().and_then(|acc| {
+                clean_text(acc["subscription"].as_str())
+            });
+        let cloud_device = cloud.as_ref().and_then(|acc| {
+            clean_text(acc["device_name"].as_str())
+        });
+
+        let primary_name = local_name
+            .or(cloud_display)
+            .or(cloud_username)
+            .unwrap_or("Пользователь");
+
+        let mut details = vec![if english {
+            format!("- User name: {primary_name}")
+        } else {
+            format!("- Имя пользователя: {primary_name}")
+        }];
+        if let Some(display) = cloud_display
+            && display != primary_name
+        {
+            details.push(if english {
+                format!("- Account display name: {display}")
+            } else {
+                format!("- Имя в аккаунте: {display}")
+            });
+        }
+        if let Some(username) = cloud_username {
+            details.push(if english {
+                format!("- Account handle: @{username}")
+            } else {
+                format!("- Никнейм аккаунта: @{username}")
+            });
+        }
+        if let Some(email) = cloud_email {
+            details.push(if english {
+                format!("- Account email: {email}")
+            } else {
+                format!("- Email аккаунта: {email}")
+            });
+        }
+        if let Some(subscription) = cloud_subscription {
+            details.push(if english {
+                format!("- Subscription: {subscription}")
+            } else {
+                format!("- Подписка: {subscription}")
+            });
+        } else if cloud.is_some() {
+            details.push(if english {
+                "- Account type: cloud".into()
+            } else {
+                "- Тип профиля: облачный аккаунт".into()
+            });
+        }
+        if let Some(device) = cloud_device {
+            details.push(if english {
+                format!(
+                    "- Device: {device} ({})",
+                    std::env::consts::OS
+                )
+            } else {
+                format!(
+                    "- Устройство: {device} ({})",
+                    std::env::consts::OS
+                )
+            });
+        } else {
+            details.push(if english {
+                format!(
+                    "- Platform: {}",
+                    std::env::consts::OS
+                )
+            } else {
+                format!(
+                    "- Платформа: {}",
+                    std::env::consts::OS
+                )
+            });
+        }
+        details.push(if english {
+            format!(
+                "- Current date (UTC): {}",
+                utc_date_string()
+            )
+        } else {
+            format!(
+                "- Текущая дата (UTC): {}",
+                utc_date_string()
+            )
+        });
+
+        let mut sections = vec![
+            language.to_owned(),
+            if english {
+                format!(
+                    "User and session info:\n{}",
+                    details.join("\n")
+                )
+            } else {
+                format!(
+                    "Сведения о пользователе и сеансе:\n{}",
+                    details.join("\n")
+                )
+            },
+        ];
+        if !personal.trim().is_empty() {
+            sections.push(if english {
+                format!(
+                    "Personal instructions:\n{}",
+                    personal.trim()
+                )
+            } else {
+                format!(
+                    "Личные инструкции пользователя:\n{}",
+                    personal.trim()
+                )
+            });
+        }
+        if !saved_memory.trim().is_empty() {
+            sections.push(if english {
+                format!(
+                    "Saved user memory:\n{}",
+                    saved_memory.trim()
+                )
+            } else {
+                format!(
+                    "Сохранённая память пользователя:\n{}",
+                    saved_memory.trim()
+                )
+            });
+        }
+        Ok(sections.join("\n\n"))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn instructions_include_cloud_account_details_without_secrets()
+     {
+        let dir = tempfile::tempdir().unwrap();
+        let db = advanced_xopilot::db::Database::open(
+            dir.path().join("xopilot.db"),
+            &"00".repeat(32),
+        )
+        .unwrap();
+        let store = Store::new(db);
+        ensure_local(&store).unwrap();
+        store
+            .write(
+                super::super::cloud_account::KEY,
+                &json!({
+                    "access_token": "secret-jwt-token",
+                    "refresh_token": "secret-refresh-token",
+                    "username": "DenBroLiik",
+                    "display_name": "Денис",
+                    "email": "den@example.com",
+                    "subscription": "Zephyr Plus",
+                    "device_name": "Arch-Laptop"
+                }),
+            )
+            .unwrap();
+
+        let text =
+            instructions_for_workspace(&store, "").unwrap();
+        assert!(text.contains("Имя пользователя: Денис"));
+        assert!(
+            text.contains("Никнейм аккаунта: @DenBroLiik")
+        );
+        assert!(
+            text.contains(
+                "Email аккаунта: den@example.com"
+            )
+        );
+        assert!(text.contains("Подписка: Zephyr Plus"));
+        assert!(text.contains("Устройство: Arch-Laptop"));
+        assert!(!text.contains("secret-jwt-token"));
+        assert!(!text.contains("secret-refresh-token"));
+    }
 }

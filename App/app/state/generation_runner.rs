@@ -998,6 +998,11 @@ async fn send_follow_ups(
             (value.history_revision, db_messages, links)
         }
     };
+    if reply_series::should_skip_follow_ups(
+        &history, request_id,
+    ) {
+        return Ok(());
+    }
     let current = || {
         !token.is_cancelled()
             && (state.peek().active != Some(chat)
