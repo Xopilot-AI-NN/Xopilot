@@ -43,9 +43,12 @@ pub fn build_api_settings() -> Element {
     let mut checking = use_signal(|| false);
     let mut probe =
         use_signal(|| None::<Result<Vec<String>, String>>);
+    let mut active_config =
+        use_signal(|| None::<ApiConfig>);
     let mut loaded = use_signal(|| false);
     let mut saving = use_signal(|| false);
     let mut status = use_signal(String::new);
+    let mut form_error = use_signal(String::new);
     let mut dirty = use_signal(|| false);
     crate::app::shared::unsaved::use_unsaved(dirty);
     use_future(move || async move {
@@ -56,11 +59,11 @@ pub fn build_api_settings() -> Element {
                     api_chat::configuration(&store)
                 })
                 .await?;
-            url.set(config.url);
-            model.set(config.model);
-            key.set(config.key);
-            trust.set(config.http_private);
-            probe.set(None);
+            if !config.url.is_empty()
+                || !config.model.is_empty()
+            {
+                active_config.set(Some(config));
+            }
             loaded.set(true);
             Ok(())
         }
@@ -74,16 +77,11 @@ pub fn build_api_settings() -> Element {
     let locked = busy || !*loaded.read() || *saving.read();
     let needs_trust =
         api_chat::private_http_hint(&url.read());
-    let joined = probe
-        .read()
-        .as_ref()
-        .and_then(|probe| probe.as_ref().ok())
-        .map_or_else(String::new, |models| {
-            models.join(", ")
-        });
-    let has_values =
-        !url.read().is_empty() || !model.read().is_empty();
+    let has_values = !url.read().is_empty()
+        || !model.read().is_empty()
+        || !key.read().is_empty();
     let key_visible = *show_key.read();
+    let current_saved = active_config.read().clone();
 
     rsx! {
         section {
@@ -113,7 +111,8 @@ pub fn build_api_settings() -> Element {
                                 trust.set(false);
                                 probe.set(None);
                                 status.set(String::new());
-                                dirty.set(true);
+                                form_error.set(String::new());
+                                dirty.set(false);
                             },
                             icons::build_icon { name: "add" }
                             span { "Новое подключение" }
@@ -124,6 +123,34 @@ pub fn build_api_settings() -> Element {
                     class: "api-subtitle",
                     "Сохранённая модель появится в каталоге. У каждой модели свой ключ в зашифрованной базе; запросы идут напрямую выбранному провайдеру."
                 }
+                if let Some(saved_cfg) = current_saved {
+                    div {
+                        class: "api-active-bar",
+                        div {
+                            class: "api-active-copy",
+                            span { class: "api-active-dot" }
+                            span { "Текущая: " }
+                            strong { "{saved_cfg.model}" }
+                        }
+                        button {
+                            class: "api-load-btn",
+                            r#type: "button",
+                            disabled: locked,
+                            onclick: move |_| {
+                                url.set(saved_cfg.url.clone());
+                                model.set(saved_cfg.model.clone());
+                                key.set(saved_cfg.key.clone());
+                                trust.set(saved_cfg.http_private);
+                                show_key.set(false);
+                                probe.set(None);
+                                status.set(String::new());
+                                form_error.set(String::new());
+                                dirty.set(false);
+                            },
+                            "Загрузить в форму"
+                        }
+                    }
+                }
             }
 
             div {
@@ -133,22 +160,24 @@ pub fn build_api_settings() -> Element {
                     class: "api-presets-grid",
                     for (label, kind, endpoint) in PROVIDERS.iter().copied() {
                         button {
-                            class: if *url.read() == endpoint {
+                            class: if url.read().trim_end_matches('/') == endpoint {
                                 "api-preset-btn active"
                             } else {
                                 "api-preset-btn"
                             },
                             r#type: "button",
-                            "aria-pressed": *url.read() == endpoint,
+                            "aria-pressed": url.read().trim_end_matches('/') == endpoint,
                             disabled: locked,
                             onclick: move |_| {
                                 // Смена провайдера не переносит ему ключ от прежнего подключения.
-                                if *url.peek() != endpoint {
+                                if url.peek().trim_end_matches('/') != endpoint {
                                     key.set(String::new());
                                     trust.set(false);
                                     probe.set(None);
                                 }
                                 url.set(endpoint.into());
+                                status.set(String::new());
+                                form_error.set(String::new());
                                 dirty.set(true);
                             },
                             strong { "{label}" }
@@ -171,11 +200,12 @@ pub fn build_api_settings() -> Element {
                         disabled: locked,
                         oninput: move |e| {
                             let next = e.value();
-                            if next != *url.peek() {
-                                key.set(String::new());
+                            if !api_chat::private_http_hint(&next) {
                                 trust.set(false);
-                                probe.set(None);
                             }
+                            probe.set(None);
+                            status.set(String::new());
+                            form_error.set(String::new());
                             url.set(next);
                             dirty.set(true);
                         },
@@ -190,6 +220,8 @@ pub fn build_api_settings() -> Element {
                         disabled: locked,
                         oninput: move |e| {
                             model.set(e.value());
+                            status.set(String::new());
+                            form_error.set(String::new());
                             dirty.set(true);
                         },
                     }
@@ -207,6 +239,8 @@ pub fn build_api_settings() -> Element {
                             disabled: locked,
                             oninput: move |e| {
                                 key.set(e.value());
+                                status.set(String::new());
+                                form_error.set(String::new());
                                 dirty.set(true);
                             },
                         }
@@ -260,6 +294,8 @@ pub fn build_api_settings() -> Element {
                                 onchange: move |event| {
                                     trust.set(event.checked());
                                     probe.set(None);
+                                    status.set(String::new());
+                                    form_error.set(String::new());
                                     dirty.set(true);
                                 },
                             }
@@ -275,12 +311,42 @@ pub fn build_api_settings() -> Element {
             }
 
             match probe.read().as_ref() {
-                Some(Ok(_models)) => rsx! {
+                Some(Ok(models)) => rsx! {
                     div {
-                        class: "api-banner success",
+                        class: "api-probe-box",
                         role: "status",
-                        icons::build_icon { name: "check" }
-                        span { "Подключение работает. Модели: {joined} (совместимость чата не проверялась)" }
+                        div {
+                            class: "api-probe-header",
+                            icons::build_icon { name: "check" }
+                            if models.is_empty() {
+                                span { "Подключение работает, но сервер не вернул список моделей" }
+                            } else {
+                                span { "Подключение работает · выберите модель ({models.len()}):" }
+                            }
+                        }
+                        if !models.is_empty() {
+                            div {
+                                class: "api-probe-models",
+                                for item in models.iter().cloned() {
+                                    button {
+                                        class: if *model.read() == item {
+                                            "api-probe-chip active"
+                                        } else {
+                                            "api-probe-chip"
+                                        },
+                                        r#type: "button",
+                                        disabled: locked,
+                                        onclick: move |_| {
+                                            model.set(item.clone());
+                                            status.set(String::new());
+                                            form_error.set(String::new());
+                                            dirty.set(true);
+                                        },
+                                        "{item}"
+                                    }
+                                }
+                            }
+                        }
                     }
                 },
                 Some(Err(error)) => rsx! {
@@ -292,6 +358,15 @@ pub fn build_api_settings() -> Element {
                     }
                 },
                 None => rsx! {},
+            }
+
+            if !form_error.read().is_empty() {
+                div {
+                    class: "api-banner error",
+                    role: "alert",
+                    icons::build_icon { name: "info_outline" }
+                    span { "{form_error}" }
+                }
             }
 
             if !status.read().is_empty() {
@@ -319,6 +394,7 @@ pub fn build_api_settings() -> Element {
                         };
                         checking.set(true);
                         probe.set(None);
+                        form_error.set(String::new());
                         spawn(async move {
                             let result = services::runtime::background(
                                 async move { api_chat::check_connection(&config).await },
@@ -347,8 +423,10 @@ pub fn build_api_settings() -> Element {
                             http_private: *trust.peek(),
                         };
                         saving.set(true);
+                        form_error.set(String::new());
+                        status.set(String::new());
                         spawn(async move {
-                            let result = async {
+                            let result: anyhow::Result<()> = async {
                                 let store = state::store(state)?;
                                 let saved = services::runtime::blocking(move || {
                                     api_chat::save_configuration(&store, &config)?;
@@ -361,15 +439,21 @@ pub fn build_api_settings() -> Element {
                                     app.model_connection_changed();
                                     app.unsaved = false;
                                 }
-                                url.set(saved.url);
-                                model.set(saved.model);
-                                key.set(saved.key);
+                                let model_name = saved.model.clone();
+                                let missing_trust = api_chat::private_http_hint(&saved.url) && !saved.http_private;
+                                active_config.set(Some(saved));
                                 dirty.set(false);
-                                status.set("Настройки модели сохранены".into());
+                                status.set(if missing_trust {
+                                    format!("Модель «{model_name}» сохранена. Включите доверие HTTP для отправки запросов")
+                                } else {
+                                    format!("Модель «{model_name}» сохранена и выбрана")
+                                });
                                 Ok(())
                             }.await;
                             saving.set(false);
-                            state::report(state, result);
+                            if let Err(err) = result {
+                                form_error.set(format!("{err:#}"));
+                            }
                         });
                     },
                     icons::build_icon { name: "check" }
