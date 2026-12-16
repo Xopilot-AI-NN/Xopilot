@@ -10,14 +10,13 @@
     min-height: 32px;
     padding: 4px 8px;
     gap: 6px;
-    border: 1px solid var(--line);
+    border: 0;
     border-radius: 10px;
     background: var(--surface);
     white-space: nowrap;
 }
 
 .chat-generation-metrics > summary:hover, .chat-generation-metrics[open] > summary {
-    border-color: var(--accent);
     background: var(--selection);
 }
 

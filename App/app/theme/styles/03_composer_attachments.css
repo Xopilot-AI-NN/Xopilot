@@ -5,7 +5,6 @@
 
 .composer {
     position: relative;
-    border: 2px solid var(--outline);
     border-radius: 20px;
     background: var(--raised);
     padding: 10px 12px;
@@ -303,7 +302,7 @@
     flex-shrink: 0;
     padding: 0 10px;
     border-radius: 18px;
-    border: 1px solid var(--line);
+    border: 0;
     background: var(--selection);
     color: var(--text);
     display: inline-flex;
@@ -326,7 +325,6 @@
 
 .verification-control > .material-icons { color: var(--muted); }
 .verification-control[data-manual=true], .verification-control[aria-expanded=true] {
-    border-color: var(--accent);
     background: var(--selection);
 }
 
@@ -416,10 +414,9 @@
     display: flex;
     flex-direction: column;
     padding: 12px 10px;
-    border: 1px solid var(--edge);
     border-radius: 16px;
     background: var(--drawer);
-    /* The border and scrim provide depth without repainting a blurred edge during travel. */
+    /* The scrim provides depth without repainting a blurred edge during travel. */
     transform: translate3d(-105%, 0, 0);
     will-change: transform;
     contain: layout style paint;
