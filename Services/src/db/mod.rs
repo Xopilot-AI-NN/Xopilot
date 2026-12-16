@@ -93,6 +93,7 @@ impl Database {
         // WAL — чтение не блокируется записью (важно при среднем потоке сообщений + UI читает историю одновременно)
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "foreign_keys", true)?;
+        conn.pragma_update(None, "cache_size", -2000)?;
 
         let db = Database { conn };
         db.migrate()?;
@@ -1029,6 +1030,9 @@ impl Database {
                 let _busy: i64 = row.get(0)?;
                 let _log: i64 = row.get(1)?;
                 let _checkpointed: i64 = row.get(2)?;
+                let _ = self
+                    .conn
+                    .execute_batch("PRAGMA shrink_memory;");
                 Ok(())
             },
         )?;

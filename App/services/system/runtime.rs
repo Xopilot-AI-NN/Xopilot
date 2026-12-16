@@ -6,7 +6,23 @@ use tokio::runtime::{Builder, Runtime};
 pub fn runtime() -> &'static Runtime {
     static RUNTIME: OnceLock<Runtime> = OnceLock::new();
     RUNTIME.get_or_init(|| {
+        let cores = std::thread::available_parallelism()
+            .map(|count| count.get())
+            .unwrap_or(2);
+        let workers = if cfg!(target_os = "android") {
+            cores.clamp(2, 3)
+        } else {
+            cores.clamp(2, 4)
+        };
+        let blocking = if cfg!(target_os = "android") {
+            8
+        } else {
+            16
+        };
         Builder::new_multi_thread()
+            .worker_threads(workers)
+            .max_blocking_threads(blocking)
+            .thread_stack_size(1024 * 1024)
             .enable_all()
             .build()
             .expect("Tokio runtime")
