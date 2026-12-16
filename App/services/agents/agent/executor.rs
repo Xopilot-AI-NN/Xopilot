@@ -353,10 +353,42 @@ pub(super) async fn execute(
         }
         "save_memory" => {
             let input = string(arguments, "text")?;
-            let (category, text) = user_memory::statement(
-                input,
-            )
-            .unwrap_or(("fact", input.trim().to_owned()));
+            let requested_category = arguments
+                .get("category")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|c| {
+                    matches!(
+                        *c,
+                        "fact"
+                            | "name"
+                            | "preferences"
+                            | "work"
+                            | "goals"
+                    )
+                });
+            let (inferred_category, text) =
+                user_memory::statement(input).unwrap_or((
+                    "fact",
+                    input.trim().to_owned(),
+                ));
+            let category = requested_category
+                .unwrap_or(inferred_category);
+            let lower = text.to_lowercase();
+            ensure!(
+                ![
+                    "парол",
+                    "password",
+                    "token",
+                    "токен",
+                    "secret",
+                    "секрет",
+                    "sk-",
+                ]
+                .iter()
+                .any(|word| lower.contains(word)),
+                "Секреты и токены не сохраняются в память"
+            );
             ensure!(
                 text.chars().count() <= 1000,
                 "Факт слишком длинный"
@@ -369,7 +401,9 @@ pub(super) async fn execute(
                 category,
                 false,
             )?;
-            Ok(json!({"saved":true}))
+            Ok(
+                json!({"saved": true, "category": category, "text": text}),
+            )
         }
         "rename_chat" => {
             let raw = string(arguments, "title")?;

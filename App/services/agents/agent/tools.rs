@@ -202,9 +202,9 @@ const TOOL_CATALOG: &[(&str, &str, ToolScope, &str)] = {
         ),
         (
             "save_memory",
-            "{text}",
+            "{text,category?:name|preferences|work|goals|fact}",
             Change,
-            "Only for an explicit request to remember a fact. Save a short standalone third-person fact, not the full message or commands. Do not invent details. Always requires confirmation, even in automatic mode.",
+            "Save an enduring user fact/preference when the user asks to remember something or shares lasting profile info (name->name, style/tools->preferences, job/projects->work, long-term plans->goals, other->fact). NEVER save one-off tasks, questions, greetings, secrets/tokens, or guesses. Requires confirmation.",
         ),
         (
             "list_recent_chats",

@@ -40,6 +40,8 @@ pub mod chat_title;
 pub mod code_blocks;
 #[path = "chat/context_compaction.rs"]
 pub mod context_compaction;
+#[path = "chat/cross_chat.rs"]
+pub(crate) mod cross_chat;
 #[path = "chat/drafts.rs"]
 pub mod drafts;
 #[path = "chat/generation.rs"]

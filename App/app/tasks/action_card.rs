@@ -1,4 +1,4 @@
-// Описание: Единая карточка хода работы и мышления в ленте чата.
+// Описание: Единая карточка хода работы и мышления в ленте чата (в стиле Claude).
 use crate::{
     app::{
         chat::messages::message::markdown_html,
@@ -145,6 +145,17 @@ fn group_service_steps<'a>(
     entries
 }
 
+fn format_step_noun(step_count: usize) -> &'static str {
+    match step_count % 100 {
+        11..=14 => "шагов",
+        _ => match step_count % 10 {
+            1 => "шаг",
+            2..=4 => "шага",
+            _ => "шагов",
+        },
+    }
+}
+
 #[component]
 pub fn build_action_cards(
     request_id: i64,
@@ -201,15 +212,10 @@ pub fn build_action_cards(
         overview.push(format!("{total_seconds:.1} с"));
     }
     if step_count > 0 {
-        let noun = match step_count % 100 {
-            11..=14 => "шагов",
-            _ => match step_count % 10 {
-                1 => "шаг",
-                2..=4 => "шага",
-                _ => "шагов",
-            },
-        };
-        overview.push(format!("{step_count} {noun}"));
+        overview.push(format!(
+            "{step_count} {}",
+            format_step_noun(step_count)
+        ));
     }
     if let Some(team) = &team {
         overview.push(format!(
@@ -220,7 +226,7 @@ pub fn build_action_cards(
     let overview = overview.join(" · ");
 
     let status = if active {
-        Some(("running", "В работе"))
+        Some(("running", "Думает…"))
     } else {
         reply_status.and_then(|action| {
             match action.state.as_str() {
@@ -253,6 +259,7 @@ pub fn build_action_cards(
                 class: "chat-work-log work-disclosure",
                 summary { class: "work-log-header",
                     span { class: "work-log-symbol",
+                        "data-state": if active { "running" } else { "idle" },
                         icons::build_icon { name: "psychology_outlined" }
                     }
                     span { class: "work-log-heading",
@@ -260,6 +267,9 @@ pub fn build_action_cards(
                         if !overview.is_empty() {
                             span { class: "work-log-meta-pill", "{overview}" }
                         }
+                    }
+                    if let Some((phase, label)) = status {
+                        span { class: "work-state work-log-state", "data-state": phase, "{label}" }
                     }
                     if let Some(control) = pause_control {
                         {
@@ -303,9 +313,6 @@ pub fn build_action_cards(
                             span { "Повторить" }
                         }
                     }
-                    if let Some((phase, label)) = status {
-                        span { class: "work-state work-log-state", "data-state": phase, "{label}" }
-                    }
                     span { class: "work-caret", icons::build_icon { name: "expand_more" } }
                 }
                 div { class: "work-log-panel work-reveal",
@@ -313,29 +320,27 @@ pub fn build_action_cards(
                         super::team_card::build_team_card { team }
                     }
                     if has_timeline {
-                        ol { class: "work-timeline",
+                        div { class: "claude-work-flow",
                             for (index, action) in summaries.into_iter().enumerate() {
                                 if let Some(text) = model_summary(action) {
-                                    li {
+                                    div {
                                         key: "summary-{index}-{action.id}",
-                                        class: "work-timeline-item",
+                                        class: "claude-flow-item",
                                         "data-state": action.state.clone(),
-                                        span { class: "work-timeline-dot", "data-state": action.state.clone() }
                                         ReasoningCard {
                                             text: text.to_owned(),
                                             phase: action.state.clone(),
-                                            label: if action.state == "running" { "Поступает" } else { action.status_label() },
+                                            seconds: action.seconds,
                                         }
                                     }
                                 }
                             }
                             for (group, entries) in groups {
                                 for (index, action) in entries.into_iter().enumerate() {
-                                    li {
+                                    div {
                                         key: "tool-{group.label()}-{index}-{action.id}",
-                                        class: "work-timeline-item",
+                                        class: "claude-flow-item",
                                         "data-state": action.state.clone(),
-                                        span { class: "work-timeline-dot", "data-state": action.state.clone() }
                                         ToolCard {
                                             action: action.clone(),
                                             group_label: group.label(),
@@ -346,20 +351,18 @@ pub fn build_action_cards(
                             for (index, entry) in grouped_service_steps.into_iter().enumerate() {
                                 match entry {
                                     ServiceTimelineEntry::Single(action) => rsx! {
-                                        li {
+                                        div {
                                             key: "service-{index}-{action.id}",
-                                            class: "work-timeline-item work-timeline-item-service",
+                                            class: "claude-flow-item claude-flow-service",
                                             "data-state": action.state.clone(),
-                                            span { class: "work-timeline-dot", "data-state": action.state.clone() }
                                             ServiceStep { action: action.clone() }
                                         }
                                     },
                                     ServiceTimelineEntry::ModelSummaryGroup { count, seconds } => rsx! {
-                                        li {
+                                        div {
                                             key: "service-model-group-{index}",
-                                            class: "work-timeline-item work-timeline-item-service",
+                                            class: "claude-flow-item claude-flow-service",
                                             "data-state": "completed",
-                                            span { class: "work-timeline-dot", "data-state": "completed" }
                                             div {
                                                 class: "work-service-step",
                                                 "data-tool": task_history::MODEL_STEP,
@@ -397,19 +400,29 @@ pub fn build_action_cards(
 fn ReasoningCard(
     text: String,
     phase: String,
-    label: &'static str,
+    seconds: f64,
 ) -> Element {
+    let thought_label = if phase == "running" {
+        if seconds > 0.05 {
+            format!("Думает · {seconds:.1} с")
+        } else {
+            "Думает…".to_owned()
+        }
+    } else if seconds > 0.05 {
+        format!("Думал {seconds:.1} с")
+    } else {
+        "Мышление".to_owned()
+    };
     rsx! {
-        details {
-            class: "reasoning-trace work-disclosure",
+        div {
+            class: "claude-thought-box",
             "data-state": phase.clone(),
-            summary { class: "work-entry-header",
-                strong { "Мышление · Сводка мышления" }
-                span { class: "work-timeline-status", "data-state": phase, "{label}" }
-                span { class: "work-caret", icons::build_icon { name: "expand_more" } }
+            div { class: "claude-thought-meta",
+                span { class: "claude-thought-dot", "data-state": phase }
+                span { "{thought_label}" }
             }
             div {
-                class: "work-reasoning-body markdown work-reveal",
+                class: "work-reasoning-body markdown",
                 dangerous_inner_html: markdown_html(&text),
             }
         }
@@ -478,7 +491,15 @@ fn ToolCard(
         | "update_canvas" => "edit_note",
         "search_project" | "search_web"
         | "search_chats" | "search_memory" => "search",
+        "save_memory" => "bookmark_add",
         _ => "construction",
+    };
+    let display_title = match action.tool.as_str() {
+        "search_memory" => "Память извлечена",
+        "save_memory" => "Память обновлена",
+        "search_chats" => "Поиск по чатам",
+        "list_recent_chats" => "Список прошлых чатов",
+        _ => task_history::title(&action.tool),
     };
     rsx! {
         div { class: "agent-action-row",
@@ -489,7 +510,7 @@ fn ToolCard(
                 summary { class: "work-entry-header",
                     span { class: "work-entry-icon", icons::build_icon { name: icon } }
                     span { class: "action-heading",
-                        strong { {task_history::title(&action.tool)} }
+                        strong { "{display_title}" }
                         if can_open && let Some(path) = file.clone() {
                             button { class: "work-tool-target work-file-link", r#type: "button", title: "Открыть {path} в редакторе проекта",
                                 onclick: move |event| {

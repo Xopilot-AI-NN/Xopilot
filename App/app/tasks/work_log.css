@@ -1,23 +1,30 @@
 .chat-work-activity {
     --work-indent: 24px;
-    --work-radius: 14px;
+    --work-radius: 12px;
     min-inline-size: 0;
     inline-size: min(100%, 42rem);
     color: var(--text);
     font-size: 13px;
 }
 
+/* Минималистичный заголовок в стиле Claude: без тяжёлой рамки в свёрнутом виде */
 .chat-work-log {
-    border: 1px solid var(--line);
+    border: 1px solid transparent;
     border-radius: var(--work-radius);
-    background: color-mix(in srgb, var(--raised) 72%, var(--surface));
+    background: transparent;
     overflow: hidden;
+    transition: border-color .16s ease, background-color .16s ease;
+}
+
+.chat-work-log[open] {
+    border-color: var(--line);
+    background: color-mix(in srgb, var(--raised) 55%, var(--surface));
 }
 
 .work-disclosure > summary {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 8px;
     min-width: 0;
     list-style: none;
     cursor: pointer;
@@ -30,20 +37,24 @@
 }
 
 .work-log-header {
-    min-block-size: 46px;
-    padding: 8px 12px;
+    min-block-size: 36px;
+    padding: 4px 10px 4px 4px;
     border-radius: var(--work-radius);
     background: transparent;
+    color: var(--muted);
 }
 
 .chat-work-log[open] > .work-log-header {
+    padding: 8px 12px;
     border-end-start-radius: 0;
     border-end-end-radius: 0;
     border-block-end: 1px solid var(--line);
+    color: var(--text);
 }
 
 .work-log-header:hover {
-    background: color-mix(in srgb, var(--raised) 85%, transparent);
+    color: var(--text);
+    background: color-mix(in srgb, var(--raised) 65%, transparent);
 }
 
 .work-log-heading {
@@ -56,26 +67,28 @@
 }
 
 .action-heading {
-    display: grid;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
     flex: 1;
     min-inline-size: 0;
-    gap: 1px;
+    gap: 4px 8px;
 }
 
 .work-log-heading strong {
-    font-size: .9rem;
-    font-weight: 650;
+    font-size: .86rem;
+    font-weight: 550;
     white-space: nowrap;
 }
 
 .work-log-meta-pill {
     display: inline-flex;
     align-items: center;
-    padding: 2px 8px;
+    padding: 1px 7px;
     border-radius: 999px;
     background: color-mix(in srgb, var(--surface) 78%, var(--line));
     color: var(--muted);
-    font-size: .73rem;
+    font-size: .72rem;
     line-height: 1.35;
     font-variant-numeric: tabular-nums;
 }
@@ -84,23 +97,27 @@
 .work-entry-icon {
     position: relative;
     display: grid;
-    flex: 0 0 28px;
-    block-size: 28px;
+    flex: 0 0 24px;
+    block-size: 24px;
     place-items: center;
-    border-radius: 8px;
-    background: color-mix(in srgb, var(--selection) 65%, var(--surface));
+    border-radius: 7px;
+    background: transparent;
+    color: var(--muted);
+}
+
+.work-log-symbol[data-state=running] {
     color: var(--accent);
 }
 
 .work-entry-icon {
-    flex: 0 0 24px;
-    block-size: 24px;
-    background: var(--surface);
+    flex: 0 0 22px;
+    block-size: 22px;
+    background: color-mix(in srgb, var(--surface) 80%, var(--line));
     color: var(--muted);
 }
 
-.chat-work-log .material-icons { font-size: 16px; }
-.work-log-symbol .material-icons { font-size: 17px; }
+.chat-work-log .material-icons { font-size: 15px; }
+.work-log-symbol .material-icons { font-size: 16px; }
 .work-caret { display: grid; place-items: center; color: var(--muted); }
 .work-disclosure[open] > summary > .work-caret { transform: rotate(180deg); }
 
@@ -109,13 +126,13 @@
     align-items: center;
     gap: 5px;
     flex-shrink: 0;
-    padding: 4px 10px;
+    padding: 3px 9px;
     border: 1px solid var(--line);
     border-radius: 999px;
     background: var(--surface);
     color: var(--text);
     font: inherit;
-    font-size: .74rem;
+    font-size: .73rem;
     font-weight: 500;
     line-height: 1.2;
     cursor: pointer;
@@ -134,7 +151,7 @@
 .work-log-panel {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    gap: 10px;
+    gap: 8px;
     padding: 10px 12px 12px;
 }
 
@@ -156,53 +173,45 @@
     background: var(--surface);
 }
 
-.work-timeline {
-    position: relative;
+/* Поток шагов и мыслей в стиле Claude */
+.claude-work-flow {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    gap: 6px;
-    list-style: none;
-    margin: 0;
-    padding: 0;
+    gap: 8px;
 }
 
-.work-timeline::before {
-    content: "";
-    position: absolute;
-    inset-block: 12px;
-    inset-inline-start: 6px;
-    inline-size: 1px;
-    background: var(--line);
-}
-
-.work-timeline-item {
-    position: relative;
+.claude-flow-item {
     min-inline-size: 0;
-    padding-inline-start: 20px;
 }
 
-.work-timeline-dot {
-    position: absolute;
-    inset-inline-start: 3px;
-    inset-block-start: 11px;
-    inline-size: 7px;
-    block-size: 7px;
+.claude-thought-box {
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--surface) 88%, var(--raised));
+    padding: 8px 12px 10px;
+}
+
+.claude-thought-meta {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    margin-block-end: 6px;
+    color: var(--muted);
+    font-size: .75rem;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+}
+
+.claude-thought-dot {
+    inline-size: 6px;
+    block-size: 6px;
     border-radius: 50%;
     background: var(--muted);
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--raised) 72%, var(--surface));
 }
 
-.work-timeline-dot[data-state=completed] {
+.claude-thought-dot[data-state=running],
+.claude-thought-dot[data-state=completed] {
     background: var(--accent);
-}
-
-.work-timeline-dot[data-state=running] {
-    background: var(--accent);
-}
-
-.work-timeline-dot[data-state=failed],
-.work-timeline-dot[data-state=interrupted] {
-    background: color-mix(in srgb, #ef6c6c 75%, var(--text));
 }
 
 .work-entry-header {
@@ -211,8 +220,7 @@
     border-radius: 8px;
 }
 
-.work-entry-header strong { font-size: .83rem; font-weight: 550; }
-.work-entry-header > strong { flex: 1; }
+.work-entry-header strong { font-size: .82rem; font-weight: 550; }
 .action-heading small {
     overflow: hidden;
     text-overflow: ellipsis;
@@ -220,24 +228,31 @@
     color: var(--muted);
     font-size: .73rem;
 }
-.work-tool-target { font-family: ui-monospace, monospace; }
+.work-tool-target {
+    font-family: ui-monospace, monospace;
+    padding: 1px 6px;
+    border-radius: 6px;
+    background: color-mix(in srgb, var(--surface) 75%, var(--line));
+}
 
-.reasoning-trace {
-    border-radius: 8px;
+.agent-action {
+    border: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
+    border-radius: 9px;
+    background: color-mix(in srgb, var(--surface) 82%, transparent);
 }
 
 .agent-action[open],
 .work-entry-header:hover {
-    background: color-mix(in srgb, var(--selection) 45%, transparent);
+    background: color-mix(in srgb, var(--selection) 40%, transparent);
 }
 
 .work-state {
     flex-shrink: 0;
-    padding: 3px 9px;
+    padding: 2px 8px;
     border-radius: 999px;
     background: var(--surface);
     color: var(--muted);
-    font-size: .72rem;
+    font-size: .71rem;
     font-weight: 500;
     line-height: 1.3;
 }
@@ -270,7 +285,7 @@
 
 .work-timeline-status {
     flex-shrink: 0;
-    font-size: .76rem;
+    font-size: .74rem;
     font-weight: 500;
     color: var(--muted);
 }
@@ -292,12 +307,14 @@
     max-block-size: 16rem;
     overflow: auto;
     overscroll-behavior: contain;
-    padding: 4px 10px 10px;
-    line-height: 1.58;
+    padding: 0;
+    color: color-mix(in srgb, var(--text) 86%, var(--muted));
+    font-size: .82rem;
+    line-height: 1.56;
     overflow-wrap: anywhere;
 }
 .work-reasoning-body :is(h1, h2, h3, h4, h5, h6) {
-    font-size: .87rem;
+    font-size: .86rem;
     line-height: 1.4;
 }
 .work-reasoning-body > :first-child { margin-block-start: 0; }
@@ -358,13 +375,13 @@
     align-items: center;
     gap: 5px;
     flex-shrink: 0;
-    padding: 4px 10px;
+    padding: 3px 9px;
     border: 1px solid var(--line);
     border-radius: 999px;
-    background: var(--surface);
-    color: var(--text);
+    background: transparent;
+    color: var(--muted);
     font: inherit;
-    font-size: .74rem;
+    font-size: .72rem;
     font-weight: 500;
     line-height: 1.2;
     cursor: pointer;
@@ -372,6 +389,7 @@
 
 .work-retry-button:hover:not(:disabled) {
     border-color: var(--accent);
+    color: var(--text);
     background: var(--selection);
 }
 
@@ -397,8 +415,9 @@
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: baseline;
     gap: 3px 10px;
-    padding: 4px 8px;
+    padding: 5px 9px;
     border-radius: 8px;
+    background: color-mix(in srgb, var(--surface) 60%, transparent);
 }
 
 .work-service-meta {
@@ -410,7 +429,7 @@
 
 .work-service-meta small {
     color: var(--muted);
-    font-size: .74rem;
+    font-size: .73rem;
 }
 
 .work-service-step p {
@@ -424,7 +443,7 @@
 }
 .work-service-title {
     color: var(--text);
-    font-size: .83rem;
+    font-size: .81rem;
 }
 
 .agent-mode-badge {
@@ -444,10 +463,10 @@
 
 @media (prefers-reduced-motion: no-preference) {
     .work-caret { transition: transform var(--motion-quick) var(--motion-out); }
-    .work-disclosure > summary { transition: background-color var(--motion-quick) ease; }
+    .work-disclosure > summary { transition: background-color var(--motion-quick) ease, color var(--motion-quick) ease; }
     .work-disclosure[open] > .work-reveal { animation: fade-in var(--motion-quick) ease-out; }
     .work-state[data-state=running]::before,
-    .work-timeline-dot[data-state=running] { animation: work-live 1.5s ease-in-out infinite alternate; }
+    .claude-thought-dot[data-state=running] { animation: work-live 1.5s ease-in-out infinite alternate; }
     @keyframes work-live { from { opacity: .4; } to { opacity: 1; } }
 
     @supports selector(details::details-content) {
@@ -458,5 +477,4 @@
         .work-disclosure[open]::details-content { opacity: 1; }
         .work-disclosure[open] > .work-reveal { animation: none; }
     }
-
 }

@@ -220,9 +220,9 @@ pub(crate) fn instructions_for_workspace(
             .unwrap_or("Пользователь");
 
         let mut details = vec![if english {
-            format!("- User name: {primary_name}")
+            format!("- You are Xopilot (AI assistant). The user talking to you is: {primary_name}")
         } else {
-            format!("- Имя пользователя: {primary_name}")
+            format!("- Ты Xopilot (ИИ-ассистент). Собеседника (пользователя, с которым ты общаешься) зовут: {primary_name}")
         }];
         if let Some(display) = cloud_display
             && display != primary_name
@@ -373,7 +373,7 @@ mod tests {
 
         let text =
             instructions_for_workspace(&store, "").unwrap();
-        assert!(text.contains("Имя пользователя: Денис"));
+        assert!(text.contains("зовут: Денис"));
         assert!(
             text.contains("Никнейм аккаунта: @DenBroLiik")
         );

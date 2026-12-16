@@ -368,7 +368,14 @@ async fn send_one(
         let worker_store = store.clone();
         let worker_workspace = workspace.clone();
         let messages = services::runtime::blocking(move || {
-            let instructions = format!("{}\n{}", services::profile::instructions_for_workspace(&worker_store, &worker_workspace.id)?, worker_workspace.instructions);
+            let mut instructions = format!("{}\n{}", services::profile::instructions_for_workspace(&worker_store, &worker_workspace.id)?, worker_workspace.instructions);
+            let user_query = history.last().map(|m| m.content.as_str()).unwrap_or_default();
+            if let Ok(cross_chat) = services::cross_chat::context_for_request(&worker_store, id, user_query)
+                && !cross_chat.text.is_empty()
+            {
+                instructions.push_str("\n\nКонтекст из других чатов пользователя (используй, если относится к вопросу):\n");
+                instructions.push_str(&cross_chat.text);
+            }
             let mut messages = services::api_chat::build_messages(&history, &instructions);
             let code_context = services::code_blocks::model_context(&worker_store, id, &history)?;
             services::code_blocks::attach_model_context(&mut messages, &code_context);

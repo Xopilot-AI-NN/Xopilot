@@ -131,6 +131,24 @@ pub fn remove(
 
 /// Преобразует явное утверждение в самостоятельный факт без домысливания.
 /// Сохраняем исходное значение имени или предпочтения, меняя только точку зрения.
+fn is_transient_or_command(lower: &str) -> bool {
+    [
+        "сейчас",
+        "сегодня",
+        "в этом файле",
+        "в этом чате",
+        "помоги",
+        "сделай",
+        "исправь",
+        "напиши",
+        "переведи",
+        "запусти",
+        "удали",
+    ]
+    .iter()
+    .any(|word| lower.contains(word))
+}
+
 pub(crate) fn statement(
     text: &str,
 ) -> Option<(&'static str, String)> {
@@ -149,17 +167,64 @@ pub(crate) fn statement(
         }
     }
     let lower = text.to_lowercase();
+    if is_transient_or_command(&lower) {
+        return None;
+    }
     for (prefix, category, description) in [
         ("меня зовут ", "name", "Пользователя зовут"),
+        ("моё имя ", "name", "Пользователя зовут"),
+        ("мое имя ", "name", "Пользователя зовут"),
+        ("называй меня ", "name", "Пользователя зовут"),
+        ("зови меня ", "name", "Пользователя зовут"),
         ("my name is ", "name", "The user's name is"),
+        ("call me ", "name", "The user's name is"),
         (
             "я предпочитаю ",
             "preferences",
             "Пользователь предпочитает",
         ),
+        (
+            "мне нравится ",
+            "preferences",
+            "Пользователю нравится",
+        ),
+        ("я люблю ", "preferences", "Пользователь любит"),
+        (
+            "я использую ",
+            "preferences",
+            "Пользователь использует",
+        ),
+        (
+            "отвечай мне ",
+            "preferences",
+            "Пользователь просит отвечать",
+        ),
         ("i prefer ", "preferences", "The user prefers"),
+        ("i like ", "preferences", "The user likes"),
         ("я работаю ", "work", "Пользователь работает"),
+        ("я занимаюсь ", "work", "Пользователь занимается"),
+        ("мой проект ", "work", "Проект пользователя —"),
+        (
+            "я делаю проект ",
+            "work",
+            "Пользователь делает проект",
+        ),
+        ("я пишу на ", "work", "Пользователь пишет на"),
+        (
+            "я программирую на ",
+            "work",
+            "Пользователь программирует на",
+        ),
+        ("i work ", "work", "The user works"),
+        ("my project ", "work", "User's project:"),
         ("моя цель ", "goals", "Цель пользователя —"),
+        (
+            "я хочу научиться ",
+            "goals",
+            "Цель пользователя — научиться",
+        ),
+        ("я планирую ", "goals", "Пользователь планирует"),
+        ("my goal ", "goals", "User's goal:"),
     ] {
         if lower.starts_with(prefix) {
             let value = text
@@ -324,9 +389,24 @@ pub(crate) fn context_for_workspace(
             }
             _ => false,
         })
-        .filter_map(|item| item["text"].as_str())
+        .filter_map(|item| {
+            let text = item["text"].as_str()?;
+            let label = match item["category"].as_str() {
+                Some("name") => Some("Имя"),
+                Some("preferences") => Some("Предпочтения"),
+                Some("work") => Some("Работа и проекты"),
+                Some("goals") => Some("Цели"),
+                Some("fact") => Some("Факт"),
+                _ => None,
+            };
+            Some(match label {
+                Some(label) => {
+                    format!("- [{label}] {text}\n")
+                }
+                None => format!("- {text}\n"),
+            })
+        })
         .take(50)
-        .map(|text| format!("- {text}\n"))
         .collect::<String>()
         .chars()
         .take(6000)
