@@ -4,7 +4,7 @@
     --motion-quick: 150ms;
     --motion-surface: 190ms;
     --motion-drawer: 220ms;
-    --motion-out: cubic-bezier(.22, .61, .36, 1);
+    --motion-out: cubic-bezier(.22, .85, .36, 1);
 }
 
 * {

@@ -62,10 +62,10 @@ function installDrawerSwipe(onOpen, onEdgeChange, onClose) {
         const targetOpacity = mode === 'open' ? '1' : '0';
         layer.style.visibility = 'visible';
         layer.style.transition = '';
-        drawer.style.transition = 'transform 220ms cubic-bezier(.22, 1, .36, 1)';
+        drawer.style.transition = '';
         drawer.style.transform = `translate3d(${targetX}, 0, 0)`;
         if (scrim) {
-            scrim.style.transition = 'opacity 220ms cubic-bezier(.22, 1, .36, 1)';
+            scrim.style.transition = '';
             scrim.style.opacity = targetOpacity;
         }
         if (commitTimer) clearTimeout(commitTimer);

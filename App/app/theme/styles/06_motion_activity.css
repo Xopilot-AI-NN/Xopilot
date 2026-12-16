@@ -24,7 +24,7 @@
 @keyframes surface-enter {
     from {
         opacity: 0;
-        transform: translate3d(0, var(--motion-offset, 6px), 0);
+        transform: translate3d(0, var(--motion-offset, 5px), 0) scale(var(--motion-scale, 1));
     }
     to {
         opacity: 1;
@@ -37,7 +37,6 @@
 }
 
 .floating-menu[data-positioned] {
-    --motion-offset: 4px;
     visibility: visible;
 }
 
@@ -106,7 +105,7 @@
 
 @media (prefers-reduced-motion: no-preference) {
     .reply-ink-enter {
-        --ink-duration: 440ms;
+        --ink-duration: 320ms;
         --ink-ease: cubic-bezier(.16, .76, .27, 1);
         animation: reply-ink-settle var(--ink-duration) var(--ink-ease);
     }
@@ -120,7 +119,7 @@
     }
 
     @keyframes reply-ink-settle {
-        from { opacity: .58; transform: translate3d(0, 3px, 0); }
+        from { opacity: .72; transform: translate3d(0, 2px, 0); }
         to { opacity: 1; transform: translate3d(0, 0, 0); }
     }
 
@@ -226,7 +225,7 @@
     }
 
     .reply-ink-sparks-entry .reply-ink-spark {
-        animation: reply-ink-burst 620ms ease-out var(--spark-delay, 0ms);
+        animation: reply-ink-burst 500ms ease-out var(--spark-delay, 0ms);
     }
 
     .reply-ink-sparks-entry .reply-ink-spark:nth-child(1) { --spark-x: -20px; --spark-y: -12px; --spark-size: 5px; }
@@ -472,7 +471,7 @@
     }
 
     to {
-        transform: translateX(390%)
+        transform: translateX(286%)
     }
 }
 
@@ -524,46 +523,13 @@
     overflow-anchor: none;
 }
 
+.composer:focus-within {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent);
+}
+
 /* Живые, плавные и тактильные анимации интерфейса. */
 @media (prefers-reduced-motion: no-preference) {
-    @keyframes backdrop-fade-in {
-        from { opacity: 0; }
-        to { opacity: 1; }
-    }
-
-    @keyframes dialog-spring-in {
-        0% {
-            opacity: 0;
-            transform: translate3d(0, 16px, 0) scale(.955);
-        }
-        100% {
-            opacity: 1;
-            transform: translate3d(0, 0, 0) scale(1);
-        }
-    }
-
-    @keyframes popup-pop-in {
-        0% {
-            opacity: 0;
-            transform: translate3d(0, -6px, 0) scale(.94);
-        }
-        100% {
-            opacity: 1;
-            transform: translate3d(0, 0, 0) scale(1);
-        }
-    }
-
-    @keyframes popup-up-in {
-        0% {
-            opacity: 0;
-            transform: translate3d(0, 6px, 0) scale(.94);
-        }
-        100% {
-            opacity: 1;
-            transform: translate3d(0, 0, 0) scale(1);
-        }
-    }
-
     @keyframes chip-pop-in {
         0% {
             opacity: 0;
@@ -572,17 +538,6 @@
         100% {
             opacity: 1;
             transform: scale(1);
-        }
-    }
-
-    @keyframes message-rise-in {
-        0% {
-            opacity: 0;
-            transform: translate3d(0, 12px, 0) scale(.985);
-        }
-        100% {
-            opacity: 1;
-            transform: translate3d(0, 0, 0) scale(1);
         }
     }
 
@@ -595,38 +550,36 @@
         }
     }
 
-    .modal-backdrop {
-        animation: backdrop-fade-in 190ms cubic-bezier(.22, 1, .36, 1);
-    }
-
     .dialog,
     .confirmation {
-        animation: dialog-spring-in 250ms cubic-bezier(.22, 1, .36, 1);
+        --motion-offset: 10px;
+        --motion-scale: .985;
+        animation: surface-enter var(--motion-surface) var(--motion-out);
     }
 
     .floating-menu[data-positioned],
-    .header-popup {
+    .header-popup,
+    .prompt-mentions,
+    .message-popup {
+        --motion-offset: -4px;
+        --motion-scale: .98;
         transform-origin: top right;
-        animation: popup-pop-in 180ms cubic-bezier(.22, 1, .36, 1);
+        animation: surface-enter var(--motion-quick) var(--motion-out);
     }
 
-    .floating-menu[data-positioned][data-placement="top"] {
-        transform-origin: bottom left;
-        animation: popup-up-in 180ms cubic-bezier(.22, 1, .36, 1);
-    }
-
-    .floating-menu[data-positioned][data-placement="bottom"] {
+    .floating-menu[data-positioned] {
         transform-origin: top left;
+    }
+
+    .floating-menu[data-positioned][data-placement="top"],
+    .prompt-mentions,
+    .message-popup {
+        --motion-offset: 4px;
+        transform-origin: bottom left;
     }
 
     .prompt-mentions {
         transform-origin: bottom center;
-        animation: popup-up-in 170ms cubic-bezier(.22, 1, .36, 1);
-    }
-
-    .message-popup {
-        transform-origin: bottom left;
-        animation: popup-up-in 170ms cubic-bezier(.22, 1, .36, 1);
     }
 
     .user .message-popup {
@@ -640,12 +593,9 @@
         animation: surface-enter var(--motion-quick) var(--motion-out);
     }
 
-    .composer .attachment {
-        animation: chip-pop-in 170ms cubic-bezier(.22, 1, .36, 1);
-    }
-
+    .composer .attachment,
     .chat-scroll-down {
-        animation: chip-pop-in 180ms cubic-bezier(.22, 1, .36, 1);
+        animation: chip-pop-in var(--motion-quick) var(--motion-out);
     }
 
     /* Оповещение вне дока уже использует transform для центрирования. */
@@ -653,38 +603,26 @@
         animation: fade-in var(--motion-quick) var(--motion-out);
     }
 
-    .message-turn {
-        animation: message-rise-in 250ms cubic-bezier(.22, 1, .36, 1);
+    /* Лента идёт снизу вверх. История остаётся на месте при загрузке чата. */
+    .messages > .message-turn:first-child {
+        animation: surface-enter var(--motion-surface) var(--motion-out);
     }
 
     .empty > .material-icons {
-        animation: empty-hero-float 3.6s ease-in-out infinite;
+        animation: empty-hero-float 3.6s ease-in-out 2;
     }
 
     .empty h1,
     .empty p {
-        animation: message-rise-in 300ms cubic-bezier(.22, 1, .36, 1) backwards;
+        animation: surface-enter var(--motion-surface) var(--motion-out) backwards;
     }
 
     .empty p {
-        animation-delay: 55ms;
-    }
-
-    .drawer {
-        transition: transform 250ms cubic-bezier(.22, 1, .36, 1);
-    }
-
-    .drawer-scrim {
-        transition: opacity 240ms cubic-bezier(.22, 1, .36, 1);
+        animation-delay: 45ms;
     }
 
     .composer {
-        transition: border-color 180ms ease, box-shadow 220ms cubic-bezier(.22, 1, .36, 1), background-color 180ms ease;
-    }
-
-    .composer:focus-within {
-        border-color: var(--accent);
-        box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent);
+        transition: border-color 180ms ease, box-shadow var(--motion-surface) var(--motion-out), background-color 180ms ease;
     }
 
     :is(
@@ -700,7 +638,7 @@
         .api-load-btn
     ) {
         transition:
-            transform 180ms cubic-bezier(.22, 1, .36, 1),
+            scale var(--motion-quick) var(--motion-out),
             background-color 160ms ease,
             border-color 160ms ease,
             color 160ms ease,
@@ -720,9 +658,9 @@
         .api-reset-btn,
         .api-load-btn
     ):not(:disabled):active {
-        transform: scale(.95);
+        scale: .96;
         opacity: .88;
-        transition-duration: 75ms;
+        transition-duration: var(--motion-press);
     }
 
     :is(
@@ -735,7 +673,7 @@
         .chat-list-row
     ) {
         transition:
-            transform 190ms cubic-bezier(.22, 1, .36, 1),
+            scale var(--motion-quick) var(--motion-out),
             background-color 160ms ease,
             border-color 160ms ease,
             opacity 150ms ease;
@@ -750,14 +688,14 @@
         .model-card,
         .chat-list-row
     ):not(:disabled):active {
-        transform: scale(.985);
+        scale: .99;
         opacity: .9;
-        transition-duration: 75ms;
+        transition-duration: var(--motion-press);
     }
 
     .api-card,
     .settings-navigation-row,
     .model-card {
-        animation: surface-enter 220ms cubic-bezier(.22, 1, .36, 1);
+        animation: surface-enter var(--motion-surface) var(--motion-out);
     }
 }

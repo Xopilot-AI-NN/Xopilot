@@ -76,8 +76,9 @@ function mountPet(layer) {
     if (!layer) return;
     const button = layer.querySelector('button');
     const sprite = button.firstElementChild;
-    const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const motion = createPetMotion(reduced);
+    const preference = matchMedia('(prefers-reduced-motion: reduce)');
+    let reduced = preference.matches;
+    const motion = createPetMotion(false);
     const { pet } = motion;
     const { columns, width, height, walk, idle, sleep } = JSON.parse(layer.dataset.atlas);
     const states = { walk, idle, sleep };
@@ -136,6 +137,11 @@ function mountPet(layer) {
     layer.addEventListener('pet-sleep', () => { motion.rest(true); paint(); }, { signal: events.signal });
     layer.addEventListener('pet-wake', () => { motion.rest(false); paint(); }, { signal: events.signal });
     let previous = performance.now();
+    preference.addEventListener('change', () => {
+        reduced = preference.matches;
+        previous = performance.now();
+        paint();
+    }, { signal: events.signal });
     fit();
     function frame(now) {
         if (!layer.isConnected) {
@@ -144,8 +150,8 @@ function mountPet(layer) {
             events.abort();
             return;
         }
-        if (!layer.hidden && !document.hidden) {
-            motion.advance(Math.min(now - previous, 1000));
+        if (!reduced && !layer.hidden && !document.hidden && layer.style.visibility !== 'hidden') {
+            motion.advance(Math.max(0, Math.min(now - previous, 1000)));
             paint();
         }
         previous = now;
