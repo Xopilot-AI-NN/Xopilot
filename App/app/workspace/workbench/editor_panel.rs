@@ -132,7 +132,7 @@ fn EditorTab(
                     dropped.place_tab(&source, &target);
                 }
             } },
-            button { class: "workbench-tab-name", r#type: "button", title: "{path}{marker}",
+            button { class: "workbench-tab-name", r#type: "button", title: format!("{path}{marker}"),
                 "aria-label": if dirty { format!("{path}, не сохранён") } else { path.clone() },
                 "aria-current": active.to_string(),
                 draggable: "true",
@@ -141,11 +141,11 @@ fn EditorTab(
                 onclick: { let path = path.clone(); move |_| activate.activate(path.clone(), false) },
                 "{name}{marker}"
             }
-            button { r#type: "button", title: "Сдвинуть влево", "aria-label": "Сдвинуть {path} влево",
+            button { r#type: "button", title: "Сдвинуть влево", "aria-label": format!("Сдвинуть {path} влево"),
                 disabled: !can_left, onclick: { let path = path.clone(); move |_| left.reorder(&path, -1) }, "←" }
-            button { r#type: "button", title: "Сдвинуть вправо", "aria-label": "Сдвинуть {path} вправо",
+            button { r#type: "button", title: "Сдвинуть вправо", "aria-label": format!("Сдвинуть {path} вправо"),
                 disabled: !can_right, onclick: { let path = path.clone(); move |_| right.reorder(&path, 1) }, "→" }
-            button { r#type: "button", title: "Закрыть", "aria-label": "Закрыть {path}",
+            button { r#type: "button", title: "Закрыть", "aria-label": format!("Закрыть {path}"),
                 disabled: locked, onclick: move |_| close.discard_action(Confirm::Close(path.clone())), "×" }
         }
     }

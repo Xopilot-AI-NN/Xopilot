@@ -937,7 +937,7 @@ mod platform {
                 .ftCreationTime
                 .dwHighDateTime,
             creation_low: info.ftCreationTime.dwLowDateTime,
-            is_disk_file: file_type == FILE_TYPE_DISK.0,
+            is_disk_file: file_type == FILE_TYPE_DISK,
         })
     }
 

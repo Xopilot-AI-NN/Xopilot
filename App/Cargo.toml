@@ -21,7 +21,6 @@ desktop = [
     "dep:flate2",
     "dep:gtk",
     "dep:webkit2gtk",
-    "dep:windows",
     "dep:webview2-com",
     "dep:tracing-subscriber",
 ]
@@ -75,7 +74,7 @@ webkit2gtk = { version = "2.0.1", features = ["v2_8"], optional = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 webview2-com = { version = "0.38.2", optional = true }
-windows = { version = "0.61.3", optional = true, features = [
+windows = { version = "0.61.3", features = [
     "Win32_Foundation",
     "Win32_Security",
     "Win32_Security_Authorization",
