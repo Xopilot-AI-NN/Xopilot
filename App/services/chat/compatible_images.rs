@@ -11,6 +11,7 @@ use std::{
 };
 use tokio_util::sync::CancellationToken;
 
+#[cfg_attr(not(test), allow(dead_code))]
 const KEY: &str = "explicit_images_api_v1";
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -95,6 +96,7 @@ impl CompatibleConfig {
     }
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn active(
     store: &Store,
 ) -> Result<Option<CompatibleConfig>> {
@@ -104,6 +106,7 @@ pub(crate) fn active(
         .transpose()
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn activate(
     store: &Store,
     config: CompatibleConfig,
@@ -111,6 +114,7 @@ pub(crate) fn activate(
     store.write(KEY, &Some(config.checked()?))
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn disable(store: &Store) -> Result<()> {
     store.write(KEY, &None::<CompatibleConfig>)
 }

@@ -227,13 +227,21 @@ fn vision_return_and_generation_are_distinct() {
         "https://api.openai.com/v1?x=y",
         "http://localhost:3000/v1",
     ] {
+        assert!(!is_official_openai(url));
         assert!(
-            !capabilities(url, "gpt-image-1").generation
+            capabilities(url, "gpt-image-1").generation
         );
     }
     assert!(
-        !capabilities(OPENAI_API, "gpt-image-unrecognized")
-            .generation
+        capabilities(
+            "https://openrouter.ai/api/v1",
+            "black-forest-labs/flux-pro"
+        )
+        .generation
+    );
+    assert!(capabilities("https://generativelanguage.googleapis.com/v1beta/openai", "imagen-3.0-generate-002").generation);
+    assert!(
+        !capabilities(OPENAI_API, "gpt-4o-mini").generation
     );
 }
 

@@ -20,9 +20,6 @@ use crate::{
 };
 use dioxus::prelude::*;
 
-#[path = "image_api.rs"]
-mod image_api;
-
 #[derive(Clone, Copy, PartialEq)]
 enum Filter {
     All,
@@ -289,7 +286,6 @@ pub fn build_model_catalog() -> Element {
                     CloudIcon {} "Подключить API"
                 }
             }
-            image_api::ImageApiSettings { locked }
             if matches!(remote.as_ref(), Some(Err(_))) {
                 div { class: "model-library-empty", role: "status",
                     p { "Не удалось загрузить сохранённые API-модели." }
@@ -353,7 +349,7 @@ pub fn build_model_catalog() -> Element {
                 }
             }
             div { class: "model-catalog-footer",
-                p { class: "notice", "Генерация изображений: подключите https://api.openai.com/v1 с gpt-image-1, gpt-image-1-mini или gpt-image-1.5. Это отдельные модели, не текстовый чат." }
+                p { class: "notice", "Текстовые модели и модели генерации изображений (gpt-image, imagen, flux, dall-e и др.) подключаются в общем разделе «Подключение API» и определяются автоматически." }
                 p { class: "notice", "Загрузка моделей продолжается после закрытия окна." }
                 button { class: "text-button", disabled: locked,
                     onclick: move |_| {

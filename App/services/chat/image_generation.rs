@@ -41,18 +41,21 @@ pub(crate) struct ImageCapabilities {
     pub generation: bool,
 }
 
+pub(crate) fn is_official_openai(url: &str) -> bool {
+    reqwest::Url::parse(url).is_ok_and(|url| {
+        matches!(
+            url.as_str(),
+            OPENAI_API | "https://api.openai.com/v1/"
+        )
+    })
+}
+
 pub(crate) fn capabilities(
     url: &str,
     model: &str,
 ) -> ImageCapabilities {
-    let official =
-        reqwest::Url::parse(url).is_ok_and(|url| {
-            matches!(
-                url.as_str(),
-                OPENAI_API | "https://api.openai.com/v1/"
-            )
-        });
-    let generation = official && is_image_model(model);
+    let official = is_official_openai(url);
+    let generation = is_image_model(model);
     ImageCapabilities {
         input: if generation {
             ImageInput::NotSupportedByRoute
@@ -80,12 +83,46 @@ pub(crate) fn capabilities(
 }
 
 pub(crate) fn is_image_model(model: &str) -> bool {
-    matches!(
-        model,
-        "gpt-image-1"
-            | "gpt-image-1-mini"
-            | "gpt-image-1.5"
-    )
+    let normalized = model.trim().to_ascii_lowercase();
+    let base = normalized
+        .rsplit('/')
+        .next()
+        .unwrap_or(&normalized);
+    if base.is_empty() {
+        return false;
+    }
+    const PREFIXES: &[&str] = &[
+        "gpt-image",
+        "dall-e",
+        "imagen",
+        "flux",
+        "stable-diffusion",
+        "sdxl",
+        "sd3",
+        "ideogram",
+        "recraft",
+        "midjourney",
+        "kandinsky",
+        "seedream",
+        "qwen-image",
+        "wanx",
+        "grok-2-image",
+    ];
+    if PREFIXES
+        .iter()
+        .any(|prefix| base.starts_with(prefix))
+    {
+        return true;
+    }
+    const SUFFIXES: &[&str] = &[
+        "-image",
+        "-image-preview",
+        "-image-generation",
+        "-image-gen",
+    ];
+    SUFFIXES.iter().any(|suffix| base.ends_with(suffix))
+        && !base.contains("vision")
+        && !base.contains("-vl")
 }
 
 pub(crate) fn selected(store: &Store) -> Result<ApiConfig> {
@@ -97,6 +134,17 @@ pub(crate) fn selected(store: &Store) -> Result<ApiConfig> {
 fn supports_generation(config: &ApiConfig) -> Result<()> {
     ensure!(
         capabilities(&config.url, &config.model).generation,
+        "Выбранная модель не поддерживает генерацию изображений"
+    );
+    Ok(())
+}
+
+fn supports_openai_generation(
+    config: &ApiConfig,
+) -> Result<()> {
+    ensure!(
+        is_official_openai(&config.url)
+            && is_image_model(&config.model),
         "Генерация изображений доступна только для поддерживаемой модели GPT Image на api.openai.com/v1"
     );
     Ok(())
@@ -218,7 +266,7 @@ pub(crate) async fn generate(
     token: CancellationToken,
 ) -> Result<GeneratedPng> {
     let config = config.validate()?;
-    supports_generation(&config)?;
+    supports_openai_generation(&config)?;
     ensure!(
         !config.key.is_empty(),
         "Укажите ключ OpenAI API в настройках модели"

@@ -34,34 +34,41 @@ fn selection(
     let Some(store) = app.store.as_ref() else {
         return Ok(None);
     };
-    if let Some(config) = compatible::active(store)? {
-        return Ok(Some((
-            ImageTarget {
-                model: config.model.clone(),
-                compatible_endpoint: Some(
-                    config.endpoint(),
-                ),
-            },
-            Route::Compatible(config),
-        )));
-    }
     if app.model_local
         || !image_generation::is_image_model(&app.model)
     {
         return Ok(None);
     }
-    Ok(image_generation::selected(store)
+    let Some(config) = image_generation::selected(store)
         .ok()
         .filter(|config| config.model == app.model)
-        .map(|config| {
-            (
-                ImageTarget {
-                    model: config.model.clone(),
-                    compatible_endpoint: None,
-                },
-                Route::OpenAi(config),
-            )
-        }))
+    else {
+        return Ok(None);
+    };
+    if image_generation::is_official_openai(&config.url) {
+        Ok(Some((
+            ImageTarget {
+                model: config.model.clone(),
+                compatible_endpoint: None,
+            },
+            Route::OpenAi(config),
+        )))
+    } else {
+        let compat = compatible::CompatibleConfig {
+            url: config.url,
+            model: config.model.clone(),
+            key: config.key,
+        };
+        Ok(Some((
+            ImageTarget {
+                model: compat.model.clone(),
+                compatible_endpoint: Some(
+                    compat.endpoint(),
+                ),
+            },
+            Route::Compatible(compat),
+        )))
+    }
 }
 
 pub(super) fn model(app: &AppState) -> Option<ImageTarget> {
