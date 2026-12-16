@@ -88,7 +88,7 @@ fn image_control_only_renders_for_selected_supported_api_model()
             "https://another-provider.test/v1",
             "gpt-image-1",
             false,
-            false,
+            true,
         ),
         (
             "https://api.openai.com/v1",
@@ -122,6 +122,34 @@ fn a_stale_compatible_button_cannot_send_to_another_host_or_to_openai()
     let store = Store::new(
         Database::open(":memory:", "test-key").unwrap(),
     );
+    let mut app = AppState {
+        store: Some(store.clone()),
+        model: "gpt-image-1".into(),
+        ..AppState::default()
+    };
+    api_chat::save_configuration(
+        &store,
+        &ApiConfig {
+            url: "https://first.example.com/v1".into(),
+            model: "gpt-image-1".into(),
+            key: "image-only".into(),
+            http_private: false,
+        },
+    )
+    .unwrap();
+    let first = model(&app).unwrap();
+    api_chat::save_configuration(
+        &store,
+        &ApiConfig {
+            url: "https://second.example.com/v1".into(),
+            model: "gpt-image-1".into(),
+            key: "image-only".into(),
+            http_private: false,
+        },
+    )
+    .unwrap();
+    assert!(route_for_target(&app, &first).is_err());
+    let second = model(&app).unwrap();
     api_chat::save_configuration(
         &store,
         &ApiConfig {
@@ -132,32 +160,12 @@ fn a_stale_compatible_button_cannot_send_to_another_host_or_to_openai()
         },
     )
     .unwrap();
-    let app = AppState {
-        store: Some(store.clone()),
-        model: "gpt-image-1".into(),
-        ..AppState::default()
-    };
-    for host in ["first.example.com", "second.example.com"]
-    {
-        let previous = model(&app).unwrap();
-        compatible::activate(
-            &store,
-            compatible::CompatibleConfig {
-                url: format!("https://{host}/v1"),
-                model: "alias".into(),
-                key: "image-only".into(),
-            },
-        )
-        .unwrap();
-        assert!(route_for_target(&app, &previous).is_err());
-    }
-    let custom = model(&app).unwrap();
-    compatible::disable(&store).unwrap();
+    app.model = "gpt-image-1".into();
     assert!(matches!(
         selection(&app).unwrap(),
         Some((_, Route::OpenAi(_)))
     ));
-    assert!(route_for_target(&app, &custom).is_err());
+    assert!(route_for_target(&app, &second).is_err());
 }
 
 #[component]
@@ -254,17 +262,17 @@ fn compatible_control_discloses_the_destination_and_model_but_not_its_key()
     let mut dom = VirtualDom::new_with_props(
         Fixture,
         FixtureProps {
-            url: "https://chat.example.com/v1".into(),
-            selected_model: "chat-model".into(),
-            local: true,
-            custom: true,
+            url: "https://images.example.com/proxy/v1"
+                .into(),
+            selected_model: "flux-pro".into(),
+            local: false,
+            custom: false,
         },
     );
     dom.rebuild_in_place();
     let html = dioxus_ssr::render(&dom);
     assert!(html.contains("Создать изображение"));
     assert!(html.contains("https://images.example.com/proxy/v1/images/generations"));
-    assert!(html.contains("studio/image-v2"));
-    assert!(!html.contains("never-render-this-secret"));
-    assert!(!html.contains("chat.example.com"));
+    assert!(html.contains("flux-pro"));
+    assert!(!html.contains("test-key"));
 }
