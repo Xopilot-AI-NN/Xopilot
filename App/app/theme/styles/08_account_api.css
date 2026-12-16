@@ -340,3 +340,339 @@
 }
 .model-api-edit .field { margin: 0; }
 .model-api-edit .row { flex-wrap: wrap; margin: 0; }
+
+/* Экран подключения API */
+.api-settings {
+    display: grid;
+    gap: 12px;
+    padding-block: 4px;
+}
+
+.api-card {
+    margin: 0;
+    padding: 14px 16px;
+    border: 1px solid var(--line);
+    border-radius: 18px;
+    background: var(--raised);
+    display: grid;
+    gap: 10px;
+}
+
+.api-header-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+}
+
+.api-title-group {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+}
+
+.api-title-group h2 {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 650;
+    line-height: 1.3;
+}
+
+.api-title-badge {
+    width: 34px;
+    height: 34px;
+    border-radius: 11px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--selection);
+    color: var(--accent);
+    flex-shrink: 0;
+}
+
+.api-title-badge .material-icons {
+    font-size: 18px;
+}
+
+.api-reset-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-height: 32px;
+    padding: 5px 11px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: var(--surface);
+    color: var(--accent);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background-color .15s ease, border-color .15s ease;
+}
+
+.api-reset-btn:hover:not(:disabled) {
+    background: var(--selection);
+    border-color: var(--accent);
+}
+
+.api-reset-btn .material-icons {
+    font-size: 16px;
+}
+
+.api-subtitle {
+    margin: 0;
+    color: var(--muted);
+    font-size: 12.5px;
+    line-height: 1.48;
+}
+
+.api-section-label {
+    font-size: 11.5px;
+    font-weight: 700;
+    letter-spacing: .03em;
+    text-transform: uppercase;
+    color: var(--muted);
+}
+
+.api-presets-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+}
+
+.api-preset-btn {
+    display: grid;
+    gap: 2px;
+    padding: 10px 12px;
+    border: 1px solid var(--line);
+    border-radius: 13px;
+    background: var(--surface);
+    color: var(--text);
+    text-align: left;
+    font: inherit;
+    cursor: pointer;
+    transition: background-color .15s ease, border-color .15s ease, transform .1s ease;
+}
+
+.api-preset-btn:hover:not(:disabled) {
+    background: var(--selection);
+    border-color: var(--accent);
+}
+
+.api-preset-btn.active {
+    background: var(--selection);
+    border-color: var(--accent);
+    box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.api-preset-btn strong {
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1.25;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.api-preset-btn small {
+    font-size: 11px;
+    color: var(--muted);
+}
+
+.api-preset-btn.active small {
+    color: var(--accent);
+}
+
+.api-fields-card {
+    gap: 12px;
+}
+
+.api-field {
+    margin: 0;
+    gap: 6px;
+}
+
+.api-field-label {
+    font-size: 12.5px;
+    font-weight: 500;
+    color: var(--muted);
+}
+
+.api-field input {
+    box-sizing: border-box;
+    padding: 11px 13px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--surface);
+    color: var(--text);
+    font-size: 13.5px;
+    transition: border-color .15s ease;
+}
+
+.api-field input:focus {
+    border-color: var(--accent);
+    outline: none;
+}
+
+.api-key-wrap {
+    position: relative;
+    display: flex;
+    align-items: center;
+}
+
+.api-key-wrap input {
+    padding-right: 44px;
+}
+
+.api-key-toggle {
+    position: absolute;
+    right: 6px;
+    width: 34px;
+    height: 34px;
+    border: 0;
+    border-radius: 9px;
+    background: transparent;
+    color: var(--muted);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+}
+
+.api-key-toggle:hover:not(:disabled) {
+    background: var(--selection);
+    color: var(--accent);
+}
+
+.api-trust-box {
+    padding: 10px 12px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--surface);
+    display: grid;
+    gap: 6px;
+}
+
+.api-trust-toggle {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--text);
+    cursor: pointer;
+}
+
+.api-trust-note {
+    margin: 0;
+    font-size: 11.5px;
+    line-height: 1.45;
+    color: var(--muted);
+}
+
+.api-banner {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 10px 13px;
+    border-radius: 13px;
+    border: 1px solid var(--line);
+    background: var(--raised);
+    font-size: 12.5px;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+}
+
+.api-banner .material-icons {
+    font-size: 17px;
+    flex-shrink: 0;
+    margin-top: 1px;
+}
+
+.api-banner.success,
+.api-banner.info {
+    border-color: var(--accent);
+    background: var(--selection);
+    color: var(--text);
+}
+
+.api-banner.success .material-icons,
+.api-banner.info .material-icons {
+    color: var(--accent);
+}
+
+.api-banner.error {
+    border-color: #c94b4b;
+    color: #c94b4b;
+}
+
+.app:is([data-theme=dark], [data-theme=midnight], [data-theme=ocean], [data-theme=forest]) .api-banner.error {
+    border-color: #ff9b9b;
+    color: #ff9b9b;
+}
+
+@media (prefers-color-scheme: dark) {
+    .app[data-theme=system] .api-banner.error {
+        border-color: #ff9b9b;
+        color: #ff9b9b;
+    }
+}
+
+.api-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+}
+
+.api-action-btn {
+    width: 100%;
+    min-height: 44px;
+    padding: 10px 14px;
+    border-radius: 14px;
+    font-weight: 550;
+    font-size: 13.5px;
+    cursor: pointer;
+}
+
+.api-action-btn .material-icons {
+    font-size: 18px;
+}
+
+.api-footer-note {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 2px 4px;
+    color: var(--muted);
+}
+
+.api-footer-note .material-icons {
+    font-size: 16px;
+    flex-shrink: 0;
+    margin-top: 2px;
+}
+
+.api-footer-note p {
+    margin: 0;
+    font-size: 12px;
+    line-height: 1.45;
+}
+
+@media (max-width: 559px) {
+    .api-presets-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@media (max-width: 449px) {
+    .api-card {
+        padding: 12px;
+    }
+
+    .api-actions {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
