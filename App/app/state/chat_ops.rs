@@ -277,9 +277,10 @@ pub async fn delete_chat(
             "Остановите текущий ответ перед удалением чата"
         );
     }
+    let was_active = state.peek().active == Some(id);
     let _change = ChatChange::begin(state)?;
     let store = store(state)?;
-    let cleanup = services::runtime::background(async move {
+    let (next_chat, cleanup) = services::runtime::background(async move {
         store
             .run(move |db| {
                 let candidates =
@@ -287,14 +288,19 @@ pub async fn delete_chat(
                         db, id,
                     )?;
                 let deleted = db.delete_chat(id)?;
+                let next_chat = if deleted && was_active {
+                    Some(db.create_chat("Новый чат")?)
+                } else {
+                    None
+                };
                 if !deleted || candidates.is_empty() {
-                    return Ok(None);
+                    return Ok((next_chat, None));
                 }
                 let still_referenced =
                     services::attachments::collect_referenced_paths(
                         db,
                     )?;
-                Ok(Some((candidates, still_referenced)))
+                Ok((next_chat, Some((candidates, still_referenced))))
             })
             .await
     })
@@ -317,7 +323,7 @@ pub async fn delete_chat(
         )
         .await?;
     }
-    refresh(state, None).await
+    refresh(state, next_chat).await
 }
 
 pub async fn export_chat(
