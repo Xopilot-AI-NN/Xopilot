@@ -13,6 +13,7 @@
     display: flex;
     flex-direction: column;
     overflow: hidden;
+    border: 2px solid var(--outline);
     border-radius: 16px;
     background: var(--surface);
 }
@@ -25,6 +26,7 @@
     justify-content: space-between;
     align-items: center;
     padding: 8px 0;
+    border: 2px solid var(--outline);
     border-radius: 8px;
     background: var(--rail);
 }
@@ -78,7 +80,7 @@
 .model-button {
     background: linear-gradient(135deg, var(--tone-from), var(--tone-to));
     color: var(--tone-ink);
-    border: 0;
+    border: 1px solid var(--tone-edge);
 }
 
 .brand-button {
@@ -97,6 +99,7 @@
 .brand-button:hover:not(:disabled),
 .model-button:hover:not(:disabled) {
     filter: brightness(1.04);
+    border-color: var(--accent);
 }
 .brand-button:focus-visible,
 .model-button:focus-visible,
@@ -141,6 +144,7 @@
     width: 100%;
     min-width: 0;
     padding: 8px 14px;
+    border-bottom: 1px solid var(--line);
     position: relative;
 }
 
