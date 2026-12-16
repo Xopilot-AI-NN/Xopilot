@@ -6,9 +6,6 @@ const motion = matchMedia('(prefers-reduced-motion: reduce)');
 const lifetime = new AbortController();
 const signal = lifetime.signal;
 const selector = '[data-reply-tail]';
-const glyphs = Array.from('✦✧⋆·∗');
-const maxParticles = 16;
-const pool = [];
 const range = document.createRange();
 const segmenter = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter() : null;
 const flare = document.createElement('span');
@@ -18,7 +15,8 @@ host.append(flare);
 let target = null;
 let tailChanged = false;
 let frame = 0;
-let nextBurst = 0;
+let previous = null;
+let movement = null;
 let stream = null;
 
 function queue(changed = false) {
@@ -67,34 +65,13 @@ function caretRect(element) {
     return null;
 }
 
-function emit(x, y, direction) {
-    if (typeof Element.prototype.animate !== 'function') return;
-    let slot = pool.find(item => !item.animation || ['finished', 'idle'].includes(item.animation.playState));
-    if (!slot) {
-        if (pool.length >= maxParticles) return;
-        const node = document.createElement('span');
-        node.className = 'reply-tail-particle';
-        host.append(node);
-        slot = { node, animation: null };
-        pool.push(slot);
-    }
-    slot.animation?.cancel();
-    slot.node.textContent = glyphs[Math.floor(Math.random() * glyphs.length)];
-    const dx = (Math.random() - .28) * 56;
-    const dy = (14 + Math.random() * 22) * direction;
-    const angle = (Math.random() - .5) * 140;
-    const zoom = .76 + Math.random() * .34;
-    const place = (left, top, size, rotation) =>
-        `translate3d(${left}px, ${top}px, 0) translate(-50%, -50%) rotate(${rotation}deg) scale(${size})`;
-    slot.animation = slot.node.animate([
-        { opacity: 0, transform: place(x, y, zoom * .6, angle * .18) },
-        { offset: .2, opacity: .98, transform: place(x + dx * .18, y + dy * .2, zoom, angle * .35) },
-        { offset: .58, opacity: .78, transform: place(x + dx * .62, y + dy * .72, zoom * .72, angle * .72) },
-        { opacity: 0, transform: place(x + dx, y + dy, .16, angle) },
-    ], { duration: 400 + Math.random() * 200, easing: 'cubic-bezier(.2, .54, .33, .96)' });
+function hideFlare() {
+    previous = null;
+    host.removeAttribute('data-live');
+    movement?.cancel();
 }
 
-function update(now) {
+function update() {
     frame = 0;
     if (!host.isConnected) { dispose(); return; }
     const changed = tailChanged;
@@ -106,30 +83,37 @@ function update(now) {
         target = next;
     }
     if (!target) {
-        host.removeAttribute('data-live');
+        hideFlare();
         stream = null;
         return;
     }
     const newStream = stream !== target.dataset.replyTail;
-    if (newStream) nextBurst = 0;
+    if (newStream) hideFlare();
     stream = target.dataset.replyTail;
     const point = caretRect(target);
     // Do not retain detached text nodes between Markdown patches.
     range.selectNodeContents(flare);
     const bounds = host.getBoundingClientRect();
     if (!point || point.x < bounds.left || point.x > bounds.right || point.y < bounds.top || point.y > bounds.bottom) {
-        host.removeAttribute('data-live');
+        hideFlare();
         return;
     }
-    const x = point.x - bounds.left + 2;
+    const direction = getComputedStyle(target).direction === 'rtl' ? -1 : 1;
+    const x = point.x - bounds.left + direction * 6;
     const y = point.y - bounds.top;
-    flare.style.transform = `translate3d(${x}px, ${y}px, 0)`;
-    host.setAttribute('data-live', '');
-    if ((changed || newStream) && now >= nextBurst) {
-        nextBurst = now + 76;
-        emit(x, y, -1);
-        emit(x, y, 1);
+    const position = `translate3d(${x}px, ${y}px, 0)`;
+    // Interpolate short advances only. Wraps, scrolls and new replies snap to the caret.
+    const follow = changed && previous && Math.abs(y - previous.y) < 3
+        && Math.abs(x - previous.x) <= 64 && x !== previous.x;
+    const start = follow ? getComputedStyle(flare).transform : null;
+    movement?.cancel();
+    flare.style.transform = position;
+    if (start && start !== 'none') {
+        movement = flare.animate([{ transform: start }, { transform: position }],
+            { duration: 70, easing: 'ease-out' });
     }
+    previous = { x, y };
+    host.setAttribute('data-live', '');
 }
 
 const observer = new MutationObserver(records => {
@@ -151,8 +135,7 @@ function preferences() {
     if (frame) cancelAnimationFrame(frame);
     frame = 0;
     tailChanged = false;
-    host.removeAttribute('data-live');
-    for (const slot of pool) slot.animation?.cancel();
+    hideFlare();
 }
 
 function dispose() {
@@ -160,9 +143,8 @@ function dispose() {
     observer.disconnect();
     resize?.disconnect();
     if (frame) cancelAnimationFrame(frame);
-    for (const slot of pool) slot.animation?.cancel();
+    hideFlare();
     host.replaceChildren();
-    host.removeAttribute('data-live');
     if (window.xopilotReplyTail?.host === host) delete window.xopilotReplyTail;
 }
 

@@ -143,27 +143,15 @@
         pointer-events: none;
     }
 
-    .reply-tail-flare,
-    .reply-tail-particle {
+    .reply-tail-flare {
         position: absolute;
         top: 0;
         left: 0;
         opacity: 0;
     }
 
-    .reply-tail-particle {
-        color: color-mix(in srgb, var(--accent) 78%, #fff);
-        font: 600 13px / 1 ui-sans-serif, system-ui, sans-serif;
-        text-shadow: 0 0 6px color-mix(in srgb, var(--accent) 55%, transparent);
-    }
-
-    .reply-tail-flare {
-        transition: opacity 180ms ease-out;
-    }
-
     .reply-tail-effects[data-live] .reply-tail-flare {
         opacity: 1;
-        transition-duration: 90ms;
     }
 
     .reply-tail-flare::before,
@@ -173,7 +161,7 @@
     }
 
     .reply-tail-flare::before {
-        inset: -15px;
+        inset: -10px;
         background: radial-gradient(
             circle,
             color-mix(in srgb, var(--accent) 62%, #fff),
@@ -183,14 +171,14 @@
     }
 
     .reply-tail-flare::after {
-        inset: -9px;
+        inset: -5px;
         background: color-mix(in srgb, var(--accent) 72%, #fff);
         clip-path: polygon(50% 0, 60% 39%, 100% 50%, 60% 61%, 50% 100%, 40% 61%, 0 50%, 40% 39%);
         filter: drop-shadow(0 0 4px color-mix(in srgb, var(--accent) 70%, transparent));
     }
 
     .reply-tail-effects[data-live] .reply-tail-flare::after {
-        animation: reply-tail-glimmer 700ms ease-in-out infinite alternate;
+        animation: reply-tail-glimmer 540ms ease-in-out infinite alternate;
     }
 
     @keyframes reply-tail-glimmer {

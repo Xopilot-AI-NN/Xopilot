@@ -48,7 +48,8 @@ pub fn build_reply_activity(
 ) -> Element {
     let mut state = use_context::<Signal<AppState>>();
     let stream = request
-        .map(|(chat, request)| format!("{chat}:{request}"));
+        .map(|(chat, request)| format!("{chat}:{request}"))
+        .unwrap_or_else(|| "live".into());
     rsx! {
         div {
             class: "reply-in-flight",
