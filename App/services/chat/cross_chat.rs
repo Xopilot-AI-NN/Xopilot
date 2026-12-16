@@ -12,6 +12,7 @@ const MAX_TOTAL_CHARS: usize = 1800;
 #[derive(Debug, Default)]
 pub(crate) struct CrossChatContext {
     pub text: String,
+    #[cfg_attr(not(test), allow(dead_code))]
     pub matched_titles: Vec<String>,
 }
 
