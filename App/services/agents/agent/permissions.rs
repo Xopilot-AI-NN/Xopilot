@@ -402,12 +402,10 @@ fn format_details(
             arguments["path"]
                 .as_str()
                 .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| {
-                    if context.workspace.folder.is_empty() {
-                        "текущая сессия ПК"
-                    } else {
-                        context.workspace.folder.as_str()
-                    }
+                .unwrap_or(if context.workspace.folder.is_empty() {
+                    "текущая сессия ПК"
+                } else {
+                    context.workspace.folder.as_str()
                 })
         ),
         _ => format!("{tool}: {arguments}"),

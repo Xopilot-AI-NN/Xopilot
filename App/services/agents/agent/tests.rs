@@ -408,7 +408,7 @@ mod research_tests {
         let dir = tempfile::tempdir().unwrap();
         let store = crate::services::db::Store::new(
             advanced_xopilot::db::Database::open(
-                &dir.path().join("policy.db"),
+                dir.path().join("policy.db"),
                 "key",
             )
             .unwrap(),

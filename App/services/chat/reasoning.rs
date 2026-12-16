@@ -326,7 +326,7 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let store = Store::new(
             advanced_xopilot::db::Database::open(
-                &dir.path().join("reasoning.db"),
+                dir.path().join("reasoning.db"),
                 "key",
             )?,
         );

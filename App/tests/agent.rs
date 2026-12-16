@@ -163,6 +163,7 @@ async fn scenario(
         },
         settings: agent::Settings {
             enabled: true,
+            approval_mode: agent::ApprovalMode::Safe,
             ..Default::default()
         },
         control: Default::default(),
