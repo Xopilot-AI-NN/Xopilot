@@ -122,7 +122,11 @@ fn clean_final(
     if prefixed && text.starts_with("[]") {
         text = text[2..].trim();
     }
-    ensure!(!text.is_empty(), "Финальный ответ пуст");
+    ensure!(
+        !text.is_empty()
+            && !text.eq_ignore_ascii_case("final"),
+        "Финальный ответ пуст"
+    );
     ensure!(
         embedded(text)?.is_empty(),
         "В final попало действие: верни его отдельным tool/arguments, затем дай обычный ответ"
