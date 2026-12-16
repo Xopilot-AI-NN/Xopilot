@@ -189,7 +189,7 @@ mod research_tests {
             messages[0]["content"]
                 .as_str()
                 .unwrap()
-                .contains("No project folder is attached")
+                .contains("Project folder: none attached")
         );
         assert_eq!(messages[1], user);
     }

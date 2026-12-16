@@ -652,15 +652,18 @@ async fn specialists(
         );
     // Координатор решает: обойтись одним исполнителем или собрать команду.
     let request = format!(
-        "Ты координатор. Оцени задачу и реши, сколько исследователей действительно нужно.\n\
+        "Ты координатор. Оцени задачу и определи, нужны ли специалисты-исследователи.\n\n\
 Правила:\n\
-- Для простого вопроса или короткого изменения верни пустой список специалистов.\n\
-- Максимум {} специалистов. Не создавай специалистов ради количества.\n\
-- Специалисты умеют только читать и искать. Все изменения сделает основной исполнитель.\n\
-- Поле depends_on перечисляет индексы (с нуля) специалистов, чьи результаты нужны этому специалисту. Указывай только меньшие индексы.\n\
-- verification_rounds: 0 для простых вопросов; 1–{} только для сложных задач, проверки инструментов или противоречий.\n\
-Ответь строго JSON без пояснений:\n\
-{{\"specialists\":[{{\"role\":\"краткая роль\",\"task\":\"конкретное поручение\",\"depends_on\":[]}}],\"verification_rounds\":0}}\n\nЗадача:\n{task}",
+- Для простого вопроса или короткого изменения верни пустой список специалистов (по умолчанию — 0).\n\
+- Максимум {} специалиста (0–{}). Создавай их только когда действительно нужен поиск или чтение.\n\
+- Специалисты умеют только читать и искать; все изменения выполнит основной исполнитель.\n\
+- depends_on: индексы (с 0) предыдущих специалистов, чьи результаты нужны текущему. Указывай только индексы меньше текущего (для индекса 0 — всегда []).\n\
+- verification_rounds: 0 для простых вопросов и задач; 1–{} только для сложных задач, проверки инструментов или противоречий.\n\n\
+Ответь строго одним JSON-объектом без пояснений и без разметки Markdown:\n\
+- Если специалисты не нужны: {{\"specialists\":[],\"verification_rounds\":0}}\n\
+- Если специалисты нужны: {{\"specialists\":[{{\"role\":\"краткая роль\",\"task\":\"конкретное поручение\",\"depends_on\":[]}}],\"verification_rounds\":0}}\n\n\
+Задача:\n{task}",
+        MAX_SPECIALISTS,
         MAX_SPECIALISTS,
         context.settings.depth.rounds(),
     );
@@ -676,7 +679,7 @@ async fn specialists(
     let planning = context.model_step(&token, generation::reply(
         config.clone(),
         vec![
-            json!({"role":"system","content":"You coordinate a team. Reply with strict JSON only, no prose, no code fences."}),
+            json!({"role":"system","content":"You coordinate task assessment and decide whether specialists are needed. Output strictly one valid JSON object matching the requested schema. Start with { and end with }; include no prose, no comments, and no Markdown code fences."}),
             json!({"role":"user","content":request}),
         ],
         token.clone(),

@@ -91,9 +91,9 @@ async fn server_with_plan(
                 let system = body["messages"][0]["content"]
                     .as_str()
                     .unwrap();
-                let content = if system
-                    .contains("You coordinate a team")
-                {
+                let content = if system.contains(
+                    "You coordinate task assessment",
+                ) {
                     plan_reply
                 } else if system.contains(
                     "Give a short public work plan",
@@ -508,9 +508,9 @@ async fn cancelling_single_specialist_keeps_others_running()
                 let system = body["messages"][0]["content"]
                     .as_str()
                     .unwrap();
-                let content = if system
-                    .contains("You coordinate a team")
-                {
+                let content = if system.contains(
+                    "You coordinate task assessment",
+                ) {
                     json!({
                         "specialists": [
                             {"role": "Медленный", "task": "Медленная проверка", "depends_on": []},

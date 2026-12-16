@@ -640,13 +640,7 @@ async fn send_one(
                 None => {}
             }
         }
-        follow_config = (requests.len() == 1
-            && !state.peek().live_active
-            && !matches!(
-                config,
-                services::generation::Configuration::Local { .. }
-            ))
-            .then_some(config);
+        follow_config = (requests.len() == 1 && !state.peek().live_active).then_some(config);
         generation = metrics.map(|metrics| ChatGeneration {
             chat: id,
             model,
