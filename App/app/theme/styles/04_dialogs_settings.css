@@ -426,6 +426,12 @@
     color: #ff9b9b;
 }
 
+@media (prefers-color-scheme: dark) {
+    .app[data-theme=system] .danger {
+        color: #ff9b9b;
+    }
+}
+
 .row {
     display: flex;
     align-items: center;

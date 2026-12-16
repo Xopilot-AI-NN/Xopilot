@@ -31,7 +31,46 @@ function main() {
     text = text.replace(/applicationId\s*=\s*"[^"]+"/, 'applicationId = "by.xopilot.app"')
         .replace(/versionCode\s*=\s*\d+/, `versionCode = ${code}`)
         .replace(/versionName\s*=\s*"[^"]+"/, `versionName = "${version}"`);
+    const apiLevel = fs.existsSync(path.join(sdk, 'platforms/android-38')) ? 38
+        : fs.existsSync(path.join(sdk, 'platforms/android-36')) ? 36 : null;
+    if (apiLevel) {
+        text = text.replace(/compileSdk(?:Preview)?\s*=\s*(?:\d+|"[^"]+")/, `compileSdk = ${apiLevel}`)
+            .replace(/targetSdk(?:Preview)?\s*=\s*(?:\d+|"[^"]+")/, `targetSdk = ${apiLevel}`);
+    }
     fs.writeFileSync(gradle, text);
+    const kotlinDir = path.join(project, 'app/src/main/kotlin/dev/dioxus/main');
+    fs.copyFileSync('App/android/MainActivity.kt', path.join(kotlinDir, 'MainActivity.kt'));
+    const clientPath = path.join(kotlinDir, 'RustWebViewClient.kt');
+    let clientKt = fs.readFileSync(clientPath, 'utf8');
+    if (!clientKt.includes('onRenderProcessGone')) {
+        clientKt = clientKt.replace(
+            '    override fun onPageFinished(view: WebView, url: String) {',
+            `    override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+        Logger.warn("WebView render process gone (didCrash=\${detail.didCrash()}), recreating activity")
+        (view.parent as? android.view.ViewGroup)?.removeView(view)
+        view.destroy()
+        val ctx = view.context
+        if (ctx is android.app.Activity) {
+            ctx.runOnUiThread { ctx.recreate() }
+        }
+        return true
+    }
+
+    override fun onPageFinished(view: WebView, url: String) {`
+        );
+        fs.writeFileSync(clientPath, clientKt);
+    }
+    const chromePath = path.join(kotlinDir, 'RustWebChromeClient.kt');
+    let chromeKt = fs.readFileSync(chromePath, 'utf8');
+    if (!chromeKt.includes('FLAG_GRANT_WRITE_URI_PERMISSION')) {
+        chromeKt = chromeKt.replace(
+            '    takePictureIntent.putExtra(MediaStore.EXTRA_OUTPUT, imageFileUri)',
+            `    takePictureIntent.putExtra(MediaStore.EXTRA_OUTPUT, imageFileUri)
+    takePictureIntent.clipData = android.content.ClipData.newRawUri("", imageFileUri)
+    takePictureIntent.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)`
+        );
+        fs.writeFileSync(chromePath, chromeKt);
+    }
     const res = path.join(project, 'app/src/main/res');
     for (const dir of fs.readdirSync(res).filter(name => name.startsWith('mipmap-'))) {
         fs.rmSync(path.join(res, dir, 'ic_launcher.webp'), {force: true});

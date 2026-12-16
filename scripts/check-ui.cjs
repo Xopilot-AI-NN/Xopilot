@@ -193,7 +193,7 @@ const server = http.createServer(async (request, response) => {
     }
     if (latest.startsWith('Исправь блок кода Xopilot №')) { jsonReply('Предлагаю:\n\n```rhai\nprint(99);\n```'); return; }
     if(await replySeries.mock(system,message.messages,jsonReply,response))return;
-    if((process.env.XOPILOT_ADAPTIVE_AGENT_ONLY || latest.includes('Задача нового режима')) && system.includes('You coordinate a team')) {
+    if((process.env.XOPILOT_ADAPTIVE_AGENT_ONLY || latest.includes('Задача нового режима')) && system.includes('You coordinate task assessment')) {
         await wait(450);
         jsonReply(JSON.stringify({specialists:[
             {role:'Архитектор',task:'Проверить документы',depends_on:[]},
@@ -255,8 +255,8 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
         await check('Меню агентности группирует режимы и отмечает текущий', "return document.querySelectorAll('#agent-mode-menu .agent-mode-group').length===2 && document.querySelectorAll('#agent-mode-menu [aria-pressed=true]').length===2;");
         screenshot('agent-menu');
         await click('Адаптивный агент');
-        await click('Агентность'); await click('Автоматический режим разрешений');
-        await until("return document.querySelector('#agent-mode-menu [role=switch]')?.getAttribute('aria-checked')==='true';", 'Автоматический режим разрешений не включился');
+        await click('Агентность'); await click('Безопасный режим');
+        await until("return document.querySelector('#agent-mode-menu [aria-label=\"Разрешения\"] button[aria-pressed=\"true\"]')?.textContent.includes('Безопасный режим');", 'Безопасный режим разрешений не включился');
         await click('Адаптивный агент');
         await input('#chat-prompt', 'Создай Canvas для проверки'); await click('Отправить сообщение');
         await until("return !!document.querySelector('.action-canvas-link') && !document.querySelector('button[title=\"Остановить ответ\"]');", 'Агент не создал Canvas');
@@ -309,22 +309,7 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
     }
     if (process.env.XOPILOT_DESKTOP_FEATURES_ONLY) {
         await openModelCatalog();
-        await evaluate("setTimeout(()=>document.querySelector('.model-images-api summary').click(),0);return true;");
-        await until("const details=document.querySelector('.model-images-api');return details?.open;", 'Форма Images API не открылась');
-        await check('Images API использует поля темы и отдельную подпись для каждого значения', `
-            const form=document.querySelector('.model-images-form');
-            const fields=[...form.querySelectorAll('label.field')];
-            return fields.length===3&&getComputedStyle(form).display==='grid'
-                && fields.every(field=>field.querySelector('input').getBoundingClientRect().top>field.getBoundingClientRect().top);
-        `);
-        screenshot('models-images-api');
-        await input('.model-images-form input[type=url]', 'https://images.example.com/v1');
-        await input('.model-images-form input:not([type])', 'image-test');
-        await input('.model-images-form input[type=password]', 'fixture-key');
-        await click('Сохранить и включить');
-        await until("return document.querySelector('.model-images-api [role=status]')?.textContent.includes('image-test');", 'Режим Images API не включился');
-        await click('Выключить и удалить ключ');
-        await until("return document.querySelector('.model-images-api summary small')?.textContent==='Выключена';", 'Режим Images API не выключился');
+        await check('Отдельный блок настройки Images API убран из каталога моделей', "return !document.querySelector('.model-images-api');");
         await click('Подключить API');
         await input('.dialog input[placeholder="https://example.com/v1"]', `http://127.0.0.1:${server.address().port}/v1`);
         await input('.dialog input[placeholder="Идентификатор из каталога провайдера"]', 'interface-test');
@@ -347,35 +332,8 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
         await until("const img=document.querySelector('.generated-image img');return !!img && img.complete && img.naturalWidth>0;", 'PNG не открылся');
                 await click('Открыть в полном размере');
                 await until("const img=document.querySelector('.generated-image img');return !!img && img.complete && img.naturalWidth===1;", 'PNG не открылся в исходном размере');
-        const folder = path.join(root, 'pc-fixture');
-        fs.mkdirSync(folder); fs.writeFileSync(path.join(folder, 'visible-fixture.txt'), 'fixture');
         await click('Действия чата');
-        await click('Управление ПК');
-        await check('Действие выбора папки выровнено с полем пути', `
-            const picker=document.querySelector('.pc-session-picker');
-            const field=picker.querySelector('input').getBoundingClientRect();
-            const button=picker.querySelector('button').getBoundingClientRect();
-            return Math.abs(field.top-button.top)<1&&field.right<=button.left;
-        `);
-        screenshot('pc-folder-access');
-        await input('input[aria-label="Папка для управления ПК"]', folder);
-        await click('Разрешить команды на 5 минут');
-        await until(`return !!document.querySelector('.pc-session[data-active="true"]');`, 'Не выданы права сессии');
-        await input('#chat-prompt', 'PC разрешённое действие'); await click('Отправить сообщение');
-        await until(`return document.querySelector('.pc-session pre')?.textContent.includes('visible-fixture.txt')===true;`, 'Нет вывода разрешённой команды');
-        await check('Команда прошла без повторного подтверждения', 'return !document.querySelector("[role=alertdialog]");');
-        await input('#chat-prompt', 'PC запрещённое действие'); await click('Отправить сообщение');
-        await until(`return document.querySelector('.pc-session pre')?.textContent.includes('Отклонено:')===true;`, 'Запрещённое действие не отклонено');
-        await check('Запрещённая команда не изменила выданные права и папку', `return document.querySelector('.pc-session').dataset.active==='true';`);
-        assert.equal(fs.readFileSync(path.join(folder, 'visible-fixture.txt'), 'utf8'), 'fixture');
-        const beforeStop = await evaluate(`return document.querySelector('.pc-session pre').textContent.split('Начато:').length;`);
-        await input('#chat-prompt', 'PC запоздалый вызов'); await click('Отправить сообщение');
-        await click('Стоп: управление ПК'); await wait(2200);
-        await check('Стоп отзывает права и поздний ответ модели не выполняет действие', `
-            const session=document.querySelector('.pc-session');
-            const log=session.querySelector('pre').textContent;
-            return session.dataset.active==='false' && log.includes('Права отозваны') && log.split('Начато:').length===${beforeStop};
-        `);
+        await check('Отдельный тумблер Управление ПК убран из меню чата', `return !document.querySelector('#chat-tools-menu')?.textContent.includes('Управление ПК');`);
         console.log(`${results.length} проверок новых функций. Артефакты: ${root}`);
         return;
     }
@@ -644,22 +602,12 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
             await input('#chat-prompt', 'Новый черновик');
             await check('Черновик меняет оценку контекста, а не последний usage', "const sections=document.querySelectorAll('.chat-metric-section');return sections[1].textContent.includes('Вход: 160') && sections[0].textContent.includes('Чат и черновик: ≈');");
             await evaluate("document.querySelector('.chat-generation-metrics summary').click();return true;");
-            await click('Мышление');
-            await check('Для неизвестного провайдера нет имитации режима мышления', "const menu=document.querySelector('#reasoning-menu');return menu?.textContent.includes('ручной режим недоступен')&&!menu.querySelector('button[aria-pressed]');");
-            await evaluate("setTimeout(()=>document.querySelector('#reasoning-trigger').click(),0);return true;");
-            await until("return !document.querySelector('#reasoning-menu');", 'Меню мышления не закрылось');
-            const reasoningTitle = await evaluate("return document.querySelector('#reasoning-trigger').title;");
-            await check('Проверки ответа доступны в строке ввода', "return !!document.querySelector('.composer-tools #verification-trigger');");
-            await click('Проверки ответа'); await click('3 прохода');
-            await check('Число проверок меняется независимо от мышления', `return document.querySelector('#verification-trigger').title==='Проверки ответа: 3 прохода' && document.querySelector('#reasoning-trigger').title===${JSON.stringify(reasoningTitle)};`);
-            await input('#chat-prompt', 'Проверка карточки размышления'); await click('Отправить сообщение');
-            await until("return !!document.querySelector('.work-service-step[data-tool=work_step_v1][data-state=running]');", 'Проход проверки не начался');
-            await until("return document.querySelectorAll('.work-service-step[data-tool=work_step_v1][data-state=completed] p').length===3 && !document.querySelector('button[title=\"Остановить ответ\"]');", 'Проверки не завершились', 20000);
-            await check('Результаты проверок не выдаются за мышление', "const entry=document.querySelector('.work-service-step[data-tool=work_step_v1]');return !!entry && !entry.closest('.chat-work-log').open && entry.textContent.includes('Проверю данные') && !document.querySelector('.reasoning-trace');");
-            await wait(450); await stop(); await start();
-            await check('История этапов и число проверок пережили перезапуск', "return !!document.querySelector('.work-service-step[data-tool=work_step_v1]') && document.querySelector('#verification-trigger').title==='Проверки ответа: 3 прохода';");
-            await click('Проверки ответа'); await click('Без проверок');
-            await check('Ручные проверки можно выключить', "return document.querySelector('#verification-trigger').title==='Проверки ответа: Без проверок';");
+            await check('Отдельные кнопки мышления и проверок убраны из нижней панели', "return !document.querySelector('#reasoning-trigger') && !document.querySelector('#verification-trigger');");
+            await evaluate("setTimeout(()=>document.querySelector('#composer-model-trigger').click(),0);return true;");
+            await until("return !!document.querySelector('#composer-model-menu');", 'Меню моделей не открылось');
+            await check('Для неизвестного провайдера ползунок мышления не показывается в меню моделей', "return !document.querySelector('#model-reasoning-slider');");
+            await evaluate("setTimeout(()=>document.querySelector('#composer-model-trigger').click(),0);return true;");
+            await until("return !document.querySelector('#composer-model-menu');", 'Меню моделей не закрылось');
         } else if (process.env.XOPILOT_PC_ONLY) {
             await require('./ui/pc_access.cjs')({root,click,input,check,until,requests,start,stop,resize:windowId ? resize : null,wait,screenshot});
         } else if (process.env.XOPILOT_ADAPTIVE_AGENT_ONLY) {

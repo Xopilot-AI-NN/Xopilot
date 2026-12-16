@@ -7,8 +7,8 @@ module.exports=async({evaluate,click,input,check,until,screenshot,start,stop,res
  await click('Адаптивный агент');
  for(const [index, mode] of ['с подтверждением','автоматически'].entries()){
   if(index) {
-   await click('Агентность');await click('Автоматический режим разрешений');
-   await until("return document.querySelector('#agent-mode-menu [role=switch]')?.getAttribute('aria-checked')==='true';", 'Политика разрешений не обновилась');
+   await click('Агентность');await click('Безопасный режим');
+   await until("return document.querySelector('#agent-mode-menu [aria-label=\"Разрешения\"] button[aria-pressed=\"true\"]')?.textContent.includes('Безопасный режим');", 'Политика разрешений не обновилась');
    await click('Адаптивный агент');
   }
   await input('#chat-prompt','Задача нового режима: проверь документы');await click('Отправить сообщение');
