@@ -139,7 +139,7 @@ fn EditorTab(
                 ondragstart: { let path = path.clone(); move |_| dragging.set(Some(path.clone())) },
                 ondragend: move |_| dragging.set(None),
                 onclick: { let path = path.clone(); move |_| activate.activate(path.clone(), false) },
-                "{name}{marker}"
+                {format!("{name}{marker}")}
             }
             button { r#type: "button", title: "Сдвинуть влево", "aria-label": format!("Сдвинуть {path} влево"),
                 disabled: !can_left, onclick: { let path = path.clone(); move |_| left.reorder(&path, -1) }, "←" }
