@@ -141,6 +141,8 @@
     display: flex;
     align-items: center;
     gap: 10px;
+    width: 100%;
+    min-width: 0;
     padding: 8px 14px;
     border-bottom: 1px solid var(--line);
     position: relative;
@@ -190,6 +192,7 @@
     display: flex;
     align-items: center;
     gap: 4px;
+    flex-shrink: 0;
 }
 
 .chat-tools-toggle {
@@ -270,6 +273,10 @@
     overflow: auto;
     padding: 4px 12px 12px;
     gap: 12px;
+}
+
+.messages > :first-child {
+    margin-bottom: auto;
 }
 
 .message {

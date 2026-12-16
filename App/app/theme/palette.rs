@@ -23,6 +23,7 @@ pub const STYLES: &str = concat!(
     include_str!("../tasks/team_card.css")
 );
 pub const THEMES: &[(&str, &str)] = &[
+    ("system", "Системная · динамическая"),
     ("light", "Аква · светлая"),
     ("dark", "Аква · тёмная"),
     ("midnight", "Полночь"),

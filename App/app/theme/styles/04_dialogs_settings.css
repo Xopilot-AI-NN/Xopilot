@@ -543,7 +543,7 @@
     scrollbar-color: var(--edge) transparent;
 }
 
-@media (max-width: 599px) {
+@media (max-width: 599px), (max-height: 500px) {
     .layout {
         padding: 0;
         gap: 0;
@@ -744,7 +744,7 @@
     }
 }
 
-@media (max-width: 599px) and (max-height: 439px) {
+@media (max-height: 439px) {
     .empty {
         display: none;
     }
@@ -754,7 +754,7 @@
     }
 }
 
-@media (max-width: 599px) and (max-height: 259px) {
+@media (max-height: 259px) {
     .chat-header {
         display: none;
     }

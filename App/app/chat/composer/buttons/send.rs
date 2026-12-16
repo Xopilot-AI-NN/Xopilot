@@ -28,8 +28,7 @@ pub fn build_send_button(has_draft: bool) -> Element {
                     });
                 },
             }
-        }
-        if busy {
+        } else if busy {
             brand::build_brand_button {
                 icon: "stop",
                 label: "Остановить ответ",

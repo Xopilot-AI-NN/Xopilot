@@ -175,3 +175,37 @@
     white-space: nowrap;
 }
 
+
+
+@media (max-height: 500px) {
+    .chat-header {
+        min-height: 44px;
+        padding: 4px 10px;
+    }
+    .composer-area {
+        padding: 0 8px;
+        margin-bottom: 4px;
+    }
+    .composer {
+        padding: 4px 8px;
+    }
+    .composer textarea {
+        height: 38px;
+        min-height: 38px;
+        max-height: 76px;
+        padding: 6px 6px;
+        line-height: 18px;
+    }
+    .composer-tools .brand-button {
+        --button-size: 36px !important;
+        border-radius: 18px;
+    }
+    .composer-tools .model-button,
+    .composer-tools .agent-mode-button {
+        height: 36px;
+    }
+    .messages {
+        padding: 4px 10px 6px;
+        gap: 8px;
+    }
+}
