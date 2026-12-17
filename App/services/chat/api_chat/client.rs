@@ -245,8 +245,13 @@ fn parse_models(
         display_name: Option<String>,
         #[serde(rename = "inputTokenLimit")]
         input_token_limit: Option<u64>,
+        max_input_tokens: Option<u64>,
+        #[serde(alias = "contextLength")]
         context_length: Option<u64>,
+        #[serde(alias = "contextWindow")]
         context_window: Option<u64>,
+        max_context_length: Option<u64>,
+        max_model_len: Option<u64>,
     }
     let response: Response = match serde_json::from_slice(
         body,
@@ -290,13 +295,27 @@ fn parse_models(
                         .collect()
                 })
                 .unwrap_or_default();
-            let input_token_limit =
-                model.input_token_limit.filter(|n| *n > 0);
+            let input_token_limit = model
+                .input_token_limit
+                .filter(|n| *n > 0)
+                .or_else(|| {
+                    model
+                        .max_input_tokens
+                        .filter(|n| *n > 0)
+                });
             let context_length = model
                 .context_length
                 .filter(|n| *n > 0)
                 .or_else(|| {
                     model.context_window.filter(|n| *n > 0)
+                })
+                .or_else(|| {
+                    model
+                        .max_context_length
+                        .filter(|n| *n > 0)
+                })
+                .or_else(|| {
+                    model.max_model_len.filter(|n| *n > 0)
                 });
             Some(CatalogEntry {
                 id,
