@@ -27,6 +27,18 @@ pub struct Page {
     pub truncated: bool,
 }
 
+#[derive(Debug, Serialize)]
+pub(crate) struct SearchSource {
+    #[serde(flatten)]
+    result: SearchResult,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    excerpt: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    read_error: Option<String>,
+}
+
 /// Разрешает веб-адрес без учётных данных и сетевых протоколов других служб.
 fn address(value: &str) -> Result<Url> {
     let mut url = Url::parse(value.trim())
@@ -408,13 +420,111 @@ pub async fn search(
     let mut url =
         Url::parse("https://html.duckduckgo.com/html/")?;
     url.query_pairs_mut().append_pair("q", query.trim());
+    search_url(url, token).await
+}
+
+async fn search_url(
+    url: Url,
+    token: &CancellationToken,
+) -> Result<Vec<SearchResult>> {
     tokio::select! {
+        biased;
         _ = token.cancelled() => bail!("Поиск отменён"),
         result = tokio::time::timeout(Duration::from_secs(30), fetch(url.as_str(), token)) => {
             let (_, html) = result.context("Истекло время поиска")??;
             parse_search(&html)
         }
     }
+}
+
+/// Поиск с фильтрами и чтением первых публичных источников.
+pub(crate) async fn search_advanced(
+    query: &str,
+    site: Option<&str>,
+    period: Option<&str>,
+    token: &CancellationToken,
+) -> Result<Vec<SearchSource>> {
+    let query = query.trim();
+    ensure!(
+        !query.is_empty() && query.chars().count() <= 500,
+        "Введите поисковый запрос до 500 символов"
+    );
+    let mut url =
+        Url::parse("https://html.duckduckgo.com/html/")?;
+    let query = if let Some(site) = site {
+        let site = site.trim();
+        ensure!(
+            site.len() <= 253
+                && site.contains('.')
+                && site.split('.').all(|label| !label
+                    .is_empty()
+                    && label.len() <= 63
+                    && !label.starts_with('-')
+                    && !label.ends_with('-')
+                    && label.bytes().all(|byte| byte
+                        .is_ascii_alphanumeric()
+                        || byte == b'-')),
+            "Укажите домен без протокола и пути"
+        );
+        format!("{query} site:{site}")
+    } else {
+        query.to_owned()
+    };
+    url.query_pairs_mut().append_pair("q", &query);
+    if let Some(period) = period {
+        let filter = match period {
+            "day" => "d",
+            "week" => "w",
+            "month" => "m",
+            "year" => "y",
+            _ => bail!(
+                "Период поиска: day, week, month или year"
+            ),
+        };
+        url.query_pairs_mut().append_pair("df", filter);
+    }
+
+    let results = search_url(url, token).await?;
+    let sources = futures_util::stream::iter(
+        results.into_iter().enumerate(),
+    )
+    .map(|(index, result)| async move {
+        let mut source = SearchSource {
+            result,
+            source_url: None,
+            excerpt: None,
+            read_error: None,
+        };
+        if index < 3 {
+            match read(&source.result.url, token).await {
+                Ok(page)
+                    if !page.text.trim().is_empty() =>
+                {
+                    source.source_url = Some(page.url);
+                    source.excerpt =
+                        Some(compact(&page.text, 3600));
+                }
+                Ok(_) => {
+                    source.read_error = Some(
+                        "На странице нет доступного текста"
+                            .into(),
+                    )
+                }
+                Err(error) => {
+                    source.read_error = Some(compact(
+                        &error.to_string(),
+                        240,
+                    ))
+                }
+            }
+        }
+        source
+    })
+    .buffered(3)
+    .collect()
+    .await;
+    ensure!(!token.is_cancelled(), "Поиск отменён");
+    Ok(sources)
 }
 
 /// Загружает сайт для анализа агентом. Результат содержит адрес для цитирования.

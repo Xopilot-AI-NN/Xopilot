@@ -231,6 +231,7 @@ pub fn title(tool: &str) -> &str {
         "create_canvas" => "Создание Canvas",
         "update_canvas" => "Изменение Canvas",
         "search_memory" => "Поиск в памяти",
+        "search_web_advanced" => "Расширенный веб-поиск",
         "save_memory" => "Сохранение в память",
         "search_web" => "Поиск DuckDuckGo",
         "read_website" => "Чтение сайта",

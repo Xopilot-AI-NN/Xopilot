@@ -142,7 +142,9 @@ pub(crate) fn classify(
             OperationKind::ProjectRead,
             RiskLevel::Low,
         )),
-        "search_web" | "read_website" => Some((
+        "search_web"
+        | "search_web_advanced"
+        | "read_website" => Some((
             OperationKind::ExternalRead,
             RiskLevel::Medium,
         )),
@@ -368,6 +370,12 @@ fn format_details(
         "search_web" => format!(
             "Поисковый запрос: {}",
             arguments["query"].as_str().unwrap_or("")
+        ),
+        "search_web_advanced" => format!(
+            "Поисковый запрос: {}\nДомен: {}\nПериод: {}\nБудут открыты первые три источника.",
+            arguments["query"].as_str().unwrap_or(""),
+            arguments["site"].as_str().unwrap_or("любой"),
+            arguments["period"].as_str().unwrap_or("любой"),
         ),
         "read_website" => format!(
             "URL: {}",

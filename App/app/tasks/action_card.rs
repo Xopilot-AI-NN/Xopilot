@@ -91,8 +91,11 @@ fn work_group(action: &Action) -> WorkGroup {
         | "list_project_files" | "read_canvas"
         | "create_canvas" | "update_canvas"
         | "list_canvases" => WorkGroup::Files,
-        "search_project" | "search_web"
-        | "search_chats" | "search_memory"
+        "search_project"
+        | "search_web"
+        | "search_web_advanced"
+        | "search_chats"
+        | "search_memory"
         | "read_website" => WorkGroup::Search,
         _ => WorkGroup::Other,
     }
@@ -423,8 +426,11 @@ fn ToolCard(
         }
         "write_project_file" | "create_canvas"
         | "update_canvas" => "edit_note",
-        "search_project" | "search_web"
-        | "search_chats" | "search_memory" => "search",
+        "search_project"
+        | "search_web"
+        | "search_web_advanced"
+        | "search_chats"
+        | "search_memory" => "search",
         "read_user_memory" => "bookmarks",
         "save_memory" => "bookmark_add",
         _ => "construction",

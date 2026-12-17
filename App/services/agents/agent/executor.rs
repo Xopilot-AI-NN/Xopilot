@@ -194,6 +194,15 @@ pub(super) async fn execute(
             web::search(string(arguments, "query")?, token)
                 .await?
         )),
+        "search_web_advanced" => Ok(json!(
+            web::search_advanced(
+                string(arguments, "query")?,
+                arguments["site"].as_str(),
+                arguments["period"].as_str(),
+                token,
+            )
+            .await?
+        )),
         "read_website" => Ok(json!(
             web::read(string(arguments, "url")?, token)
                 .await?
