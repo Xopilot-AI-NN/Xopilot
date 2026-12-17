@@ -584,7 +584,10 @@ async fn send_one(
                                 .find(|a| a.state == "running" && !a.is_service_step() && a.tool != task_history::TEAM_SUMMARY) {
                                 action.state = "approval".into();
                             }
-                            value.approval = Some(approval);
+                            value.with_run_mut(id, |run| *run.approval = Some(approval));
+                            if value.active != Some(id) {
+                                value.unread_chats.insert(id);
+                            }
                         }
                         Some(services::agent::Event::ToolResult { .. }) => {}
                         Some(services::agent::Event::ToolStarted { id, tool, mut arguments }) => {
@@ -809,7 +812,7 @@ async fn send_one(
     };
     {
         let mut value = state.write();
-        value.approval = None;
+        value.with_run_mut(id, |run| *run.approval = None);
         if value.active == Some(id) {
             value.agent_control = None;
             value.agent_progress.clear();
@@ -911,16 +914,23 @@ pub fn answer_action(
     accepted: bool,
 ) {
     let mut value = state.write();
-    for action in
-        value.action_history.values_mut().flatten()
-    {
-        if action.state == "approval" {
-            action.state =
-                if accepted { "running" } else { "failed" }
-                    .into();
-        }
-    }
     if let Some(approval) = value.approval.take() {
+        if let Some(request) = value.active_request
+            && let Some(actions) =
+                value.action_history.get_mut(&request)
+        {
+            for action in actions
+                .iter_mut()
+                .filter(|action| action.state == "approval")
+            {
+                action.state = if accepted {
+                    "running"
+                } else {
+                    "failed"
+                }
+                .into();
+            }
+        }
         approval.answer(accepted);
     }
 }

@@ -208,6 +208,16 @@ pub(crate) fn evaluate(
                     .to_owned(),
             );
         }
+        OperationKind::ComputerControl
+            if !super::super::pc_session::allowed(
+                &context.store,
+            )
+            .unwrap_or(false) =>
+        {
+            return PermissionDecision::Deny(
+                "Разрешите управление устройством в настройках конфиденциальности".into(),
+            );
+        }
         _ => {}
     }
 

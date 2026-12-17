@@ -12,6 +12,32 @@ use tokio_util::sync::CancellationToken;
 use super::db::Store;
 
 const LIFETIME: Duration = Duration::from_secs(300);
+pub(crate) const DEVICE_CONTROL_SETTING: &str =
+    "device_control_enabled";
+
+pub(crate) fn allowed(owner: &Store) -> Result<bool> {
+    owner.with(|db| {
+        Ok(db.get_setting(DEVICE_CONTROL_SETTING)?.map_or(
+            !cfg!(target_os = "android"),
+            |value| value == "true",
+        ))
+    })
+}
+
+pub(crate) fn revoke(owner: &Store) {
+    let active =
+        current().lock().ok().and_then(|current| {
+            current
+                .as_ref()
+                .filter(|session| {
+                    session.0.owner.same_database(owner)
+                })
+                .cloned()
+        });
+    if let Some(active) = active {
+        active.stop();
+    }
+}
 #[cfg(all(target_os = "linux", feature = "desktop"))]
 const ACTION_LIMIT: Duration = Duration::from_secs(8);
 #[cfg(all(target_os = "linux", feature = "desktop"))]
@@ -76,6 +102,10 @@ impl Session {
         root: &Path,
         previous: Option<&Self>,
     ) -> Result<Self> {
+        ensure!(
+            allowed(&owner)?,
+            "Разрешите управление устройством в настройках конфиденциальности"
+        );
         ensure!(
             cfg!(all(
                 target_os = "linux",

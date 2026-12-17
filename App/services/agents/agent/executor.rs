@@ -62,6 +62,8 @@ pub(super) fn computer_granted(
 ) -> bool {
     context.settings.enabled
         && !context.settings.read_only
+        && pc_session::allowed(&context.store)
+            .unwrap_or(false)
         && platform_capabilities::capabilities()
             .computer_control
             .is_supported()

@@ -90,12 +90,34 @@
     accent-color: var(--accent);
 }
 
-.agent-approval {
-    max-width: 720px;
+.chat-approval {
+    flex-shrink: 0;
+    width: min(calc(100% - 24px), 720px);
+    align-self: center;
+    margin: 0 12px 8px;
+    padding: 10px 12px;
+    background: var(--raised);
+    border: 1px solid var(--outline);
+    border-radius: 14px;
+}
+
+.chat-approval-heading {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--text);
+}
+
+.chat-approval-heading .material-icons { color: var(--accent); }
+.chat-approval-heading h2 { margin: 0; font-size: 15px; }
+.chat-approval-buttons { justify-content: flex-end; gap: 6px; }
+
+@media (max-width: 600px) {
+    .chat-approval-buttons .button { padding-inline: 8px; }
 }
 
 .approval-details {
-    max-height: 45dvh;
+    max-height: 24dvh;
     overflow: auto;
     white-space: pre-wrap;
     overflow-wrap: anywhere;

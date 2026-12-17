@@ -186,7 +186,6 @@ pub fn build_window() -> Element {
         notice,
         pending_screen,
         pending_section,
-        approval,
         outside_chat,
     ) = use_memo(move || {
         let value = state.read();
@@ -203,16 +202,9 @@ pub fn build_window() -> Element {
                 .flatten(),
             value.pending_screen,
             value.pending_section,
-            value.approval.as_ref().map(|approval| {
-                (
-                    approval.title.clone(),
-                    approval.details.clone(),
-                )
-            }),
             value.screen != state::Screen::Chat,
         )
     })();
-    let approval_open = approval.is_some();
     use_effect(use_reactive(
         (&theme, &ready, &has_store),
         |(_, ready, has_store)| {
@@ -279,12 +271,9 @@ pub fn build_window() -> Element {
         },
     ));
     use_effect(use_reactive(
-        (&pending_screen, &pending_section, &approval_open),
-        move |(screen, section, approval)| {
-            if screen.is_some()
-                || section.is_some()
-                || approval
-            {
+        (&pending_screen, &pending_section),
+        move |(screen, section)| {
+            if screen.is_some() || section.is_some() {
                 document::eval(include_str!(
                     "shared/dialog_focus.js"
                 ));
@@ -295,10 +284,15 @@ pub fn build_window() -> Element {
         feature = "desktop",
         not(target_os = "android")
     ))]
-    let pet = rsx! {
-        pet::build_pet {
-            ready: ready && has_store,
-            active: ready && !outside_chat && !approval_open && pending_screen.is_none() && pending_section.is_none(),
+    let pet = {
+        let approval_open = use_memo(move || {
+            state.read().approval.is_some()
+        })();
+        rsx! {
+            pet::build_pet {
+                ready: ready && has_store,
+                active: ready && !outside_chat && !approval_open && pending_screen.is_none() && pending_section.is_none(),
+            }
         }
     };
     #[cfg(not(all(
@@ -469,54 +463,6 @@ pub fn build_window() -> Element {
                                 class: "button danger",
                                 onclick: move |_| state::discard_pending(state),
                                 "Отбросить и перейти"
-                            }
-                        }
-                    }
-                }
-            }
-            if let Some((title, details)) = approval {
-                div {
-                    class: "modal-backdrop confirmation-backdrop",
-                    section {
-                        class: "confirmation agent-approval",
-                        role: "alertdialog",
-                        "aria-modal": "true",
-                        "aria-label": "Подтверждение действия агента",
-                        tabindex: -1,
-                        onkeydown: move |event: KeyboardEvent| {
-                            if event.key() == Key::Escape {
-                                event.stop_propagation();
-                                state::answer_action(state, false);
-                            }
-                        },
-                        h2 {
-                            "{title}"
-                        }
-                        pre {
-                            class: "approval-details",
-                            "{details}"
-                        }
-                        div {
-                            class: "row dialog-actions",
-                            button {
-                                class: "button",
-                                onclick: move |_| state::answer_action(state, false),
-                                "Отклонить"
-                            }
-                            button {
-                                class: "button primary",
-                                onclick: move |_| {
-                                    state::answer_action(state, true);
-                                },
-                                "Разрешить действие"
-                            }
-                            button {
-                                class: "button danger",
-                                onclick: move |_| {
-                                    state::cancel(state);
-                                    state.write().approval = None;
-                                },
-                                "Остановить задачу"
                             }
                         }
                     }

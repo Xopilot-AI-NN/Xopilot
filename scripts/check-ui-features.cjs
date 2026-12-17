@@ -27,9 +27,9 @@ async function checkAgentActivity({root,evaluate,wait,click,input,close,check,un
     await click('Адаптивный агент');await input('#chat-prompt','Измени example.txt');await click('Отправить сообщение');await click('Пауза');
     await check('Текущий этап и пауза размещены в ленте', "return !!document.querySelector('.messages .agent-inline')&&!document.querySelector('.composer-area .agent-status');");
     await wait(650);
-    await check('Пауза удерживает следующие действия агента',"return !document.querySelector('.agent-approval')&&!![...document.querySelectorAll('button')].find(x=>x.innerText.includes('Продолжить'));");
+    await check('Пауза удерживает следующие действия агента',"return !document.querySelector('.chat-approval')&&!![...document.querySelectorAll('button')].find(x=>x.innerText.includes('Продолжить'));");
     assert.equal(fs.readFileSync(path.join(project,'example.txt'),'utf8'),'До действий агента');
-    await click('Продолжить');await until("return !!document.querySelector('.agent-approval');",'Нет подтверждения записи');
+    await click('Продолжить');await until("return !!document.querySelector('.chat-approval');",'Нет подтверждения записи');
     await check('Журнал показывает чтение и ожидание записи конкретного файла', `
         const read = document.querySelector('.agent-action[data-tool=read_project_file][data-state=completed]');
         const write = document.querySelector('.agent-action[data-tool=write_project_file][data-state=approval]');
@@ -40,7 +40,7 @@ async function checkAgentActivity({root,evaluate,wait,click,input,close,check,un
     await click('Разрешить действие');await until("return !document.querySelector('button[title=\"Остановить ответ\"]');",'Агент не завершился');
     assert.equal(fs.readFileSync(path.join(project,'example.txt'),'utf8'),'Изменено агентом');
     await check('Результат агента появляется после выполнения инструмента',"return document.querySelector('.message.assistant').innerText.includes('Файл изменён агентом');");
-    await input('#chat-prompt','Ещё одна правка');await click('Отправить сообщение');await until("return !!document.querySelector('.agent-approval');",'Нет повторного подтверждения');await click('Отклонить');
+    await input('#chat-prompt','Ещё одна правка');await click('Отправить сообщение');await until("return !!document.querySelector('.chat-approval');",'Нет повторного подтверждения');await click('Отклонить');
     await until("return !document.querySelector('button[title=\"Остановить ответ\"]');",'Агент не обработал отказ');
     assert.equal(fs.readFileSync(path.join(project,'example.txt'),'utf8'),'Изменено агентом');
     await check('Отказ оставляет файл нетронутым',"return document.querySelector('.message.assistant').innerText.includes('Действие отклонено');");

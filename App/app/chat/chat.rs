@@ -574,6 +574,7 @@ pub fn build_chat() -> Element {
                 }
             }
         }
+        ApprovalCard {}
         composer::prompt::build_prompt {
         }
         if *deleting.read() {
@@ -626,6 +627,47 @@ pub fn build_chat() -> Element {
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+#[component]
+fn ApprovalCard() -> Element {
+    let app = use_context::<Signal<AppState>>();
+    let approval = use_memo(move || {
+        let value = app.read();
+        let approval = value.approval.as_ref()?;
+        Some((
+            approval.title.clone(),
+            approval.details.clone(),
+        ))
+    });
+    let Some((title, details)) = approval() else {
+        return rsx! {};
+    };
+    rsx! {
+        section {
+            class: "chat-approval",
+            "aria-labelledby": "chat-approval-title",
+            onkeydown: move |event| {
+                if event.key() == Key::Escape {
+                    event.stop_propagation();
+                    state::answer_action(app, false);
+                }
+            },
+            div { class: "chat-approval-heading", role: "status",
+                icons::build_icon { name: "verified_user" }
+                h2 { id: "chat-approval-title", "{title}" }
+            }
+            pre { class: "approval-details", "{details}" }
+            div { class: "row chat-approval-buttons",
+                button { class: "button danger", onclick: move |_| {
+                    state::cancel(app);
+                    state::answer_action(app, false);
+                }, "Остановить задачу" }
+                button { class: "button", onclick: move |_| state::answer_action(app, false), "Отклонить" }
+                button { class: "button primary", onclick: move |_| state::answer_action(app, true), "Разрешить действие" }
             }
         }
     }

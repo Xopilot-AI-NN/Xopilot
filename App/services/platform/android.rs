@@ -71,6 +71,20 @@ pub fn cache_startup_color(color: i32) -> Result<()> {
     })
 }
 
+pub(crate) fn open_permission_settings(
+    notifications: bool,
+) -> Result<()> {
+    with_context(|env, activity| {
+        env.call_method(
+            activity,
+            jni_str!("openPermissionSettings"),
+            jni_sig!("(Z)V"),
+            &[JValue::Bool(notifications)],
+        )?;
+        Ok(())
+    })
+}
+
 /// Отмечает готовый интерфейс после кадра и шрифтов для честного Android startup timing.
 pub fn report_fully_drawn() -> Result<()> {
     with_context(|env, activity| {

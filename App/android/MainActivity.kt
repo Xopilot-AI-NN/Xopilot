@@ -2,10 +2,13 @@ package dev.dioxus.main
 
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.content.Intent
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.os.Bundle
+import android.net.Uri
+import android.provider.Settings
 import android.webkit.WebView
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
@@ -79,6 +82,16 @@ class MainActivity : WryActivity() {
         if (appearance.getInt("startup_rgb", -1) != rgb) {
             appearance.edit().putInt("startup_rgb", rgb).apply()
         }
+    }
+
+    fun openPermissionSettings(notifications: Boolean) {
+        val intent = if (notifications) {
+            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+        } else {
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null))
+        }
+        startActivity(intent)
     }
 
     private fun startupColor(): Int {

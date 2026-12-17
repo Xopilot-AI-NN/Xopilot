@@ -135,6 +135,7 @@ pub async fn initialize(mut state: Signal<AppState>) {
             agent,
             actions,
             session,
+            notifications_muted,
         }) => {
             // Карта прокрутки устанавливается до эффектов вновь открываемых окон.
             if let Ok(json) =
@@ -151,6 +152,7 @@ pub async fn initialize(mut state: Signal<AppState>) {
             let mut value = state.write();
             value.store = Some(store);
             value.agent = agent;
+            value.notifications_muted = notifications_muted;
             value.action_history = actions;
             value.apply(snapshot);
             value.screen = session.screen;

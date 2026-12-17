@@ -158,6 +158,7 @@ pub(super) fn build_privacy() -> Element {
                     p { "При использовании внешнего API запрос и контекст, включая передаваемые вложения, уходят выбранному провайдеру. Веб-поиск агента отправляет поисковые запросы отдельно, даже с локальной моделью." }
                 }
             }
+            Permissions {}
             section { class: "storage-privacy-card", "aria-labelledby": "privacy-controls-title",
                 h2 { id: "privacy-controls-title", "Управление конфиденциальностью" }
                 div { class: "settings-panel-actions",
@@ -168,6 +169,89 @@ pub(super) fn build_privacy() -> Element {
                 }
             }
         }
+    }
+}
+
+#[component]
+fn Permissions() -> Element {
+    rsx! {
+        section { class: "storage-privacy-card", "aria-labelledby": "privacy-permissions-title",
+            h2 { id: "privacy-permissions-title", "Разрешения" }
+            div { class: "settings-panel-actions", PermissionRows {} }
+        }
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+#[component]
+fn PermissionRows() -> Element {
+    let mut state = use_context::<Signal<AppState>>();
+    let mut device = use_resource(move || async move {
+        let store = state::store(state)?;
+        services::runtime::blocking(move || {
+            services::pc_session::allowed(&store)
+        })
+        .await
+    });
+    let (device_allowed, supported, notifications) = (
+        device
+            .read()
+            .as_ref()
+            .and_then(|result| result.as_ref().ok())
+            .copied(),
+        services::platform_capabilities::capabilities()
+            .computer_control
+            .is_supported(),
+        !state.read().notifications_muted,
+    );
+    rsx! {
+                    button { class: "settings-navigation-row", r#type: "button", role: "switch", "aria-label": "Уведомления приложения",
+                        "aria-checked": notifications.to_string(),
+                        onclick: move |_| {
+                            let next = state.peek().notifications_muted;
+                            let result = state::store(state).and_then(|store| store.with(|db| {
+                                Ok(db.set_setting("app_notifications", if next { "true" } else { "false" })?)
+                            }));
+                            if result.is_ok() {
+                                state.write().notifications_muted = !next;
+                            }
+                            state::report(state, result);
+                        },
+                        div { class: "settings-panel-icon", icons::build_icon { name: "notifications_none" } }
+                        span { class: "settings-row-copy", strong { "Уведомления приложения" } small { "Показывать уведомления о завершённых действиях" } }
+                        span { if notifications { "Вкл" } else { "Выкл" } }
+                    }
+                    button { class: "settings-navigation-row", r#type: "button", role: "switch", "aria-label": "Управление устройством",
+                        "aria-checked": (supported && device_allowed == Some(true)).to_string(),
+                        disabled: !supported || device_allowed.is_none(),
+                        onclick: move |_| {
+                            let Some(allowed) = device_allowed else { return };
+                            let result = state::store(state).and_then(|store| {
+                                store.with(|db| Ok(db.set_setting(services::pc_session::DEVICE_CONTROL_SETTING, if allowed { "false" } else { "true" })?))?;
+                                if allowed { services::pc_session::revoke(&store); }
+                                Ok(())
+                            });
+                            if result.is_ok() { device.restart(); }
+                            state::report(state, result);
+                        },
+                        div { class: "settings-panel-icon", icons::build_icon { name: "devices" } }
+                        span { class: "settings-row-copy", strong { "Управление устройством" }
+                            small { if supported { "Агент запрашивает доступ перед действием" } else { "Недоступно в этой сборке" } }
+                        }
+                        span { if device_allowed == Some(true) && supported { "Вкл" } else { "Выкл" } }
+                    }
+    }
+}
+
+#[cfg(target_os = "android")]
+#[component]
+fn PermissionRows() -> Element {
+    let app = use_context::<Signal<AppState>>();
+    rsx! {
+            PanelAction { icon: "notifications_none", label: "Уведомления приложения", description: "Настройки уведомлений Android",
+                onclick: move |_| state::report(app, services::android::open_permission_settings(true)) }
+            PanelAction { icon: "devices", label: "Управление устройством", description: "Системные разрешения Xopilot",
+                onclick: move |_| state::report(app, services::android::open_permission_settings(false)) }
     }
 }
 

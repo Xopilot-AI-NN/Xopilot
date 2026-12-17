@@ -18,6 +18,7 @@ pub struct Prepared {
     pub agent: agent::Settings,
     pub actions: HashMap<i64, Vec<task_history::Action>>,
     pub session: ui_session::Session,
+    pub notifications_muted: bool,
 }
 
 static PREPARATION: OnceLock<
@@ -55,6 +56,10 @@ fn load() -> Result<Prepared> {
     let actions =
         task_history::load(&store, &snapshot.messages)?;
     let session = ui_session::load(&store)?;
+    let notifications_muted = store.with(|db| {
+        Ok(db.get_setting("app_notifications")?.as_deref()
+            == Some("false"))
+    })?;
     tracing::info!(
         prepare_ms = began.elapsed().as_millis(),
         "Хранилище подготовлено"
@@ -66,6 +71,7 @@ fn load() -> Result<Prepared> {
         agent,
         actions,
         session,
+        notifications_muted,
     })
 }
 

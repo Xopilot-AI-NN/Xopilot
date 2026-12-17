@@ -113,7 +113,6 @@ fn can_open_drawer(value: &AppState) -> bool {
         && value.store.is_some()
         && value.screen == Screen::Chat
         && !value.sidebar
-        && value.approval.is_none()
         && value.pending_screen.is_none()
         && value.pending_section.is_none()
 }
@@ -199,15 +198,15 @@ pub fn build_session_lifecycle() -> Element {
                     && !value.sidebar;
                 let drawer = value.sidebar;
                 drop(value);
-                if approval {
-                    state::answer_action(state, false);
-                } else if pending {
+                if pending {
                     state.write().pending_screen = None;
                     state.write().pending_section = None;
                 } else if drawer {
                     state.write().sidebar = false;
                 } else if !root {
                     state::dismiss(state);
+                } else if approval {
+                    state::answer_action(state, false);
                 } else {
                     persist(state).await;
                     #[cfg(target_os = "android")]

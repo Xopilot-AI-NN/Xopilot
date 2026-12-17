@@ -65,7 +65,14 @@ pub fn build_activity_dock() -> Element {
         }
     });
     let error = state.read().error.clone();
-    let notice = state.read().notice.clone();
+    let notice = {
+        let value = state.read();
+        if value.notifications_muted {
+            None
+        } else {
+            value.notice.clone()
+        }
+    };
     let import = imported.read().clone();
     let voice = speech.read().clone();
     rsx! {
