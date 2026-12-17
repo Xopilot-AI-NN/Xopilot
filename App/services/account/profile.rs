@@ -150,6 +150,13 @@ pub(crate) fn utc_datetime_string() -> String {
     let hour = rem / 3_600;
     let min = (rem % 3_600) / 60;
     let sec = rem % 60;
+    let (year, month, day) = utc_date_parts(days);
+    format!(
+        "{year:04}-{month:02}-{day:02} {hour:02}:{min:02}:{sec:02}"
+    )
+}
+
+pub(super) fn utc_date_parts(days: i64) -> (i64, u64, u64) {
     // Алгоритм Ховарда Хиннанта (civil_from_days) для форматирования YYYY-MM-DD без внешних крейтов.
     let z = days + 719_468;
     let era =
@@ -164,9 +171,7 @@ pub(crate) fn utc_datetime_string() -> String {
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = y + if m <= 2 { 1 } else { 0 };
-    format!(
-        "{y:04}-{m:02}-{d:02} {hour:02}:{min:02}:{sec:02}"
-    )
+    (y, m, d)
 }
 
 pub(crate) fn local_datetime_string() -> String {

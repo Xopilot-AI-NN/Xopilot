@@ -358,14 +358,9 @@ pub(super) async fn execute(
                 .and_then(|v| v.as_str())
                 .map(str::trim)
                 .filter(|c| {
-                    matches!(
-                        *c,
-                        "fact"
-                            | "name"
-                            | "preferences"
-                            | "work"
-                            | "goals"
-                    )
+                    user_memory::CATEGORIES
+                        .iter()
+                        .any(|(id, _, _)| id == c)
                 });
             let (inferred_category, text) =
                 user_memory::statement(input).unwrap_or((

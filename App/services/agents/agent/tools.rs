@@ -202,9 +202,9 @@ const TOOL_CATALOG: &[(&str, &str, ToolScope, &str)] = {
         ),
         (
             "save_memory",
-            "{text,category?:name|preferences|work|goals|fact}",
+            "{text,category?:name|preferences|work|goals|fact|hardware|games|languages|music}",
             Change,
-            "Save an enduring user fact/preference when the user asks to remember something or shares lasting profile info (name->name, style/tools->preferences, job/projects->work, long-term plans->goals, other->fact). NEVER save one-off tasks, questions, greetings, secrets/tokens, or guesses. Requires confirmation.",
+            "Save an enduring user fact or preference when the user asks to remember something or shares lasting profile info. Preserve an event's date when stated. NEVER save one-off tasks, questions, greetings, secrets/tokens, or guesses. Requires confirmation.",
         ),
         (
             "list_recent_chats",

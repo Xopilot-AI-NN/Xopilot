@@ -4,18 +4,12 @@ use crate::{
         shared::{icons, select::build_select},
         state::{self, AppState},
     },
-    services::user_memory,
+    services::user_memory::{
+        self, CATEGORIES, MemoryChange,
+    },
 };
 use dioxus::prelude::*;
 use serde_json::Value;
-
-const CATEGORIES: [(&str, &str); 5] = [
-    ("fact", "Сведения"),
-    ("name", "Имя"),
-    ("preferences", "Предпочтения"),
-    ("work", "Работа"),
-    ("goals", "Цели"),
-];
 
 #[component]
 pub fn build_memory(mut dirty: Signal<bool>) -> Element {
@@ -54,10 +48,15 @@ pub fn build_memory(mut dirty: Signal<bool>) -> Element {
     };
     let enabled = snapshot["enabled"] != false;
     let automatic = snapshot["automatic"] != false;
-    let items = snapshot["items"]
+    let mut items = snapshot["items"]
         .as_array()
         .cloned()
         .unwrap_or_default();
+    items.sort_by(|a, b| {
+        b["updated"].as_f64().unwrap_or_default().total_cmp(
+            &a["updated"].as_f64().unwrap_or_default(),
+        )
+    });
     let mut configure =
         move |enabled: bool, automatic: bool| {
             let result =
@@ -126,7 +125,7 @@ pub fn build_memory(mut dirty: Signal<bool>) -> Element {
                     div { class: "memory-entry-actions",
                         build_select {
                             id: "memory-category", label: "Категория памяти", value: category.read().clone(),
-                            options: CATEGORIES.into_iter().map(|(id, label)| (id.into(), label.into())).collect::<Vec<_>>(),
+                            options: CATEGORIES.iter().map(|(id, label, _)| ((*id).into(), (*label).into())).collect::<Vec<_>>(),
                             onchange: move |value| {
                                 category.set(value);
                                 update_dirty(dirty, selected, text, category);
@@ -153,14 +152,23 @@ pub fn build_memory(mut dirty: Signal<bool>) -> Element {
             if items.is_empty() && !*editing.read() {
                 p { class: "memory-empty", "Пока нет записей. Добавьте то, что стоит учитывать в будущих разговорах." }
             }
-            ul { class: "memory-items",
-                for item in items {
-                    li { class: "memory-item", key: "{item[\"id\"]}",
+            for (topics, heading) in [(false, "Пользователь"), (true, "Темы")] {
+                if CATEGORIES.iter().any(|(id, _, topic)| *topic == topics && items.iter().any(|item| memory_category(item) == *id)) {
+                  div { class: "memory-section", key: "{heading}",
+                    h3 { "{heading}" }
+                    ul { class: "memory-items",
+                      for (id, label, _) in CATEGORIES.iter().filter(|(_, _, topic)| *topic == topics) {
+                        for item in items.iter().filter(|item| memory_category(item) == *id).cloned() {
+                          li { class: "memory-item", key: "{item[\"id\"]}",
                         div { class: "memory-item-copy",
+                            strong { "{label}" }
                             p { {item["text"].as_str().unwrap_or_default()} }
                             small {
-                                {CATEGORIES.iter().find(|(id, _)| Some(*id) == item["category"].as_str()).map_or("Сведения", |(_, label)| *label)}
-                                if item["automatic"] == true { " · Автозапоминание" }
+                                if let Some(date) = updated_label(&item) {
+                                    "Обновлено {date}"
+                                    if item["automatic"] == true { " · " }
+                                }
+                                if item["automatic"] == true { "Автозапоминание" }
                             }
                         }
                         button {
@@ -171,7 +179,7 @@ pub fn build_memory(mut dirty: Signal<bool>) -> Element {
                                 move |_| {
                                     if *dirty.peek() { return; }
                                     text.set(item["text"].as_str().unwrap_or_default().into());
-                                    category.set(item["category"].as_str().unwrap_or("fact").into());
+                                    category.set(memory_category(&item).into());
                                     selected.set(item.clone());
                                     editing.set(true);
                                     document::eval("document.getElementById('memory-entry-text')?.focus();");
@@ -193,6 +201,138 @@ pub fn build_memory(mut dirty: Signal<bool>) -> Element {
                             },
                             icons::build_icon { name: "delete_outline" }
                         }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+            }
+            MemoryEditor { enabled, on_updated: move |_| revision += 1 }
+        }
+    }
+}
+
+fn memory_category(item: &Value) -> &str {
+    item["category"]
+        .as_str()
+        .filter(|category| {
+            CATEGORIES
+                .iter()
+                .any(|(id, _, _)| id == category)
+        })
+        .unwrap_or("fact")
+}
+
+fn updated_label(item: &Value) -> Option<String> {
+    let (year, month, day) =
+        user_memory::date(&item["updated"])?;
+    let months = [
+        "янв.",
+        "февр.",
+        "мар.",
+        "апр.",
+        "мая",
+        "июня",
+        "июля",
+        "авг.",
+        "сент.",
+        "окт.",
+        "нояб.",
+        "дек.",
+    ];
+    Some(format!(
+        "{day} {} {year} г.",
+        months[(month - 1) as usize]
+    ))
+}
+
+#[component]
+fn MemoryEditor(
+    enabled: bool,
+    on_updated: EventHandler<()>,
+) -> Element {
+    let state = use_context::<Signal<AppState>>();
+    let mut request = use_signal(String::new);
+    let mut proposal =
+        use_signal(|| None::<Vec<MemoryChange>>);
+    let mut pending = use_signal(|| false);
+    let cancel =
+        use_hook(tokio_util::sync::CancellationToken::new);
+    let on_drop = cancel.clone();
+    use_drop(move || on_drop.cancel());
+    rsx! {
+        form { class: "memory-ai-editor",
+            onsubmit: move |event| {
+                event.prevent_default();
+                if !enabled || pending() || request.read().trim().is_empty() {
+                    return;
+                }
+                let query = request.read().trim().to_owned();
+                let cancel = cancel.child_token();
+                proposal.set(None);
+                pending.set(true);
+                spawn(async move {
+                    let result = async {
+                        let store = state::store(state)?;
+                        user_memory::propose_changes(store, query, cancel).await
+                    }.await;
+                    match result {
+                        Ok(changes) => proposal.set(Some(changes)),
+                        Err(error) => state::report(state, Err(error)),
+                    }
+                    pending.set(false);
+                });
+            },
+            label { class: "field", r#for: "memory-ai-request", "Изменить память с помощью ИИ" }
+            div { class: "memory-entry-actions",
+                input {
+                    id: "memory-ai-request", value: "{request}", maxlength: 1000, disabled: !enabled || pending(),
+                    placeholder: "Например, запомни, что я перешёл на Android",
+                    oninput: move |event| {
+                        request.set(event.value());
+                        proposal.set(None);
+                    }
+                }
+                button { class: "button", r#type: "submit", disabled: !enabled || pending() || request.read().trim().is_empty(),
+                    if pending() { "Готовим правки…" } else { "Предложить правки" }
+                }
+            }
+            if let Some(changes) = proposal.read().as_ref() {
+                if changes.is_empty() {
+                    p { class: "notice", role: "status", "ИИ не предложил изменений. Уточните, что запомнить, обновить или удалить." }
+                } else {
+                    ul {
+                        for change in changes {
+                            li {
+                                match (&change.original, &change.replacement) {
+                                    (Some(original), Some((text, _))) => rsx! { "Обновить «{original[\"text\"].as_str().unwrap_or_default()}» → {text}" },
+                                    (None, Some((text, _))) => rsx! { "Запомнить · {text}" },
+                                    (Some(original), None) => rsx! { "Удалить · {original[\"text\"].as_str().unwrap_or_default()}" },
+                                    _ => rsx! {},
+                                }
+                            }
+                        }
+                    }
+                    div { class: "memory-entry-actions",
+                        button { class: "button", r#type: "button", onclick: move |_| proposal.set(None), "Отмена" }
+                        button { class: "button primary", r#type: "button", disabled: !enabled,
+                            onclick: move |_| {
+                                let result = state::store(state).and_then(|store| {
+                                    if let Some(changes) = proposal.peek().as_ref() {
+                                        user_memory::apply_changes(&store, changes)?;
+                                    }
+                                    Ok(())
+                                });
+                                if result.is_ok() {
+                                    proposal.set(None);
+                                    request.set(String::new());
+                                    on_updated.call(());
+                                }
+                                state::report(state, result);
+                            },
+                            "Применить изменения"
+                        }
                     }
                 }
             }
@@ -209,8 +349,7 @@ fn update_dirty(
     let item = selected.peek();
     let changed = *text.peek()
         != item["text"].as_str().unwrap_or_default()
-        || *category.peek()
-            != item["category"].as_str().unwrap_or("fact");
+        || *category.peek() != memory_category(&item);
     dirty.set(changed);
 }
 
