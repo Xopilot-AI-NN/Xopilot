@@ -43,6 +43,17 @@ fn main() {
     #[cfg(target_os = "android")]
     xopilot::services::startup::preload();
 
+    let startup_head =
+        include_str!("app/theme/startup.html");
+    let startup_head = if cfg!(feature = "dev-test") {
+        startup_head.replace(
+            "xopilot-startup-color",
+            "xopilot-dev-test-startup-color",
+        )
+    } else {
+        startup_head.into()
+    };
+
     xopilot::flow_trace::step(
         "Запуск платформенного интерфейса Dioxus",
     );
@@ -53,6 +64,7 @@ fn main() {
         .with_cfg(
             dioxus::desktop::Config::new()
                 .with_menu(None)
+                .with_custom_head(startup_head)
                 // Убрал системное меню WebView с пунктом исследования элементов.
                 .with_disable_context_menu(true)
                 .with_window(
@@ -96,6 +108,7 @@ fn main() {
     dioxus::LaunchBuilder::mobile()
         .with_cfg(
             dioxus::mobile::Config::new()
+                .with_custom_head(startup_head)
                 .with_disable_context_menu(!cfg!(
                     feature = "dev-test"
                 )),

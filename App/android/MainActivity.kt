@@ -1,7 +1,9 @@
 package dev.dioxus.main
 
-import android.content.ComponentCallbacks2
+import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.os.Bundle
 import android.webkit.WebView
@@ -12,16 +14,28 @@ typealias BuildConfig = by.xopilot.app.BuildConfig
 
 class MainActivity : WryActivity() {
     private var xopilotWebView: WebView? = null
+    private val appearance by lazy {
+        @Suppress("DEPRECATION")
+        val metadata = packageManager.getApplicationInfo(packageName, PackageManager.GET_META_DATA).metaData
+        val name = if (metadata?.getBoolean("by.xopilot.DEV_TEST") == true) {
+            "xopilot-dev-test-appearance"
+        } else {
+            "xopilot-appearance"
+        }
+        getSharedPreferences(name, MODE_PRIVATE)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // Не восстанавливаем устаревший снимок WebView после смерти процесса в фоне:
         // WryActivity заново поднимает Rust-контекст и привязывает свежий IPC.
         super.onCreate(null)
+        window.setBackgroundDrawable(ColorDrawable(startupColor()))
     }
 
     override fun onWebViewCreate(webView: WebView) {
         super.onWebViewCreate(webView)
         xopilotWebView = webView
+        webView.setBackgroundColor(startupColor())
         val script = buildSystemThemeScript()
         if (script != null && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             WebViewCompat.addDocumentStartJavaScript(webView, script, setOf("*"))
@@ -35,8 +49,23 @@ class MainActivity : WryActivity() {
             webView.onResume()
             webView.resumeTimers()
             applySystemThemeColors(webView)
-            webView.post {
-                webView.evaluateJavascript("window.dispatchEvent(new Event('xopilot-resume'));", null)
+        }
+    }
+
+    override fun onPause() {
+        xopilotWebView?.onPause()
+        super.onPause()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            xopilotWebView?.let { webView ->
+                webView.post {
+                    if (webView.isAttachedToWindow && hasWindowFocus()) {
+                        webView.evaluateJavascript("window.dispatchEvent(new Event('xopilot-resume'));", null)
+                    }
+                }
             }
         }
     }
@@ -46,11 +75,17 @@ class MainActivity : WryActivity() {
         xopilotWebView?.let { applySystemThemeColors(it) }
     }
 
-    override fun onTrimMemory(level: Int) {
-        super.onTrimMemory(level)
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
-            xopilotWebView?.clearCache(false)
+    fun cacheStartupColor(rgb: Int) {
+        if (appearance.getInt("startup_rgb", -1) != rgb) {
+            appearance.edit().putInt("startup_rgb", rgb).apply()
         }
+    }
+
+    private fun startupColor(): Int {
+        val rgb = appearance.getInt("startup_rgb", -1)
+        if (rgb in 0..0xFFFFFF) return rgb or Color.BLACK
+        val dark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        return if (dark) Color.rgb(32, 62, 68) else Color.WHITE
     }
 
     private fun applySystemThemeColors(webView: WebView) {

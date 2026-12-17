@@ -58,6 +58,19 @@ pub fn move_to_background() -> Result<()> {
     })
 }
 
+/// Сохраняет только RGB фона первого кадра. Значение -1 выбирает системную палитру.
+pub fn cache_startup_color(color: i32) -> Result<()> {
+    with_context(|env, activity| {
+        env.call_method(
+            activity,
+            jni_str!("cacheStartupColor"),
+            jni_sig!("(I)V"),
+            &[JValue::Int(color)],
+        )?;
+        Ok(())
+    })
+}
+
 /// Отмечает готовый интерфейс после кадра и шрифтов для честного Android startup timing.
 pub fn report_fully_drawn() -> Result<()> {
     with_context(|env, activity| {

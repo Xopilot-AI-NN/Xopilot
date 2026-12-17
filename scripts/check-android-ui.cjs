@@ -265,7 +265,16 @@ function screenshot(name) {
   if (adb("shell", "pidof", app).trim() !== pid)
     throw Error("Home пересоздал процесс");
   results.push("Home сохраняет тот же процесс");
-  await ui.click("Открыть меню");
+  const [menuX, menuY] = await evaluate(`
+    const menu = Array.from(document.querySelectorAll('button[aria-label="Открыть меню"]'))
+      .find(button => button.getClientRects().length);
+    if (!menu) throw Error('Кнопка меню не видна после возврата');
+    const r = menu.getBoundingClientRect();
+    return [r.left + r.width / 2, r.top + r.height / 2].map(value => Math.round(value * devicePixelRatio));
+  `);
+  androidInput("tap", String(menuX), String(menuY));
+  await ui.until("return !!document.querySelector('.drawer-layer.open');", "Касание кнопки меню после возврата не сработало");
+  results.push("Касание кнопки меню работает после возврата из фона");
   await ui.click("Настройки");
   androidInput("keyevent", "KEYCODE_BACK");
   await wait(300);

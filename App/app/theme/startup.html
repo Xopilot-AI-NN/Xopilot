@@ -1,0 +1,16 @@
+<meta name="color-scheme" content="light dark">
+<style>
+    html { background: var(--xopilot-startup-bg, #fff); }
+    @media (prefers-color-scheme: dark) {
+        html { background: var(--xopilot-startup-bg, #203e44); }
+    }
+    .app[data-ready="false"] { visibility: hidden; }
+</style>
+<script>
+    try {
+        const color = localStorage.getItem('xopilot-startup-color');
+        if (/^#[0-9a-f]{6}$/.test(color)) {
+            document.documentElement.style.setProperty('--xopilot-startup-bg', color);
+        }
+    } catch (_) {}
+</script>

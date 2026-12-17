@@ -247,6 +247,11 @@ function installDrawerSwipe(onOpen, onEdgeChange, onClose) {
 
     document.addEventListener('touchcancel', reset, passive);
     document.addEventListener('visibilitychange', () => { reset(); scheduleEdge(); });
+    window.addEventListener('xopilot-resume', () => {
+        swipe = undefined;
+        clearDragStyles();
+        scheduleEdge();
+    });
     document.addEventListener('selectionchange', scheduleEdge);
     window.addEventListener('xopilot-insets', scheduleEdge);
     window.addEventListener('resize', scheduleEdge);

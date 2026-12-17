@@ -213,6 +213,42 @@ pub fn build_window() -> Element {
         )
     })();
     let approval_open = approval.is_some();
+    use_effect(use_reactive(
+        (&theme, &ready, &has_store),
+        |(_, ready, has_store)| {
+            if !ready || !has_store {
+                return;
+            }
+            spawn(async move {
+                let color = document::eval(r#"
+                const app = document.querySelector('.app[data-ready=true]');
+                if (!app) return null;
+                const background = getComputedStyle(app).backgroundColor;
+                const rgb = background.match(/^rgb\((\d+),\s*(\d+),\s*(\d+)\)$/);
+                if (!rgb) return null;
+                const color = rgb.slice(1).map(Number);
+                const hex = '#' + color.map(value => value.toString(16).padStart(2, '0')).join('');
+                document.documentElement.style.setProperty('--xopilot-startup-bg', hex);
+                const system = app.dataset.theme === 'system';
+                const key = app.dataset.devTest === 'true' ? 'xopilot-dev-test-startup-color' : 'xopilot-startup-color';
+                try {
+                    if (system) localStorage.removeItem(key);
+                    else localStorage.setItem(key, hex);
+                } catch (_) {}
+                return system ? -1 : (color[0] << 16) | (color[1] << 8) | color[2];
+            "#).await;
+                #[cfg(target_os = "android")]
+            if let Ok(value) = color
+                && let Some(color) = value.as_i64()
+                && let Err(error) = services::android::cache_startup_color(color as i32)
+            {
+                tracing::debug!("{error:#}");
+            }
+                #[cfg(not(target_os = "android"))]
+                let _ = color;
+            });
+        },
+    ));
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     let workspace = use_memo(move || {
         state

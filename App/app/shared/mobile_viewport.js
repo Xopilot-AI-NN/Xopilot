@@ -75,6 +75,7 @@ if (!window.xopilotSetInsets) {
     window.visualViewport?.addEventListener('resize', schedule);
     window.visualViewport?.addEventListener('scroll', () => { resetScroll(); schedule(); });
     window.addEventListener('resize', schedule);
+    window.addEventListener('xopilot-resume', schedule);
     window.addEventListener('scroll', resetScroll, {passive: true});
     document.addEventListener?.('focusin', () => requestAnimationFrame(resetScroll), {passive: true});
     schedule();
