@@ -41,6 +41,7 @@ api! {
     tokens: unsafe extern "C" fn(Handle,c_int)->c_int => "litert_lm_engine_settings_set_max_num_tokens",
     threads: unsafe extern "C" fn(Handle,c_int)->c_int => "litert_lm_engine_settings_set_num_threads",
     single_threaded: unsafe extern "C" fn(Handle,bool)->c_int => "litert_lm_engine_settings_set_single_threaded_execution",
+    dispatch_dir: unsafe extern "C" fn(Handle,*const c_char)->c_int => "litert_lm_engine_settings_set_litert_dispatch_lib_dir",
     engine: unsafe extern "C" fn(Handle,*mut Handle)->c_int => "litert_lm_engine_create",
     engine_delete: unsafe extern "C" fn(Handle)->() => "litert_lm_engine_delete",
     config: unsafe extern "C" fn(*mut Handle)->c_int => "litert_lm_conversation_config_create",
@@ -132,6 +133,43 @@ const NOTICES: &[u8] = include_bytes!(concat!(
 /// Проверяет, включён ли нативный runtime в данную сборку.
 pub fn available() -> bool {
     env!("XOPILOT_LITERT_BUNDLED") == "1"
+}
+pub fn npu_backend_supported() -> bool {
+    cfg!(all(
+        target_os = "android",
+        target_arch = "aarch64"
+    ))
+}
+
+fn npu_dispatch_dir() -> Result<PathBuf> {
+    #[cfg(all(
+        target_os = "android",
+        target_arch = "aarch64"
+    ))]
+    {
+        let directory =
+            super::android::native_library_dir()?;
+        ensure!(
+            std::fs::read_dir(&directory)?.flatten().any(
+                |entry| {
+                    let name = entry.file_name();
+                    let name = name.to_string_lossy();
+                    name.starts_with("libLiteRtDispatch_")
+                        && name.ends_with(".so")
+                        && entry.path().is_file()
+                }
+            ),
+            "В этой сборке Android отсутствует драйвер LiteRT NPU"
+        );
+        Ok(directory)
+    }
+    #[cfg(not(all(
+        target_os = "android",
+        target_arch = "aarch64"
+    )))]
+    bail!(
+        "LiteRT NPU доступен на совместимых устройствах Android ARM64"
+    )
 }
 /// Возвращает упакованный runtime и сохраняет его лицензионные уведомления.
 #[cfg(target_os = "android")]
@@ -263,6 +301,18 @@ impl Engine {
             },
             api.settings_delete,
         )?;
+        if backend == "npu" {
+            let dir = npu_dispatch_dir()?;
+            let dir = CString::new(
+                dir.as_os_str().as_encoded_bytes(),
+            )?;
+            api.check(unsafe {
+                (api.dispatch_dir)(
+                    settings.pointer,
+                    dir.as_ptr(),
+                )
+            })?;
+        }
         api.check(unsafe {
             (api.tokens)(
                 settings.pointer,
@@ -281,6 +331,10 @@ impl Engine {
         let mut engine = ptr::null_mut();
         api.check(unsafe {
             (api.engine)(settings.pointer, &mut engine)
+        }).with_context(|| if backend == "npu" {
+            "Проверьте совместимость модели и драйвера NPU с устройством"
+        } else {
+            "Не удалось создать движок LiteRT"
         })?;
         drop(settings);
         ensure!(!engine.is_null(), "Модель не загрузилась");

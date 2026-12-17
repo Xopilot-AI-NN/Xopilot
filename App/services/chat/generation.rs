@@ -101,7 +101,9 @@ pub fn selected(store: &Store) -> Result<Configuration> {
         "LiteRT отсутствует в сборке"
     );
     ensure!(
-        ["auto", "cpu", "gpu"].contains(&backend.as_str()),
+        ["auto", "cpu", "gpu"].contains(&backend.as_str())
+            || (backend == "npu"
+                && super::litert::npu_backend_supported()),
         "Неизвестное устройство вычислений"
     );
     Ok(Configuration::Local {

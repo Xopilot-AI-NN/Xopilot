@@ -87,6 +87,17 @@ pub fn build_personalizations(
         state::report(state, result);
     });
     let theme = state.read().theme.clone();
+    let mut backends = vec![
+        ("auto".into(), "Автоматически · GPU / CPU".into()),
+        ("cpu".into(), "CPU".into()),
+        ("gpu".into(), "GPU".into()),
+    ];
+    if services::litert::npu_backend_supported() {
+        backends.push((
+            "npu".into(),
+            "NPU · совместимый драйвер и модель".into(),
+        ));
+    }
     #[cfg(all(
         feature = "desktop",
         not(target_os = "android")
@@ -350,11 +361,7 @@ pub fn build_personalizations(
                     id: "backend-choice",
                     label: "Ускорение ИИ",
                     value: backend.read().clone(),
-                    options: vec![
-                        ("auto".into(), "Автоматически · GPU / CPU".into()),
-                        ("cpu".into(), "CPU".into()),
-                        ("gpu".into(), "GPU".into()),
-                    ],
+                    options: backends,
                     disabled: state.read().busy,
                     onchange: move |selected: String| {
                         backend.set(selected.clone());

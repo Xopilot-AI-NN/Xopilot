@@ -55,6 +55,15 @@ for target in ${XOPILOT_ANDROID_TARGETS:-aarch64-linux-android x86_64-linux-andr
   dx build --android "${build_flags[@]}" -p xopilot --no-default-features --features "$features" --target "$target"
   mkdir -p "$native_bundle/$abi"
   cp "$project/app/src/main/jniLibs/$abi/"*.so "$native_bundle/$abi/"
+  if [[ "$abi" == arm64-v8a && -n "${XOPILOT_ANDROID_NPU_DIR:-}" ]]; then
+    test -d "$XOPILOT_ANDROID_NPU_DIR"
+    for library in "$XOPILOT_ANDROID_NPU_DIR"/lib*.so; do
+      [[ -f "$library" ]] || continue
+      destination="$native_bundle/$abi/${library##*/}"
+      [[ ! -e "$destination" ]] || { echo "Конфликт npu-библиотеки: ${library##*/}" >&2; exit 1; }
+      cp "$library" "$destination"
+    done
+  fi
 done
 rm -rf "$project/app/src/main/jniLibs"
 cp -R "$native_bundle" "$project/app/src/main/jniLibs"

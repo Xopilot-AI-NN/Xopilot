@@ -389,6 +389,33 @@ pub fn open_url(url: &str) -> Result<()> {
     })
 }
 
+/// Возвращает защищённый каталог нативных библиотек установленного APK.
+#[cfg(target_arch = "aarch64")]
+pub(crate) fn native_library_dir() -> Result<PathBuf> {
+    with_context(|env, activity| {
+        let info = env
+            .call_method(
+                activity,
+                jni_str!("getApplicationInfo"),
+                jni_sig!(
+                    "()Landroid/content/pm/ApplicationInfo;"
+                ),
+                &[],
+            )?
+            .l()?;
+        let path = env
+            .get_field(
+                info,
+                jni_str!("nativeLibraryDir"),
+                jni_sig!("Ljava/lang/String;"),
+            )?
+            .l()?;
+        Ok(PathBuf::from(java_string(env, path)?.context(
+            "Каталог библиотек Android недоступен",
+        )?))
+    })
+}
+
 /// Находит приватный каталог Android с сохранением прежней истории.
 pub fn data_dir() -> Result<PathBuf> {
     with_context(|env, activity| {
