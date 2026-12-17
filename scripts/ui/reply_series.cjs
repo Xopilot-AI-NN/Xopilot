@@ -4,6 +4,7 @@ const unit = 'как запустить тест на unit2?';
 const topic = 'Как собрать проект на Linux?';
 const obsolete = 'Как включить обработку видео?';
 const multi = 'Дай три разных совета для тестов';
+const code = 'Покажи полный пример на Rhai';
 const question = 'Сколько дней в феврале?';
 const first = 'Начни с запуска unit2.';
 const revised = 'Для unit2 выбери режим CPU.';
@@ -61,6 +62,10 @@ async function mock(system, messages, reply, response) {
             batch('Второй совет.', 'Третий совет.');
             return true;
         }
+        if (request === code) {
+            batch('Продолжение примера.\n\n```rhai\n}\n```');
+            return true;
+        }
         if ([unit, topic, obsolete].includes(request) && !context.draft && context.incoming.length === 0 &&
             [first, 'Сначала установи зависимости.', 'Проверь формат ролика.'].includes(last)) {
             await holdDraft();
@@ -75,6 +80,7 @@ async function mock(system, messages, reply, response) {
     const answers = new Map([
         [unit, first], [topic, 'Сначала установи зависимости.'], [obsolete, 'Проверь формат ролика.'],
         [multi, 'Первый совет.'], [question, 'В невисокосный год — 28.'],
+        [code, 'Пример:\n\n```rhai\nlet age = 30;\nprint(age);\n```'],
         ['только на CPU', revised], [note2, 'Оба уточнения учтены.'],
         [queued, 'Очередь продолжена.'],
         ['Отмена, видео больше не нужно.', 'Хорошо, остановимся.'],
@@ -187,6 +193,21 @@ async function run({evaluate, wait, click, input, check, until, start, stop, req
     const afterBatch = requests.findLast(request => request.messages.at(-1).content === question);
     assert.deepEqual(afterBatch.messages.slice(-5).map(message => message.content),
         [multi, 'Первый совет.', 'Второй совет.', 'Третий совет.', question]);
+
+    await freshChat();
+    begin = requests.length;
+    await send(code);
+    await idle();
+    await check('Полный скрипт остаётся в одной реплике', `
+        const messages = document.querySelectorAll('.message-turn .assistant');
+        return messages.length === 1 && messages[0].querySelectorAll('.chat-code-card').length === 1
+            && messages[0].querySelector('.chat-code-source').textContent.includes('print(age);');
+    `);
+    const codeRequests = requests.slice(begin);
+    assert.ok(codeRequests.some(request => request.messages.at(-1)?.content === code
+        && request.messages[0]?.content?.includes('let age = 30;')));
+    assert.ok(!codeRequests.some(request =>
+        request.messages[0]?.content?.includes('дополнительные реплики ИИ в мессенджере')));
 
     await freshChat();
     await check('Пустой черновик показывает Live', "return !!document.querySelector('.composer-tools .live-toggle');");

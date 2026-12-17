@@ -1082,7 +1082,9 @@ async fn send_follow_ups(
         }
     };
     if reply_series::should_skip_follow_ups(
-        &history, request_id,
+        &history,
+        request_id,
+        links.get(&request_id).copied(),
     ) {
         return Ok(());
     }

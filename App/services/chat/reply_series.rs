@@ -85,8 +85,10 @@ const BATCH_INSTRUCTIONS: &str = r#"
 Верни только JSON-объект {"replies": ["…", "…"]}: не больше двух отдельных реплик в порядке отправки.
 По умолчанию возвращай {"replies": []}.
 Добавляй реплику ТОЛЬКО если в ней есть принципиально новая, конкретная и полезная деталь, нюанс или следующий шаг, которого НЕ было в первом ответе.
+Реплика должна быть самостоятельной и краткой. Поле truncated означает, что контекст был сокращён для тебя.
 Запрещено:
 - повторять, перефразировать или подытоживать первый ответ;
+- дописывать код, документ, список или другой материал из основной реплики и присылать блоки кода;
 - писать приветствия, самопрезентации («Я Xopilot…», «Я большая языковая модель…») и шаблонные фразы («Чем могу помочь?», «Спрашивайте о чём угодно!»);
 - дополнять простые приветствия, вопросы «кто ты», благодарности и короткие однозначные ответы.
 Инструменты недоступны; не обещай новых действий.
@@ -101,7 +103,8 @@ const INSTRUCTIONS: &str = r#"
 {"decision":"keep"} — есть черновик, он всё ещё полезен и его не нужно менять.
 {"decision":"send","text":"…","covered":[123]} — новая самостоятельная, полезная реплика.
 
-Не повторяй и не пересказывай видимые ответы. Не обещай будущие действия.
+Добавляй только самостоятельное уточнение. Если история сокращена, не дописывай обрезанный материал.
+Не повторяй и не пересказывай видимые ответы. Не продолжай код из другой реплики. Не обещай будущие действия.
 Если пользователь уточнил условия задачи, учти их и убери советы, которые им противоречат.
 Например, для запроса о запуске теста «только на CPU» дай шаги для CPU без шагов для CUDA.
 Укажи ID входящих сообщений в covered только если реплика действительно отвечает на их уточнение.
@@ -136,11 +139,23 @@ struct Batch {
     replies: Vec<String>,
 }
 
-/// Пропускает генерацию доп. реплик для простых приветствий, вопросов о личности и коротких подтверждений.
+/// После ответа с кодом и коротких реплик отдельное дополнение не нужно.
 pub(crate) fn should_skip_follow_ups(
     history: &[StoredMessage],
     request_id: i64,
+    primary_reply: Option<i64>,
 ) -> bool {
+    if let Some(reply) = history.iter().find(|message| {
+        Some(message.id) == primary_reply
+            && matches!(
+                message.role.as_str(),
+                "ai" | "assistant"
+            )
+    }) && !super::code_blocks::blocks(&reply.content)
+        .is_empty()
+    {
+        return true;
+    }
     let Some(request) = history
         .iter()
         .find(|message| message.id == request_id)
@@ -396,6 +411,7 @@ pub(crate) fn batch_replies(
     for raw in replies {
         let reply = raw.trim();
         if reply.is_empty()
+            || !super::code_blocks::blocks(reply).is_empty()
             || !seen.insert(reply.to_owned())
         {
             continue;
@@ -699,6 +715,45 @@ mod tests {
     }
 
     #[test]
+    fn code_stays_in_the_primary_reply() {
+        let history = [
+            msg(1, "user", "Приведи пример на Rhai"),
+            msg(
+                2,
+                "ai",
+                "Пример:\n\n```rhai\nprint(7);\n```",
+            ),
+            msg(
+                3,
+                "user",
+                "Как работает статическая типизация?",
+            ),
+            msg(4, "ai", "Типы проверяются до выполнения."),
+        ];
+        assert!(should_skip_follow_ups(
+            &history,
+            1,
+            Some(2)
+        ));
+        assert!(!should_skip_follow_ups(
+            &history,
+            3,
+            Some(4)
+        ));
+        let output = json!({"replies": [
+            "```rhai\n}\nprint(result);\n```",
+            "Статическая проверка помогает раньше заметить несовместимые типы.",
+        ]});
+        assert_eq!(
+            batch_replies(&output.to_string(), &history)
+                .unwrap(),
+            [
+                "Статическая проверка помогает раньше заметить несовместимые типы."
+            ]
+        );
+    }
+
+    #[test]
     fn batch_filters_redundant_paraphrases_and_chitchat_fillers()
      {
         let identity_history = [
@@ -711,7 +766,8 @@ mod tests {
         ];
         assert!(should_skip_follow_ups(
             &identity_history,
-            1
+            1,
+            Some(2)
         ));
         assert!(
             batch_replies(
@@ -734,7 +790,11 @@ mod tests {
                 "Если сейчас 18:15, то через 3 часа будет 21:15.",
             ),
         ];
-        assert!(!should_skip_follow_ups(&time_history, 1));
+        assert!(!should_skip_follow_ups(
+            &time_history,
+            1,
+            Some(2)
+        ));
         assert!(
             batch_replies(
                 r#"{"replies":["Через 3 часа после 18:15 будет 21:15.","Просто прибавьте 3 часа к текущему времени: 18:15 + 3 часа = 21:15."]}"#,

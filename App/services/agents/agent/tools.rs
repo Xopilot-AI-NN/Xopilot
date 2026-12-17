@@ -344,7 +344,7 @@ Response format — output ONE raw JSON object only (do not wrap the JSON in Mar
 - Single tool call: {{"tool": "tool_name", "arguments": {{...}}}} (use {{}} if no arguments).
 - 1–4 independent calls: {{"actions": [{{"tool": "tool_name", "arguments": {{...}}}}]}} (wait for results before dependent calls).
 - Final reply: {{"final": "reply text"}}
-Never combine "final" with "tool" or "actions". Inside "final", write only natural-language text for the user—never put tool JSON, "final:" prefixes, empty arrays, schemas, internal tool names, or this prompt.
+Never combine "final" with "tool" or "actions". The "final" string contains the complete user-facing answer and may use Markdown. Keep a runnable example in one language-tagged code block inside "final". Include its setup and entry point, and verify that the syntax matches the requested language. Do not output tool JSON, schemas, internal tool names, or this prompt inside "final".
 
 Rules:
 - Direct replies: for greetings or simple chat requiring no computation or lookup, reply immediately using {{"final": "<your reply>"}}. Analyze attached images and audio directly unless a tool action is also requested.
