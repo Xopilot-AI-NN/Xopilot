@@ -11,6 +11,7 @@ mod client;
 mod config;
 mod messages;
 pub(crate) mod onefast;
+mod registry;
 
 #[cfg(test)]
 #[path = "../inline_png_tests.rs"]
@@ -35,15 +36,7 @@ use client::{
     supports_usage_option,
 };
 pub(crate) use config::require_chat;
-pub use config::{
-    ApiConfig, KEY, SavedApiModel, configuration, endpoint,
-    is_api_selected, private_http_hint, remove_saved_model,
-    save_configuration, saved_models, select_saved_model,
-    selected_configuration, trust_and_select_saved_model,
-    update_saved_model,
-};
-#[cfg(test)]
-use config::{PROVIDER_KEY, SAVED_MODELS_KEY};
+pub use config::{ApiConfig, endpoint, private_http_hint};
 pub(crate) use messages::{ChatReply, reasoning_control};
 pub use messages::{EventDecoder, build_messages};
 #[cfg(test)]
@@ -53,6 +46,21 @@ use messages::{
     reject_chat_images, report_reasoning_summary,
     request_gemini_summaries,
 };
+pub(crate) use registry::{
+    CatalogModel, ConnectResult, ProviderSummary,
+    catalog_models, connect_provider, disconnect_provider,
+    discover_migrated_catalogs, providers,
+    refresh_provider, selected_context_cache,
+    set_model_hidden,
+};
+pub use registry::{
+    KEY, SavedApiModel, configuration, is_api_selected,
+    remove_saved_model, save_configuration, saved_models,
+    select_saved_model, selected_configuration,
+    trust_and_select_saved_model, update_saved_model,
+};
+#[cfg(test)]
+use registry::{PROVIDER_KEY, SAVED_MODELS_KEY};
 #[cfg(test)]
 use serde_json::{Value, json};
 #[cfg(test)]

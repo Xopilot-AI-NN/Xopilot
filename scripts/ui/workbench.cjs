@@ -96,10 +96,12 @@ module.exports = async function workbench({
     await click('Каталог моделей');
     await click('Подключить API');
     await input('.dialog input[placeholder="https://example.com/v1"]', apiUrl);
-    await input('.dialog input[placeholder="Идентификатор из каталога провайдера"]', model);
-    await click('Сохранить модель');
-    await until("return document.querySelector('.dialog [role=status]')?.textContent === 'Настройки модели сохранены';", 'Локальная модель не сохранилась');
+    await click('Подключить провайдера');
+    await until("return document.querySelector('.api-settings [role=status]')?.textContent.includes('Провайдер подключён');", 'Локальный API не подключён');
     await close();
+    await input('#model-search', model);
+    await click('Выбрать');
+    await until("return document.querySelector('.model-api-card .button.primary')?.textContent==='Выбрана';", 'Локальная модель не выбрана');
     await close();
 
     await createProject(first, project);

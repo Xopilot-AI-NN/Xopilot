@@ -24,6 +24,44 @@ pub fn store(state: Signal<AppState>) -> Result<Store> {
         .context("Хранилище ещё не открыто")
 }
 
+pub(crate) async fn refresh_active_model(
+    mut state: Signal<AppState>,
+    store: Store,
+) -> Result<()> {
+    let read = store.clone();
+    let (model, local) =
+        services::runtime::blocking(move || {
+            services::generation::label(&read)
+        })
+        .await?;
+    let mut app = state.write();
+    if app
+        .store
+        .as_ref()
+        .is_some_and(|active| active.same_database(&store))
+    {
+        app.model = model;
+        app.model_local = local;
+        app.model_connection_changed();
+    }
+    Ok(())
+}
+
+pub(crate) fn use_migrated_model_discovery() {
+    let state = use_context::<Signal<AppState>>();
+    use_future(move || async move {
+        let result = async {
+            let store = store(state)?;
+            let read = store.clone();
+            if services::runtime::background(services::api_chat::discover_migrated_catalogs(read)).await? {
+                refresh_active_model(state, store).await?;
+            }
+            Ok(())
+        }.await;
+        report(state, result);
+    });
+}
+
 /// Открывает раздел с учётом несохранённой формы и истории возврата.
 pub fn navigate(
     mut state: Signal<AppState>,

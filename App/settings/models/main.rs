@@ -4,13 +4,17 @@ use crate::{
         models::model_download::{
             MODEL_FILES_CHANGED, build_model_row,
         },
-        shared::{icons, select::build_select},
+        shared::{
+            icons, select::build_select,
+            virtual_models::VirtualModels,
+        },
         state::{self, AppState, Screen},
     },
     services::{
         self,
         api_chat::{
-            self, ApiConfig, SavedApiModel,
+            self, ApiConfig, CatalogModel, ConnectResult,
+            SavedApiModel,
             image_generation::{
                 self, ImageInput, ImageReturn,
             },
@@ -125,6 +129,15 @@ impl Entry {
 }
 
 pub(crate) fn api_provider(url: &str) -> String {
+    if let Some((name, _, _)) =
+        crate::app::settings::api_settings::PROVIDERS
+            .iter()
+            .find(|(_, _, endpoint)| {
+                *endpoint == url.trim_end_matches('/')
+            })
+    {
+        return (*name).into();
+    }
     let host = reqwest::Url::parse(url)
         .ok()
         .and_then(|url| url.host_str().map(str::to_owned));
@@ -147,10 +160,16 @@ pub(crate) fn api_provider(url: &str) -> String {
 
 #[component]
 pub fn build_model_catalog() -> Element {
-    let mut state = use_context::<Signal<AppState>>();
+    let state = use_context::<Signal<AppState>>();
+    state::use_migrated_model_discovery();
     let mut query = use_signal(String::new);
     let mut filter = use_signal(|| Filter::All);
+    let mut provider_filter = use_signal(String::new);
+    let mut show_hidden = use_signal(|| false);
     let mut sorting = use_signal(|| "ready".to_owned());
+    let mut collapsed_folders = use_signal(
+        std::collections::HashSet::<String>::new,
+    );
     let mut statuses = use_signal(|| {
         MODELS
             .iter()
@@ -158,14 +177,18 @@ pub fn build_model_catalog() -> Element {
             .collect::<Vec<_>>()
     });
     let mut changing_api = use_signal(|| false);
-    let provider_is_local =
-        use_memo(move || state.read().model_local);
+    let model_revision = use_memo(move || {
+        state.read().model_metadata_revision
+    });
     let mut api = use_resource(move || {
-        let _local = provider_is_local();
+        let _revision = model_revision();
         async move {
             let store = state::store(state)?;
             services::runtime::blocking(move || {
-                api_chat::saved_models(&store)
+                Ok::<_, anyhow::Error>((
+                    api_chat::providers(&store)?,
+                    api_chat::catalog_models(&store, true)?,
+                ))
             })
             .await
         }
@@ -225,9 +248,66 @@ pub fn build_model_catalog() -> Element {
         .collect::<Vec<_>>();
     drop(app);
     let remote = api.read();
-    if let Some(Ok(models)) = remote.as_ref() {
+    let active_provider = provider_filter();
+    let include_hidden = show_hidden();
+    let mut managed = Vec::new();
+    let mut manual_state = std::collections::HashMap::new();
+    let mut provider_options =
+        vec![(String::new(), "Все провайдеры".into())];
+    if let Some(Ok((providers, models))) = remote.as_ref() {
+        provider_options.extend(providers.iter().map(
+            |provider| {
+                (
+                    provider.id.clone(),
+                    api_provider(&provider.url),
+                )
+            },
+        ));
+        let managed_ids = providers
+            .iter()
+            .filter(|provider| {
+                provider.catalog == Some(true)
+            })
+            .map(|provider| provider.id.as_str())
+            .collect::<std::collections::HashSet<_>>();
+        for model in models.iter().filter(|model| {
+            selected_filter != Filter::Local
+                && (active_provider.is_empty()
+                    || model.provider_id == active_provider)
+                && (include_hidden || !model.hidden)
+        }) {
+            if managed_ids
+                .contains(model.provider_id.as_str())
+                || !model.manual
+            {
+                let search = format!(
+                    "{} {} {}",
+                    model.name,
+                    model.saved.model,
+                    api_provider(&model.saved.url)
+                )
+                .to_lowercase();
+                if terms
+                    .iter()
+                    .all(|term| search.contains(term))
+                {
+                    managed.push(model.clone());
+                }
+            } else {
+                manual_state.insert(
+                    model.saved.id.clone(),
+                    model.hidden,
+                );
+                entries
+                    .push(Entry::Api(model.saved.clone()));
+            }
+        }
+    }
+    if !active_provider.is_empty()
+        && selected_filter != Filter::Local
+    {
         entries
-            .extend(models.iter().cloned().map(Entry::Api));
+            .retain(|entry| matches!(entry, Entry::Api(_)));
     }
     entries.retain(|entry| {
         entry.matches(selected_filter, &terms)
@@ -252,7 +332,161 @@ pub fn build_model_catalog() -> Element {
                 .then_with(name),
         }
     });
-    let count = entries.len();
+    let mut grouped = std::collections::BTreeMap::<
+        String,
+        (String, Vec<CatalogModel>),
+    >::new();
+    for model in managed {
+        let label = api_provider(&model.saved.url);
+        let key = format!(
+            "{}\0{}",
+            label.to_lowercase(),
+            model.provider_id
+        );
+        grouped
+            .entry(key)
+            .or_insert_with(|| (label, Vec::new()))
+            .1
+            .push(model);
+    }
+    let managed_count: usize = grouped
+        .values()
+        .map(|(_, items)| items.len())
+        .sum();
+    let filtering_active =
+        !terms.is_empty() || !active_provider.is_empty();
+    let collapsed = collapsed_folders.read();
+    let mut tree_rows = Vec::new();
+    for (folder_key, (label, mut items)) in grouped {
+        items.sort_by_cached_key(|model| {
+            (
+                model.name.to_lowercase(),
+                model.saved.model.to_lowercase(),
+            )
+        });
+        let folder_count = items.len();
+        let has_selected =
+            items.iter().any(|model| model.saved.selected);
+        let expanded = filtering_active
+            || !collapsed.contains(&folder_key);
+        tree_rows.push(TreeRow::Folder {
+            key: folder_key.clone(),
+            label,
+            count: folder_count,
+            has_selected,
+            expanded,
+        });
+        if expanded {
+            for (idx, model) in
+                items.into_iter().enumerate()
+            {
+                tree_rows.push(TreeRow::Model {
+                    entry: model,
+                    is_last: idx + 1 == folder_count,
+                });
+            }
+        }
+    }
+    drop(collapsed);
+    let tree_len = tree_rows.len();
+    let count = entries.len() + managed_count;
+    let selected_model =
+        EventHandler::new(move |id: String| {
+            if *changing_api.peek()
+                || state.peek().any_busy()
+                || state.peek().live_active
+            {
+                return;
+            }
+            changing_api.set(true);
+            spawn(async move {
+                let result = async {
+                    let store = state::store(state)?;
+                    let db = store.clone();
+                    services::runtime::blocking(
+                        move || {
+                            api_chat::select_saved_model(
+                                &db, &id,
+                            )
+                        },
+                    )
+                    .await?;
+                    state::refresh_active_model(
+                        state, store,
+                    )
+                    .await
+                }
+                .await;
+                changing_api.set(false);
+                state::report(state, result);
+            });
+        });
+    let hide_model = EventHandler::new(
+        move |(id, hidden): (String, bool)| {
+            if *changing_api.peek()
+                || state.peek().any_busy()
+                || state.peek().live_active
+            {
+                return;
+            }
+            changing_api.set(true);
+            spawn(async move {
+                let result = async {
+                    let store = state::store(state)?;
+                    let db = store.clone();
+                    services::runtime::blocking(
+                        move || {
+                            api_chat::set_model_hidden(
+                                &db, &id, hidden,
+                            )
+                        },
+                    )
+                    .await?;
+                    state::refresh_active_model(
+                        state, store,
+                    )
+                    .await
+                }
+                .await;
+                changing_api.set(false);
+                state::report(state, result);
+            });
+        },
+    );
+    let refresh_catalogs = move |_| {
+        if *changing_api.peek()
+            || state.peek().any_busy()
+            || state.peek().live_active
+        {
+            return;
+        }
+        let selected = provider_filter.peek().clone();
+        changing_api.set(true);
+        spawn(async move {
+            let result = async {
+                let store = state::store(state)?;
+                let read = store.clone();
+                let failures = services::runtime::background(async move {
+                    let db = read.clone();
+                    let providers = services::runtime::blocking(move || api_chat::providers(&db)).await?;
+                    let mut failures = Vec::new();
+                    for provider in providers.into_iter().filter(|p| selected.is_empty() || p.id == selected) {
+                        match api_chat::refresh_provider(read.clone(), provider.id).await {
+                            Ok(ConnectResult::Connected { .. }) => {}
+                            Ok(ConnectResult::Unsupported(reason)) => failures.push(format!("{} — {reason}", api_provider(&provider.url))),
+                            Err(error) => failures.push(format!("{} — {error:#}", api_provider(&provider.url))),
+                        }
+                    }
+                    Ok::<_, anyhow::Error>(failures)
+                }).await?;
+                state::refresh_active_model(state, store).await?;
+                anyhow::ensure!(failures.is_empty(), "{}", failures.join("\n"));
+                Ok(())
+            }.await;
+            changing_api.set(false);
+            state::report(state, result);
+        });
+    };
     rsx! {
         style { {include_str!("catalog.css")} }
         div { class: "model-catalog model-library",
@@ -286,6 +520,20 @@ pub fn build_model_catalog() -> Element {
                 button { class: "button model-api-row", disabled: locked, onclick: move |_| state::navigate(state, Screen::Api),
                     CloudIcon {} "Подключить API"
                 }
+                if provider_options.len() > 1 && selected_filter != Filter::Local {
+                    build_select {
+                        id: "model-provider", label: "Провайдер модели", value: active_provider.clone(),
+                        options: provider_options,
+                        onchange: move |value| provider_filter.set(value),
+                    }
+                    button { class: "button", disabled: locked, onclick: refresh_catalogs,
+                        icons::build_icon { name: "refresh" }
+                        "Обновить каталог"
+                    }
+                    button { class: "button model-filter", "aria-pressed": include_hidden,
+                        onclick: move |_| show_hidden.toggle(), "Показывать скрытые"
+                    }
+                }
             }
             if matches!(remote.as_ref(), Some(Err(_))) {
                 div { class: "model-library-empty", role: "status",
@@ -302,34 +550,65 @@ pub fn build_model_catalog() -> Element {
                         else { "Здесь появятся готовые модели после импорта, загрузки или подключения API." }
                     }
                 }
+                if managed_count > 0 {
+                    VirtualModels { key: "{q}:{active_provider}:{include_hidden}:{sort}:{selected_filter as usize}",
+                        label: "Модели подключённых провайдеров",
+                        len: tree_len,
+                        model_count: Some(managed_count),
+                        row_px: 72,
+                        height: 460,
+                        row: move |index: usize| match &tree_rows[index] {
+                            TreeRow::Folder { key, label, count, has_selected, expanded } => {
+                                let toggle_key = key.clone();
+                                rsx! {
+                                    button {
+                                        key: "folder-{key}",
+                                        class: "model-folder-row",
+                                        r#type: "button",
+                                        "aria-expanded": *expanded,
+                                        onclick: move |_| {
+                                            let mut set = collapsed_folders.write();
+                                            if !set.remove(&toggle_key) {
+                                                set.insert(toggle_key.clone());
+                                            }
+                                        },
+                                        span { class: "model-folder-chevron",
+                                            icons::build_icon { name: if *expanded { "expand_more" } else { "chevron_right" } }
+                                        }
+                                        span { class: "model-folder-icon",
+                                            icons::build_icon { name: "folder_open" }
+                                        }
+                                        strong { class: "model-folder-title", title: "{label}", "{label}" }
+                                        if *has_selected {
+                                            span { class: "model-folder-active", "Активна" }
+                                        }
+                                        span { class: "model-folder-count", "{count}" }
+                                    }
+                                }
+                            }
+                            TreeRow::Model { entry, is_last } => rsx! {
+                                div {
+                                    class: if *is_last { "model-tree-leaf is-last" } else { "model-tree-leaf" },
+                                    CatalogModelRow {
+                                        key: "{entry.saved.id}", entry: entry.clone(), locked,
+                                        on_select: selected_model, on_hide: hide_model,
+                                    }
+                                }
+                            },
+                        },
+                    }
+                }
                 for entry in entries {
                     match entry {
                         Entry::Local { spec, progress, .. } => rsx! {
                             build_model_row { key: "local-{spec.id}", id: spec.id.to_string(), progress, selection_locked: locked }
                         },
                         Entry::Api(model) => rsx! {
-                            SavedModelRow { key: "api-{model.id}", model, locked, changing_api,
+                            SavedModelRow { key: "api-{model.id}", hidden: manual_state.get(&model.id).copied().unwrap_or(false),
+                                model, locked, changing_api,
                                 on_updated: move |_| api.restart(),
-                                on_select: move |id: String| {
-                                    if *changing_api.peek() || state.peek().busy || state.peek().live_active || state.peek().uploading { return; }
-                                    changing_api.set(true);
-                                    spawn(async move {
-                                        let result = async {
-                                            let store = state::store(state)?;
-                                            let name = services::runtime::blocking(move || api_chat::select_saved_model(&store, &id)).await?;
-                                            {
-                                                let mut app = state.write();
-                                                app.model = name;
-                                                app.model_local = false;
-                                                app.model_connection_changed();
-                                            }
-                                            api.restart();
-                                            Ok(())
-                                        }.await;
-                                        changing_api.set(false);
-                                        state::report(state, result);
-                                    });
-                                },
+                                on_select: selected_model,
+                                on_hide: hide_model,
                                 on_remove: move |id: String| {
                                     if *changing_api.peek() { return; }
                                     changing_api.set(true);
@@ -375,13 +654,83 @@ pub(crate) fn CloudIcon() -> Element {
     }
 }
 
+#[derive(Clone)]
+enum TreeRow {
+    Folder {
+        key: String,
+        label: String,
+        count: usize,
+        has_selected: bool,
+        expanded: bool,
+    },
+    Model {
+        entry: CatalogModel,
+        is_last: bool,
+    },
+}
+
+#[component]
+fn CatalogModelRow(
+    entry: CatalogModel,
+    locked: bool,
+    on_select: EventHandler<String>,
+    on_hide: EventHandler<(String, bool)>,
+) -> Element {
+    let mut state = use_context::<Signal<AppState>>();
+    let model = entry.saved;
+    let needs_trust = !model.http_private
+        && api_chat::private_http_hint(&model.url);
+    let selection_id = model.id.clone();
+    let hidden = entry.hidden;
+    rsx! {
+        section { class: "model-card model-api-card model-managed-row", "data-model-kind": "api",
+            div { class: "model-card-main",
+                span { class: "model-icon tone-create", CloudIcon {} }
+                span { class: "catalog-copy",
+                    strong { title: "{entry.name}", "{entry.name}" }
+                    small { title: "{model.model}",
+                        "{model.model}"
+                        if hidden { " · скрыта" }
+                        else if needs_trust { " · требуется доверие к HTTP" }
+                    }
+                }
+                div { class: "model-card-actions",
+                    button { class: "button primary", disabled: locked || hidden || model.selected,
+                        onclick: move |_| {
+                            if needs_trust {
+                                {
+                                    let mut app = state.write();
+                                    app.api_provider_target = None;
+                                    app.api_connection_target = Some(entry.provider_id.clone());
+                                }
+                                state::navigate(state, Screen::Api);
+                            } else {
+                                on_select.call(selection_id.clone());
+                            }
+                        },
+                        if model.selected { "Выбрана" } else if needs_trust { "Настроить" } else { "Выбрать" }
+                    }
+                    button { class: "plain-icon model-remove-api", disabled: locked,
+                        title: if hidden { "Показать модель" } else { "Скрыть модель" },
+                        "aria-label": if hidden { "Показать модель" } else { "Скрыть модель" },
+                        onclick: move |_| on_hide.call((model.id.clone(), !hidden)),
+                        icons::build_icon { name: if hidden { "visibility" } else { "visibility_off" } }
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[component]
 fn SavedModelRow(
     model: SavedApiModel,
+    hidden: bool,
     locked: bool,
     mut changing_api: Signal<bool>,
     on_updated: EventHandler<()>,
     on_select: EventHandler<String>,
+    on_hide: EventHandler<(String, bool)>,
     on_remove: EventHandler<String>,
 ) -> Element {
     let mut state = use_context::<Signal<AppState>>();
@@ -390,6 +739,7 @@ fn SavedModelRow(
     let mut deleting = use_signal(|| false);
     let id = model.id.clone();
     let edit_id = id.clone();
+    let hide_id = id.clone();
     let provider = api_provider(&model.url);
     let needs_trust = !model.http_private
         && api_chat::private_http_hint(&model.url);
@@ -438,7 +788,7 @@ fn SavedModelRow(
                     small { "{output}" }
                 }
                 div { class: "model-card-actions",
-                    button { class: "button primary", disabled: locked || (model.selected && !needs_trust),
+                    button { class: "button primary", disabled: locked || hidden || (model.selected && !needs_trust),
                         onclick: {
                             let config = editable.clone();
                             move |_| {
@@ -447,6 +797,13 @@ fn SavedModelRow(
                             }
                         },
                         if needs_trust { "Настроить доверие" } else if model.selected { "Выбрана" } else { "Выбрать" }
+                    }
+                    button {
+                        class: "plain-icon model-remove-api", disabled: locked,
+                        title: if hidden { "Показать модель" } else { "Скрыть модель" },
+                        "aria-label": if hidden { "Показать модель" } else { "Скрыть модель" },
+                        onclick: move |_| on_hide.call((hide_id.clone(), !hidden)),
+                        icons::build_icon { name: if hidden { "visibility" } else { "visibility_off" } }
                     }
                     button {
                         class: "plain-icon", "aria-label": "Редактировать API-модель",

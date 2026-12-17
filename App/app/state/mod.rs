@@ -18,7 +18,10 @@ pub use generation_runner::{
     answer_action, cancel, send, send_live,
 };
 pub(crate) use generation_runner::{retry, send_pending};
-pub(crate) use session::{ChatChange, WorkspaceWrite};
+pub(crate) use session::{
+    ChatChange, WorkspaceWrite, refresh_active_model,
+    use_migrated_model_discovery,
+};
 pub use session::{
     discard_pending, dismiss, initialize, navigate,
     persist_draft, refresh, report,

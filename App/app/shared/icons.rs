@@ -75,6 +75,8 @@ pub fn glyph(name: &str) -> &'static str {
         "tune" => "\u{e683}",
         "workspaces" => "\u{e6f5}",
         "dark_mode_outlined" => "\u{ef9f}",
+        "visibility" => "\u{e6bd}",
+        "visibility_off" => "\u{e6be}",
         "psychology" => "\u{e4ef}",
         "volume_up" => "\u{e6c5}",
         "volume_off" => "\u{e6c2}",

@@ -1,6 +1,9 @@
 use crate::{
     app::{
-        shared::{icons, popover::build_popover},
+        shared::{
+            icons, popover::build_popover,
+            virtual_models::VirtualModels,
+        },
         state::{self, AppState, Screen},
     },
     services::{
@@ -155,6 +158,7 @@ enum Source {
     Api,
 }
 
+#[derive(Clone)]
 struct Choice {
     id: String,
     name: String,
@@ -185,12 +189,20 @@ fn QuickModelMenu(
 ) -> Element {
     let state = use_context::<Signal<AppState>>();
     let mut query = use_signal(String::new);
-    let mut remote = use_resource(move || async move {
-        let store = state::store(state)?;
-        services::runtime::blocking(move || {
-            api_chat::saved_models(&store)
-        })
-        .await
+    let mut provider_filter = use_signal(String::new);
+    state::use_migrated_model_discovery();
+    let revision = use_memo(move || {
+        state.read().model_metadata_revision
+    });
+    let mut remote = use_resource(move || {
+        let _revision = revision();
+        async move {
+            let store = state::store(state)?;
+            services::runtime::blocking(move || {
+                api_chat::catalog_models(&store, false)
+            })
+            .await
+        }
     });
     let model_key = use_memo(move || {
         let value = state.read();
@@ -267,11 +279,26 @@ fn QuickModelMenu(
         .and_then(|(_, target)| target.clone());
 
     let remote_value = remote.read();
+    let filter = provider_filter();
+    let provider_choices = remote_value
+        .as_ref()
+        .and_then(|result| result.as_ref().ok())
+        .into_iter()
+        .flatten()
+        .map(|entry| {
+            (
+                entry.provider_id.as_str(),
+                api_provider(&entry.saved.url),
+            )
+        })
+        .collect::<std::collections::BTreeMap<_, _>>();
     let mut choices = model_installer::MODELS
         .iter()
         .copied()
         .filter(|spec| {
-            model_installer::installed_path(*spec).is_ok()
+            (filter.is_empty() || filter == "local")
+                && model_installer::installed_path(*spec)
+                    .is_ok()
         })
         .map(|spec| Choice {
             id: spec.id.into(),
@@ -295,7 +322,8 @@ fn QuickModelMenu(
         })
         .collect::<Vec<_>>();
     if let Some(Ok(models)) = remote_value.as_ref() {
-        choices.extend(models.iter().map(|model| {
+        choices.extend(models.iter().filter(|entry| filter.is_empty() || entry.provider_id == filter).map(|entry| {
+            let model = &entry.saved;
             let provider = api_provider(&model.url);
             let has_reasoning =
                 reqwest::Url::parse(&model.url)
@@ -309,15 +337,15 @@ fn QuickModelMenu(
                     });
             Choice {
                 id: model.id.clone(),
-                name: model.model.clone(),
+                name: entry.name.clone(),
                 details: if has_reasoning {
                     format!("{provider} · API · мышление")
                 } else {
                     format!("{provider} · API")
                 },
                 search: format!(
-                    "{} {} {} api облако",
-                    model.model, model.url, provider
+                    "{} {} {} {} api облако",
+                    entry.name, model.model, model.url, provider
                 )
                 .to_lowercase(),
                 source: Source::Api,
@@ -366,6 +394,7 @@ fn QuickModelMenu(
             }
         };
 
+    let visible_count = choices.len();
     rsx! {
         build_popover { id: MENU, anchor: TRIGGER, role: "dialog", label: "Готовые модели", searchable: true, onclose: on_close,
             div { class: "outlined-search quick-model-search",
@@ -374,6 +403,16 @@ fn QuickModelMenu(
                     id: "quick-model-search", "data-popover-search": "", r#type: "search",
                     "aria-label": "Поиск готовых моделей", placeholder: "Поиск моделей", autocomplete: "off",
                     value: "{query}", oninput: move |event| query.set(event.value()),
+                }
+            }
+            if !provider_choices.is_empty() {
+                select { class: "preference-select quick-model-provider", "aria-label": "Провайдер модели",
+                    value: "{filter}", onchange: move |event| provider_filter.set(event.value()),
+                    option { value: "", "Все провайдеры" }
+                    option { value: "local", "Локальные модели" }
+                    for (id, name) in provider_choices {
+                        option { value: "{id}", "{name}" }
+                    }
                 }
             }
             if locked {
@@ -390,26 +429,36 @@ fn QuickModelMenu(
                     else { "Модели не найдены" }
                 }
             }
-            for choice in choices {
-                button {
-                    key: "{choice.id}", class: "popup-item quick-model-option", "aria-pressed": choice.selected,
-                    disabled: locked || saving,
-                    onclick: move |_| {
-                        if choice.selected && choice.untrusted_url.is_none() { focus_trigger(); on_close.call(()); }
-                        else { on_select.call((choice.source, choice.id.clone(), choice.untrusted_url.clone())); }
-                    },
-                    span { class: "quick-model-icon",
-                        match choice.source {
-                            Source::Local => rsx! { icons::build_icon { name: "storage" } },
-                            Source::Api => rsx! { CloudIcon {} },
+            if visible_count > 0 {
+                VirtualModels { key: "{search}:{filter}", label: "Доступные модели", len: visible_count, height: 310, row_px: 62,
+                    row: move |index: usize| {
+                        let choice = choices[index].clone();
+                        rsx! {
+                            button {
+                                key: "{choice.id}", class: "popup-item quick-model-option", "aria-pressed": choice.selected,
+                                disabled: locked || saving,
+                                onclick: {
+                                    let choice = choice.clone();
+                                    move |_| {
+                                        if choice.selected && choice.untrusted_url.is_none() { focus_trigger(); on_close.call(()); }
+                                        else { on_select.call((choice.source, choice.id.clone(), choice.untrusted_url.clone())); }
+                                    }
+                                },
+                                span { class: "quick-model-icon",
+                                    match choice.source {
+                                        Source::Local => rsx! { icons::build_icon { name: "storage" } },
+                                        Source::Api => rsx! { CloudIcon {} },
+                                    }
+                                }
+                                span { class: "quick-model-copy",
+                                    strong { "{choice.name}" }
+                                    small { "{choice.details}" }
+                                    if choice.untrusted_url.is_some() { small { "Требуется доверие к HTTP" } }
+                                }
+                                if choice.selected { icons::build_icon { name: "check" } }
+                            }
                         }
                     }
-                    span { class: "quick-model-copy",
-                        strong { "{choice.name}" }
-                        small { "{choice.details}" }
-                        if choice.untrusted_url.is_some() { small { "Требуется доверие к HTTP" } }
-                    }
-                    if choice.selected { icons::build_icon { name: "check" } }
                 }
             }
             if let Some(target) = active_reasoning {

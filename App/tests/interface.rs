@@ -83,7 +83,7 @@ fn all_migrated_screens_render_with_real_store_context() {
         "Проверка интерфейса",
         "Сообщение пользователя",
         "<strong>Настоящий Markdown</strong>",
-        "Сохранить модель",
+        "Подключить провайдера",
         "Войти через Google",
         "Новое пространство",
         "Сохранить",
@@ -99,6 +99,11 @@ fn all_migrated_screens_render_with_real_store_context() {
         1
     );
     assert!(!html.contains("onefast-card"));
+    assert!(
+        !html.contains(
+            "placeholder=\"Идентификатор модели\""
+        )
+    );
 }
 
 /// Создаёт тестовое окно с открытыми настройками.

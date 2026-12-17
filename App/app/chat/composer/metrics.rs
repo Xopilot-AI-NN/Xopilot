@@ -295,18 +295,29 @@ pub(in crate::app::chat) fn ChatMetrics() -> Element {
             let limit = if key.2.is_empty() || key.3 {
                 None
             } else if let Some(store) = store {
-                let config = services::runtime::blocking(
+                let cached = services::runtime::blocking(
                     move || {
-                        api_chat::selected_configuration(
+                        api_chat::selected_context_cache(
                             &store,
                         )
                     },
                 )
                 .await;
-                match config {
-                    Ok(config) if config.model == key.2 => {
+                match cached {
+                    Ok(Some(entry))
+                        if entry.config.model == key.2 =>
+                    {
+                        let limit =
+                            model_context::from_cache(
+                                entry.input_token_limit,
+                                entry.context_length,
+                            );
                         services::runtime::background(
-                            model_context::fetch(config),
+                            model_context::fetch(
+                                entry.config,
+                                limit,
+                                entry.has_catalog,
+                            ),
                         )
                         .await
                     }

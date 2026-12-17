@@ -17,6 +17,7 @@ use crate::services::{
 };
 use anyhow::{Context, Result, bail, ensure};
 use futures_util::StreamExt;
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 use tokio_util::sync::CancellationToken;
@@ -127,19 +128,46 @@ pub async fn check_connection(
     config: &ApiConfig,
 ) -> Result<Vec<String>> {
     let config = config.validate()?;
-    list_models(
+    match list_models(
         &config,
-        64,
         reqwest::redirect::Policy::limited(2),
     )
-    .await
+    .await?
+    {
+        ModelCatalog::Models(models) => {
+            ensure!(
+                !models.is_empty(),
+                "Сервер вернул пустой список моделей"
+            );
+            Ok(models
+                .into_iter()
+                .take(64)
+                .map(|model| model.id)
+                .collect())
+        }
+        ModelCatalog::Unsupported(reason) => {
+            bail!("{reason}")
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct CatalogEntry {
+    pub id: String,
+    pub name: String,
+    pub input_token_limit: Option<u64>,
+    pub context_length: Option<u64>,
+}
+
+pub(super) enum ModelCatalog {
+    Models(Vec<CatalogEntry>),
+    Unsupported(String),
 }
 
 pub(super) async fn list_models(
     config: &ApiConfig,
-    max_models: usize,
     redirects: reqwest::redirect::Policy,
-) -> Result<Vec<String>> {
+) -> Result<ModelCatalog> {
     let client = http_client::builder()?
         .connect_timeout(Duration::from_secs(5))
         .timeout(Duration::from_secs(15))
@@ -165,15 +193,20 @@ pub(super) async fn list_models(
             "Ключ не принят (HTTP {}): проверьте API-ключ",
             status.as_u16()
         ),
-        reqwest::StatusCode::NOT_FOUND => bail!(
-            "Путь /models не найден (HTTP 404): проверьте адрес — обычно он заканчивается на /v1"
-        ),
+        reqwest::StatusCode::NOT_FOUND
+        | reqwest::StatusCode::METHOD_NOT_ALLOWED
+        | reqwest::StatusCode::NOT_IMPLEMENTED => {
+            return Ok(ModelCatalog::Unsupported(format!(
+                "Каталог /models недоступен (HTTP {}): проверьте адрес — обычно он заканчивается на /v1",
+                status.as_u16()
+            )));
+        }
         status => bail!(
             "Сервер ответил HTTP {}: сервис модели недоступен или перегружен",
             status.as_u16()
         ),
     }
-    const LIMIT: usize = 2 * 1024 * 1024;
+    const LIMIT: usize = 8 * 1024 * 1024;
     ensure!(
         response.content_length().unwrap_or_default()
             <= LIMIT as u64,
@@ -191,28 +224,87 @@ pub(super) async fn list_models(
         );
         body.extend_from_slice(&chunk);
     }
-    let value: serde_json::Value =
-        serde_json::from_slice(&body).with_context(|| {
-            format!(
-                "Сервер ответил HTTP {}, но тело не является JSON: вероятно, это не OpenAI-совместимый API",
+    parse_models(&body, status)
+}
+
+fn parse_models(
+    body: &[u8],
+    status: reqwest::StatusCode,
+) -> Result<ModelCatalog> {
+    #[derive(Deserialize)]
+    struct Response {
+        data: Option<Vec<Model>>,
+    }
+    #[derive(Deserialize)]
+    struct Model {
+        id: Option<String>,
+        name: Option<String>,
+        #[serde(rename = "displayName")]
+        display_name: Option<String>,
+        #[serde(rename = "inputTokenLimit")]
+        input_token_limit: Option<u64>,
+        context_length: Option<u64>,
+        context_window: Option<u64>,
+    }
+    let response: Response = match serde_json::from_slice(
+        body,
+    ) {
+        Ok(response) => response,
+        Err(_) => {
+            return Ok(ModelCatalog::Unsupported(format!(
+                "Сервер ответил HTTP {}, но тело не является JSON-каталогом моделей",
                 status.as_u16()
-            )
-        })?;
-    let models = value["data"]
-        .as_array()
-        .context(
-            "В ответе нет списка моделей: API не похож на OpenAI /v1/models",
-        )?
-        .iter()
-        .filter_map(|model| model["id"].as_str().map(str::to_owned))
-        .take(max_models)
-        .collect::<Vec<_>>();
-    ensure!(
-        !models.is_empty(),
-        "Сервер вернул пустой список моделей (HTTP {})",
-        status.as_u16()
-    );
-    Ok(models)
+            )));
+        }
+    };
+    let Some(models) = response.data else {
+        return Ok(ModelCatalog::Unsupported(
+            "В ответе нет списка моделей OpenAI /v1/models"
+                .into(),
+        ));
+    };
+    let mut seen = std::collections::HashSet::new();
+    let models = models
+        .into_iter()
+        .filter_map(|model| {
+            let id = model.id?.trim().to_owned();
+            if id.is_empty()
+                || id.len() > 512
+                || id.chars().any(char::is_control)
+                || !seen.insert(id.clone())
+            {
+                return None;
+            }
+            let name = model
+                .name
+                .or(model.display_name)
+                .filter(|value| !value.trim().is_empty())
+                .map(|value| {
+                    value
+                        .trim()
+                        .chars()
+                        .filter(|ch| !ch.is_control())
+                        .take(200)
+                        .collect()
+                })
+                .unwrap_or_default();
+            let input_token_limit =
+                model.input_token_limit.filter(|n| *n > 0);
+            let context_length = model
+                .context_length
+                .filter(|n| *n > 0)
+                .or_else(|| {
+                    model.context_window.filter(|n| *n > 0)
+                });
+            Some(CatalogEntry {
+                id,
+                name,
+                input_token_limit,
+                context_length,
+            })
+        })
+        .collect();
+    Ok(ModelCatalog::Models(models))
 }
 
 /// Различает тайм-аут, отказ соединения, недоступный адрес и остальные сетевые ошибки.

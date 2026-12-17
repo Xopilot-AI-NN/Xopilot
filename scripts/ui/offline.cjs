@@ -129,7 +129,8 @@ module.exports = async function offline({
     const key = form.querySelectorAll('.api-key-wrap input');
     return form.querySelector('.api-presets-grid .active strong')?.textContent === 'OneFast'
       && url?.value === 'https://api.onefast.ai/v1' && key.length === 1 && key[0].value === ''
-      && !form.querySelector('.onefast-card') && form.textContent.includes('Проверить и загрузить модели');
+      && !form.querySelector('input[placeholder="Идентификатор модели"]')
+      && !form.querySelector('.onefast-card') && form.textContent.includes('Подключить провайдера');
   `);
   await click("Новое подключение");
   await click("Назад к настройкам");

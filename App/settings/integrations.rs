@@ -33,9 +33,7 @@ impl IntegrationId {
         store: Store,
     ) -> Result<Option<Vec<String>>> {
         match self {
-            Self::OneFast => {
-                onefast::connect(store, String::new()).await
-            }
+            Self::OneFast => onefast::refresh(store).await,
         }
     }
 
@@ -151,8 +149,12 @@ fn PartnerCard(
         .await
     });
     let mut configure = move || {
-        app.write().api_provider_target =
-            Some(partner.endpoint);
+        {
+            let mut state = app.write();
+            state.api_provider_target =
+                Some(partner.endpoint);
+            state.api_connection_target = None;
+        }
         state::navigate(app, Screen::Api);
     };
     match connection.read().as_ref() {
@@ -294,7 +296,7 @@ fn ConnectedPartner(
             }
             if confirm() {
                 div { class: "integration-confirm",
-                    p { "Ключ и сохранённые модели {partner.name} будут удалены из Xopilot." }
+                    p { "Ключ {partner.name} будет удалён. Модели станут недоступны, история чатов сохранится." }
                     div { class: "integration-actions",
                         button { class: "button", onclick: move |_| confirm.set(false), "Отмена" }
                         button { class: "button danger", disabled: locked,

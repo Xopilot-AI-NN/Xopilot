@@ -77,8 +77,24 @@ async fn get(
         .ok()
 }
 
+pub(crate) fn from_cache(
+    input_token_limit: Option<u64>,
+    context_length: Option<u64>,
+) -> Option<ContextLimit> {
+    input_token_limit
+        .filter(|n| *n > 0)
+        .map(ContextLimit::Input)
+        .or_else(|| {
+            context_length
+                .filter(|n| *n > 0)
+                .map(ContextLimit::Model)
+        })
+}
+
 pub(crate) async fn fetch(
     config: ApiConfig,
+    cached: Option<ContextLimit>,
+    has_catalog: bool,
 ) -> Option<ContextLimit> {
     let config = config.validate().ok()?;
     let mut base = Url::parse(&config.url).ok()?;
@@ -108,6 +124,10 @@ pub(crate) async fn fetch(
         base.path_segments_mut()
             .ok()?
             .extend(["models", id]);
+        if let Some(limit @ ContextLimit::Input(_)) = cached
+        {
+            return Some(limit);
+        }
         let value =
             get(&client, base, &config.key, true).await?;
         return positive(&value["inputTokenLimit"])
@@ -130,6 +150,12 @@ pub(crate) async fn fetch(
         {
             return Some(ContextLimit::Server(n));
         }
+    }
+    if let Some(limit) = cached {
+        return Some(limit);
+    }
+    if has_catalog {
+        return None;
     }
     base.set_path(&format!("{path}/models"));
     advertised(

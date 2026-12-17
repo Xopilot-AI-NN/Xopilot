@@ -621,7 +621,6 @@
         .agent-mode-button,
         .verification-control,
         .api-preset-btn,
-        .api-probe-chip,
         .api-reset-btn,
         .api-load-btn
     ) {
@@ -642,7 +641,6 @@
         .agent-mode-button,
         .verification-control,
         .api-preset-btn,
-        .api-probe-chip,
         .api-reset-btn,
         .api-load-btn
     ):not(:disabled):active {

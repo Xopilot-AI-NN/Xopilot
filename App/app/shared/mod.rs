@@ -14,3 +14,4 @@ pub mod select;
 pub mod session_lifecycle;
 pub mod static_assets;
 pub mod unsaved;
+pub(crate) mod virtual_models;

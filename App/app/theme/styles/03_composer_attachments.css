@@ -149,6 +149,8 @@
 .quick-model-search:focus-within { border-color: var(--accent); }
 .quick-model-notice { margin: 0; padding: 8px; color: var(--muted); font-size: 12px; line-height: 1.4; }
 .quick-model-option { min-height: 44px; gap: 8px; padding: 6px 8px; }
+.quick-model-provider { width: 100%; min-height: 36px; }
+.virtual-model-row > .quick-model-option { height: 100%; width: 100%; }
 .quick-model-option[aria-pressed=true] { background: var(--selection); }
 .quick-model-option:focus-visible, .quick-model-catalog:focus-visible { outline-offset: -2px; }
 .quick-model-icon { display: grid; place-items: center; flex: none; width: 24px; color: var(--accent); }

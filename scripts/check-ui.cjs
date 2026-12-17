@@ -89,6 +89,25 @@ const menu = () => click('Действия чата');
 async function openModelCatalog() {
     await click('Выбор модели'); await click('Каталог моделей');
 }
+async function connectApi(url, {key = '', manual = null} = {}) {
+    await input('.api-settings input[type=url]', url);
+    if (key) await input('.api-key-wrap input', key);
+    await click('Подключить провайдера');
+    if (manual) {
+        await until("return !!document.querySelector('.api-settings input[placeholder=\"Идентификатор модели\"]');", 'Ручной режим не появился для API без каталога');
+        await input('.api-settings input[placeholder="Идентификатор модели"]', manual);
+        await click('Добавить модель');
+    }
+    await until("return document.querySelector('.api-settings [role=status]')?.textContent.includes('Провайдер подключён');", 'Провайдер не подключился');
+}
+async function selectCatalogModel(model) {
+    await close();
+    await input('#model-search', model);
+    await click('Выбрать');
+    await until("return document.querySelector('.model-api-card .button.primary')?.textContent==='Выбрана';", 'Модель не выбрана из каталога');
+    await close();
+}
+const catalogLoads = new Map();
 async function checkChatControls() {
     await click('Поиск в чате');
     await check('Поиск доступен напрямую и сразу получает фокус', "return document.activeElement?.id==='chat-search-input';");
@@ -142,9 +161,17 @@ const server = http.createServer(async (request, response) => {
     const pathname = new URL(request.url || '/', 'http://127.0.0.1').pathname;
     // Каталог моделей и llama.cpp /props запрашиваются без тела и не входят в историю чата.
     if (request.method === 'GET') {
-        if (pathname.endsWith('/models')) {
+        if (pathname.endsWith('/models') && !pathname.startsWith('/manual/')) {
+            const loads = (catalogLoads.get(pathname) || 0) + 1;
+            catalogLoads.set(pathname, loads);
+            let models = [{id:'interface-test', context_length:1000000}];
+            if (pathname === '/alpha/v1/models') models = [{id:'alpha-model-id', name:'Alpha API'}];
+            if (pathname === '/beta/v1/models') {
+                models = [{id:'beta-model-id', name:'Beta API'}];
+                if (loads > 1) models.push(...Array.from({length: 320}, (_, i) => ({id:`extra-${i}`, name:`Extra ${String(i).padStart(3, '0')}`})));
+            }
             response.writeHead(200, {'Content-Type':'application/json'});
-            response.end(JSON.stringify({data:[{id:'interface-test', context_length:1000000}]}));
+            response.end(JSON.stringify({data:models}));
         } else {
             response.writeHead(404, {'Content-Type':'application/json'});
             response.end('{"error":"not found"}');
@@ -240,11 +267,8 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
     await start();
     if (process.env.XOPILOT_REQUEST_UI_ONLY) {
         await openModelCatalog(); await click('Подключить API');
-        await input('.dialog input[placeholder="https://example.com/v1"]', `http://127.0.0.1:${server.address().port}/v1`);
-        await input('.dialog input[placeholder="Идентификатор из каталога провайдера"]', 'interface-test');
-        await click('Сохранить модель');
-        await until("return document.querySelector('.dialog [role=status]')?.textContent==='Настройки модели сохранены';", 'Подключение не сохранилось');
-        await close(); await close(); await openModelCatalog();
+        await connectApi(`http://127.0.0.1:${server.address().port}/manual/v1`, {manual:'interface-test'});
+        await selectCatalogModel('interface-test'); await openModelCatalog();
         await click('Редактировать API-модель');
         await input('.model-api-edit input:not([type])', 'updated-model');
         await click('Сохранить изменения');
@@ -311,11 +335,8 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
         await openModelCatalog();
         await check('Отдельный блок настройки Images API убран из каталога моделей', "return !document.querySelector('.model-images-api');");
         await click('Подключить API');
-        await input('.dialog input[placeholder="https://example.com/v1"]', `http://127.0.0.1:${server.address().port}/v1`);
-        await input('.dialog input[placeholder="Идентификатор из каталога провайдера"]', 'interface-test');
-        await click('Сохранить модель');
-        await until("return document.querySelector('.dialog [role=status]')?.textContent==='Настройки модели сохранены';", 'Подключение не сохранилось');
-        await close(); await close();
+        await connectApi(`http://127.0.0.1:${server.address().port}/v1`);
+        await selectCatalogModel('interface-test');
         await check('Текстовая модель не предлагает генерацию изображений', `return ![...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Создать изображение');`);
         await input('#chat-prompt', 'Desktop PNG и медиа'); await click('Отправить сообщение');
         await until("return !!document.querySelector('.message.assistant');", 'Нет ответа с PNG');
@@ -339,9 +360,8 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
     }
     if (process.env.XOPILOT_SNIPPETS_ONLY) {
         await openModelCatalog(); await click('Подключить API');
-        await input('.dialog input[placeholder="https://example.com/v1"]', `http://127.0.0.1:${server.address().port}/v1`);
-        await input('.dialog input[placeholder="Идентификатор из каталога провайдера"]', 'interface-test');
-        await click('Сохранить модель'); await close(); await close();
+        await connectApi(`http://127.0.0.1:${server.address().port}/v1`);
+        await selectCatalogModel('interface-test');
         await click('Агентность'); await click('Обычный чат');
         await input('#chat-prompt', 'Проверка редактируемого кода'); await click('Отправить сообщение');
         await until("return document.querySelectorAll('.chat-code-card').length===2;", 'Блоки не появились');
@@ -431,21 +451,15 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
         await click('Сортировка моделей'); await click('По названию');
         await check('Сортировка по названию меняет порядок моделей', `return ${modelNames}[0]==='Gemma 4 12B';`);
         await click('Подключить API');
-        const saveApi = async (endpoint, name, key) => {
-            await input('.dialog input[placeholder="https://example.com/v1"]', endpoint);
-            await input('.dialog input[placeholder="Идентификатор из каталога провайдера"]', name);
-            await input('.dialog input[type=password]', key);
-            await click('Сохранить модель');
-            await until("return document.querySelector('.dialog [role=status]')?.textContent==='Настройки модели сохранены';", 'Подключение не сохранилось');
-        };
-        await saveApi('https://openrouter.ai/api/v1', 'Beta API', 'fixture-beta');
+        const apiRoot = `http://127.0.0.1:${server.address().port}`;
+        await connectApi(apiRoot + '/beta/v1', {key:'fixture-beta'});
         await click('Новое подключение');
         await check('Новое подключение не переносит ключ из предыдущего', "return document.querySelector('.dialog input[type=password]').value==='';");
-        await saveApi('https://generativelanguage.googleapis.com/v1beta/openai', 'Alpha API', 'fixture-alpha');
+        await connectApi(apiRoot + '/alpha/v1', {key:'fixture-alpha'});
         await close(); await click('API');
         await until("return document.querySelectorAll('.model-api-card').length===2;", 'Две API-модели не появились в каталоге');
-        await check('API-модели показывают облако и провайдера, но не ключ', "return !!document.querySelector('.model-api-card svg') && document.querySelector('.model-library-list').innerText.includes('Google AI Studio') && !document.querySelector('.model-library-list').innerText.includes('fixture-');");
-        await input('#model-search', 'openrouter');
+        await check('API-модели показывают облако и провайдера, но не ключ', "return !!document.querySelector('.model-api-card svg') && document.querySelector('.model-library-list').innerText.includes('alpha-model-id') && !document.querySelector('.model-library-list').innerText.includes('fixture-');");
+        await input('#model-search', 'beta-model-id');
         await click('Выбрать');
         await until("return document.querySelector('.model-api-card .button.primary')?.textContent==='Выбрана';", 'Сохранённая модель не выбрана');
         await close(); await wait(600); await stop(); await start();
@@ -460,17 +474,33 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
         await input('#chat-prompt', 'Черновик при смене модели');
         await click('Выбор модели');
         await until("return document.querySelector('.quick-model-option[aria-pressed=true] strong')?.textContent==='Beta API';", 'Активная модель не выделилась');
-        await check('Активная модель отображается на кнопке и подсвечена в списке', "return document.querySelector('#composer-model-trigger .model-name').textContent==='Beta API' && !!document.querySelector('.quick-model-option[aria-pressed=true] > .material-icons');");
-        await input('#quick-model-search', 'Google');
+        await check('Активная модель отображается на кнопке и подсвечена в списке', "return document.querySelector('#composer-model-trigger .model-name').textContent==='beta-model-id' && !!document.querySelector('.quick-model-option[aria-pressed=true] > .material-icons');");
+        await input('#quick-model-search', 'alpha-model-id');
         await check('Выпадающий поиск фильтрует готовые модели по провайдеру', "const buttons=document.querySelectorAll('.quick-model-option');return buttons.length===1 && buttons[0].querySelector('strong').textContent==='Alpha API';");
         await click('Alpha API');
-        await until("return !document.querySelector('#composer-model-menu') && document.querySelector('#composer-model-trigger .model-name').textContent==='Alpha API';", 'Название модели не обновилось');
+        await until("return !document.querySelector('#composer-model-menu') && document.querySelector('#composer-model-trigger .model-name').textContent==='alpha-model-id';", 'Название модели не обновилось');
         await check('Выбор модели не сбрасывает черновик', "return document.querySelector('#chat-prompt').value==='Черновик при смене модели';");
         await click('Выбор модели');
         await until("return document.querySelector('.quick-model-option[aria-pressed=true] strong')?.textContent==='Alpha API';", 'Новая активная модель не выделилась');
         await check('Список моделей остаётся внутри видимой области', "const r=document.querySelector('#composer-model-menu').getBoundingClientRect();return r.left>=0 && r.right<=innerWidth && r.top>=0 && r.bottom<=innerHeight;");
         await evaluate("setTimeout(()=>document.querySelector('#quick-model-search').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true})),0);return true;");
         await until("return !document.querySelector('#composer-model-menu') && document.activeElement?.id==='composer-model-trigger';", 'Escape не вернул фокус кнопке модели');
+        assert.equal(catalogLoads.get('/alpha/v1/models'), 1, 'Открытие списка и перезапуск используют кэш');
+        assert.equal(catalogLoads.get('/beta/v1/models'), 1, 'Смена модели не запрашивает каталог');
+        await openModelCatalog();
+        await input('#model-search', 'alpha-model-id');
+        await click('Скрыть модель');
+        await until("return !document.querySelector('.model-api-card');", 'Скрытая модель осталась в каталоге');
+        await click('Показывать скрытые');
+        await click('Показать модель');
+        await click('Показывать скрытые');
+        await input('#model-search', '');
+        await click('Обновить каталог');
+        await until("return document.querySelector('[data-model-count=\"322\"]');", 'Каталог не обновился');
+        await check('В длинном каталоге отрисованы только видимые строки', "return document.querySelectorAll('.model-managed-row').length < 20;");
+        await evaluate("const list=document.querySelector('[data-model-count=\"322\"]');list.scrollTop=list.scrollHeight;return true;");
+        await until("return document.querySelector('.model-managed-row[title]')?.textContent.includes('Extra 319') || [...document.querySelectorAll('.model-managed-row')].some(row=>row.textContent.includes('Extra 319'));", 'Прокрутка не дошла до конца каталога');
+        assert.equal(catalogLoads.get('/beta/v1/models'), 2, 'Обновление делает один запрос каталога');
         console.log(`${results.length} проверок каталога и быстрого выбора пройдено. Артефакты: ${root}`);
         return;
     }
@@ -559,11 +589,8 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
     }
     if (process.env.XOPILOT_AGENT_ACTIVITY_ONLY) {
         await openModelCatalog(); await click('Подключить API');
-        await input('.dialog input[placeholder="https://example.com/v1"]', `http://127.0.0.1:${server.address().port}/v1`);
-        await input('.dialog input[placeholder="Идентификатор из каталога провайдера"]', 'interface-test');
-        await click('Сохранить модель');
-        await until("return document.querySelector('.dialog [role=status]')?.textContent==='Настройки модели сохранены';", 'Подключение не сохранилось');
-        await close(); await close();
+        await connectApi(`http://127.0.0.1:${server.address().port}/v1`);
+        await selectCatalogModel('interface-test');
         if (process.env.XOPILOT_COMPOSER_STATUS_ONLY) {
             await click('Агентность'); await click('Обычный чат');
             if (windowId) { resize(390); await wait(400); }
@@ -620,11 +647,8 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
     }
     if (process.env.XOPILOT_CHAT_CONTROLS_ONLY) {
         await openModelCatalog(); await click('Подключить API');
-        await input('.dialog input[placeholder="https://example.com/v1"]', `http://127.0.0.1:${server.address().port}/v1`);
-        await input('.dialog input[placeholder="Идентификатор из каталога провайдера"]', 'interface-test');
-        await click('Сохранить модель');
-        await until("return document.querySelector('.dialog [role=status]')?.textContent==='Настройки модели сохранены';", 'Подключение не сохранилось');
-        await close(); await close();
+        await connectApi(`http://127.0.0.1:${server.address().port}/v1`);
+        await selectCatalogModel('interface-test');
         await input('#chat-prompt', 'Проверка действий чата'); await click('Отправить сообщение');
         await until("return !!document.querySelector('.message.assistant') && !document.querySelector('button[title=\"Остановить ответ\"]');", 'Чат не получил ответ');
         await checkChatControls();
@@ -710,9 +734,8 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
     }
     if (process.env.XOPILOT_CHAT_TEST_ONLY) {
         await openModelCatalog(); await click('Подключить API');
-        await input('.dialog input[placeholder="https://example.com/v1"]', `http://127.0.0.1:${server.address().port}/v1`);
-        await input('.dialog input[placeholder="Идентификатор из каталога провайдера"]', 'interface-test');
-        await click('Сохранить модель'); await close(); await close();
+        await connectApi(`http://127.0.0.1:${server.address().port}/v1`);
+        await selectCatalogModel('interface-test');
         await replySeries.run({evaluate,wait,click,input,check,until,start,stop,requests,screenshot,resize:windowId ? resize : null});
         console.log('Сценарии серии реплик пройдены');
         return;
@@ -850,9 +873,8 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
     await input('.dialog input[type=password]', 'test-key-only'); await click('OpenRouter');
     await check('Смена провайдера очищает прежний ключ', "return document.querySelector('.dialog input[type=password]').value === '';");
     await close(); await click('Остаться');
-    await input('.dialog input[placeholder="https://example.com/v1"]', `http://127.0.0.1:${server.address().port}/v1`);
-    await input('.dialog input[placeholder="Идентификатор из каталога провайдера"]', 'interface-test');
-    await click('Сохранить модель'); await close(); await close();
+    await connectApi(`http://127.0.0.1:${server.address().port}/v1`);
+    await selectCatalogModel('interface-test');
     await input('#chat-prompt', 'Вопрос UI-проверки'); await click('Отправить сообщение');
     await until("return document.querySelector('.message.assistant')?.innerText.includes('Потоковый ответ');", 'Первый SSE-фрагмент не появился');
     await check('Ответ отображается по мере получения SSE', "return !!document.querySelector('button[title="+JSON.stringify('Остановить ответ')+"]') && document.querySelector('.message.assistant').innerText.includes('Потоковый ответ');");
