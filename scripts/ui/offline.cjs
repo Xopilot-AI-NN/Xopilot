@@ -81,6 +81,21 @@ module.exports = async function offline({
     }
     await click("Назад к настройкам");
   }
+  await click("Подключить API");
+  await click("OpenRouter");
+  await input('.api-key-wrap input', 'fixture-key-for-openrouter');
+  await click("OneFast");
+  await until("return document.querySelector('.onefast-console-link') && !document.querySelector('.api-key-wrap input')?.disabled;", "Форма OneFast не открылась");
+  await check("OneFast использует общую форму и очищает ключ прежнего провайдера", `
+    const form = document.querySelector('.api-settings');
+    const url = form.querySelector('input[type=url]');
+    const key = form.querySelectorAll('.api-key-wrap input');
+    return form.querySelector('.api-presets-grid .active strong')?.textContent === 'OneFast'
+      && url?.value === 'https://api.onefast.ai/v1' && key.length === 1 && key[0].value === ''
+      && !form.querySelector('.onefast-card') && form.textContent.includes('Загрузить модели');
+  `);
+  await click("Новое подключение");
+  await click("Назад к настройкам");
   await close();
   await check(
     "Разделы не теряют черновик",

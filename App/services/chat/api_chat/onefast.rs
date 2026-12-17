@@ -6,12 +6,6 @@ pub(crate) const ENDPOINT: &str =
     "https://api.onefast.ai/v1";
 const CONNECTION_KEY: &str = "api_onefast_key_v1";
 
-pub(crate) fn is_connected(store: &Store) -> Result<bool> {
-    store.with(|db| {
-        Ok(db.get_setting(CONNECTION_KEY)?.is_some())
-    })
-}
-
 fn configuration(key: String, model: String) -> ApiConfig {
     ApiConfig {
         url: ENDPOINT.into(),

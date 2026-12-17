@@ -482,7 +482,7 @@
 
 .api-presets-grid {
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 112px), 1fr));
     gap: 8px;
 }
 
@@ -533,12 +533,11 @@
     gap: 12px;
 }
 
-.onefast-card form {
-    display: grid;
-    gap: 8px;
+.onefast-console-link {
+    justify-self: start;
 }
 
-.onefast-card .choice-trigger {
+.onefast-models .choice-trigger {
     width: 100%;
 }
 

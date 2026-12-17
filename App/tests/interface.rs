@@ -94,6 +94,11 @@ fn all_migrated_screens_render_with_real_store_context() {
     }
     assert!(html.contains("type=\"file\""));
     assert!(html.contains("type=\"password\""));
+    assert_eq!(
+        html.matches("<strong>OneFast</strong>").count(),
+        1
+    );
+    assert!(!html.contains("onefast-card"));
 }
 
 /// Создаёт тестовое окно с открытыми настройками.
