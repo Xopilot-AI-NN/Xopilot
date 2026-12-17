@@ -6,15 +6,31 @@ body:has(.app[data-platform=android]) {
 }
 
 .app[data-platform=android] {
+    --fold-right: 0px;
+    --fold-bottom: 0px;
     height: var(--app-viewport-height, 100dvh);
     padding: var(--safe-top, 0px) var(--safe-right, 0px) var(--safe-bottom, 0px) var(--safe-left, 0px);
     contain: layout;
 }
 
+.app[data-platform=android] .layout {
+    margin-right: max(0px, calc(var(--fold-right) - var(--safe-right, 0px)));
+    margin-bottom: max(0px, calc(var(--fold-bottom) - var(--safe-bottom, 0px)));
+}
+
+.app[data-platform=android] .drawer-layer {
+    right: var(--fold-right);
+    bottom: var(--fold-bottom);
+}
+
+.app[data-platform=android] .floating-menu {
+    max-width: calc(100vw - var(--fold-right) - 16px);
+}
+
 .app[data-platform=android] .modal-backdrop {
     top: var(--safe-top, 0px);
-    right: var(--safe-right, 0px);
-    bottom: var(--safe-bottom, 0px);
+    right: max(var(--safe-right, 0px), var(--fold-right));
+    bottom: max(var(--safe-bottom, 0px), var(--fold-bottom));
     left: var(--safe-left, 0px);
 }
 
@@ -65,9 +81,37 @@ body:has(.app[data-platform=android]) {
 
 .app[data-platform=android] .activity-corner {
     top: calc(var(--safe-top, 0px) + 12px);
-    right: calc(var(--safe-right, 0px) + 12px);
+    right: calc(max(var(--safe-right, 0px), var(--fold-right)) + 12px);
 }
 
+/* При разделённом экране чат и диалоги остаются в одном непрерывном сегменте. */
+@media (horizontal-viewport-segments: 2) {
+    .app[data-platform=android] {
+        --fold-right: max(0px, calc(100vw - env(viewport-segment-right 0 0, 100vw)));
+    }
+}
+
+@media (vertical-viewport-segments: 2) {
+    .app[data-platform=android] {
+        --fold-bottom: max(0px, calc(var(--app-viewport-height, 100dvh) - env(viewport-segment-bottom 0 0, 100dvh)));
+    }
+}
+
+/* Отступы считаются от ширины панели, в том числе рядом с редактором. */
+@media (min-width: 760px) {
+    .main :is(.messages, .composer-area) {
+        padding-inline: max(12px, calc((100% - 880px) / 2));
+    }
+
+    .app[data-platform=android] .chat-header {
+        padding-inline: clamp(12px, 2vw, 24px);
+    }
+
+    .app[data-platform=android] .modal-backdrop .dialog {
+        --dialog-room: calc(var(--app-viewport-height, 100dvh) - var(--fold-bottom) - var(--safe-top, 0px) - var(--safe-bottom, 0px));
+        max-height: calc(var(--dialog-room) - 32px);
+    }
+}
 
 .agent-mode-label {max-width:135px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 @media (max-width: 600px) {
