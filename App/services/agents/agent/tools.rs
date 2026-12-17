@@ -242,7 +242,7 @@ const TOOL_CATALOG: &[(&str, &str, ToolScope, &str)] = {
             "open_app",
             "{target}",
             Computer,
-            "Launch an installed desktop application by name or executable (for example telegram, telegram-desktop, firefox, code) when the user asks to open it.",
+            "Launch an installed desktop application using its English/desktop name or executable (e.g. telegram, firefox, code, discord). Never claim an app was launched unless this tool succeeds.",
         ),
         #[cfg(not(target_os = "android"))]
         (

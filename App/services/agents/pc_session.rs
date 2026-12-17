@@ -541,7 +541,29 @@ pub(super) fn open_app(
                 "status": "launched",
             }));
         }
-        let child = StdCommand::new(target)
+        let candidate = std::env::var_os("PATH")
+            .and_then(|paths| {
+                std::env::split_paths(&paths).find_map(
+                    |dir| {
+                        std::fs::read_dir(dir)
+                            .ok()?
+                            .flatten()
+                            .find_map(|entry| {
+                                let name =
+                                    entry.file_name();
+                                let s = name.to_str()?;
+                                (s.eq_ignore_ascii_case(
+                                    target,
+                                ) && entry
+                                    .path()
+                                    .is_file())
+                                .then(|| entry.path())
+                            })
+                    },
+                )
+            })
+            .unwrap_or_else(|| PathBuf::from(target));
+        let child = StdCommand::new(&candidate)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())

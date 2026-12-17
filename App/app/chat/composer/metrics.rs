@@ -351,6 +351,7 @@ pub(in crate::app::chat) fn ChatMetrics() -> Element {
         || !app.draft.text.trim().is_empty()
         || !app.draft.files.is_empty()
         || app.draft.reply_to.is_some();
+    let draft_tokens = estimate_text(&app.draft.text);
     let context = if use_preview {
         ContextTokens::EstimatedText(
             app.messages
@@ -359,7 +360,7 @@ pub(in crate::app::chat) fn ChatMetrics() -> Element {
                     estimate_text(&message.content)
                 })
                 .sum::<u64>()
-                + estimate_text(&app.draft.text),
+                + draft_tokens,
         )
     } else {
         last.unwrap().metrics.context
@@ -422,7 +423,19 @@ pub(in crate::app::chat) fn ChatMetrics() -> Element {
         } else {
             format!("≈{compact_used}")
         };
-    let context_label = if let Some(max) = limit {
+    let session_used = used.saturating_sub(draft_tokens);
+    let context_label = if draft_tokens > 0 {
+        let draft_part = compact_limit(draft_tokens);
+        let session_part = compact_limit(session_used);
+        if let Some(max) = limit {
+            format!(
+                "{draft_part} + {session_part} / {}",
+                compact_limit(max)
+            )
+        } else {
+            format!("{draft_part} + {session_part} ток.")
+        }
+    } else if let Some(max) = limit {
         format!("{compact_used} / {}", compact_limit(max))
     } else {
         format!("{compact_used} ток.")
