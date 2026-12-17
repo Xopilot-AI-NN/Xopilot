@@ -41,7 +41,9 @@ pub(super) fn supports_usage_option(
             || matches!(
                 (url.host_str(), url.path()),
                 (
-                    Some("api.openai.com"),
+                    Some(
+                        "api.openai.com" | "api.onefast.ai"
+                    ),
                     "/v1/chat/completions"
                 ) | (
                     Some("openrouter.ai"),
@@ -125,10 +127,23 @@ pub async fn check_connection(
     config: &ApiConfig,
 ) -> Result<Vec<String>> {
     let config = config.validate()?;
+    list_models(
+        &config,
+        64,
+        reqwest::redirect::Policy::limited(2),
+    )
+    .await
+}
+
+pub(super) async fn list_models(
+    config: &ApiConfig,
+    max_models: usize,
+    redirects: reqwest::redirect::Policy,
+) -> Result<Vec<String>> {
     let client = http_client::builder()?
         .connect_timeout(Duration::from_secs(5))
         .timeout(Duration::from_secs(15))
-        .redirect(reqwest::redirect::Policy::limited(2))
+        .redirect(redirects)
         .build()?;
     let url = reqwest::Url::parse(&format!(
         "{}/models",
@@ -138,19 +153,11 @@ pub async fn check_connection(
     if !config.key.is_empty() {
         request = request.bearer_auth(&config.key);
     }
-    let response =
+    let mut response =
         request.send().await.map_err(|error| {
             anyhow::anyhow!(connect_reason(&error))
         })?;
     let status = response.status();
-    let body = response
-        .bytes()
-        .await
-        .context("Не удалось прочитать ответ сервера")?;
-    ensure!(
-        body.len() <= 2 * 1024 * 1024,
-        "Сервер вернул слишком большой ответ"
-    );
     match status {
         status if status.is_success() => {}
         reqwest::StatusCode::UNAUTHORIZED
@@ -166,6 +173,24 @@ pub async fn check_connection(
             status.as_u16()
         ),
     }
+    const LIMIT: usize = 2 * 1024 * 1024;
+    ensure!(
+        response.content_length().unwrap_or_default()
+            <= LIMIT as u64,
+        "Сервер вернул слишком большой ответ"
+    );
+    let mut body = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .context("Не удалось прочитать ответ сервера")?
+    {
+        ensure!(
+            body.len() + chunk.len() <= LIMIT,
+            "Сервер вернул слишком большой ответ"
+        );
+        body.extend_from_slice(&chunk);
+    }
     let value: serde_json::Value =
         serde_json::from_slice(&body).with_context(|| {
             format!(
@@ -180,7 +205,7 @@ pub async fn check_connection(
         )?
         .iter()
         .filter_map(|model| model["id"].as_str().map(str::to_owned))
-        .take(64)
+        .take(max_models)
         .collect::<Vec<_>>();
     ensure!(
         !models.is_empty(),

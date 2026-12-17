@@ -133,6 +133,7 @@ pub(crate) fn api_provider(url: &str) -> String {
             "Google AI Studio".into()
         }
         Some("openrouter.ai") => "OpenRouter".into(),
+        Some("api.onefast.ai") => "OneFast".into(),
         Some(host) => reqwest::Url::parse(url)
             .ok()
             .and_then(|url| {

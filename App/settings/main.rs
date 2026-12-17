@@ -82,7 +82,7 @@ const GROUPS: &[(&str, &[Setting])] = &[
                 ),
                 icon: "api",
                 label: "Подключить API",
-                description: "Google AI Studio, OpenRouter или свой сервер",
+                description: "OneFast, Google AI Studio, OpenRouter или свой сервер",
                 keywords: "Gemini API-ключ адрес облако Ollama llama-server",
             },
         ],

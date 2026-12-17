@@ -10,6 +10,7 @@ pub mod reasoning;
 mod client;
 mod config;
 mod messages;
+pub(crate) mod onefast;
 
 #[cfg(test)]
 #[path = "../inline_png_tests.rs"]

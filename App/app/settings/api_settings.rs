@@ -7,7 +7,7 @@ use crate::{
     },
     services::{
         self,
-        api_chat::{self, ApiConfig},
+        api_chat::{self, ApiConfig, onefast},
     },
 };
 use dioxus::prelude::*;
@@ -50,7 +50,10 @@ pub fn build_api_settings() -> Element {
     let mut status = use_signal(String::new);
     let mut form_error = use_signal(String::new);
     let mut dirty = use_signal(|| false);
-    crate::app::shared::unsaved::use_unsaved(dirty);
+    let onefast_dirty = use_signal(|| false);
+    crate::app::shared::unsaved::use_unsaved_when(
+        move || dirty() || onefast_dirty(),
+    );
     use_future(move || async move {
         let result = async {
             let store = state::store(state)?;
@@ -153,6 +156,9 @@ pub fn build_api_settings() -> Element {
                 }
             }
 
+            OneFastCard { locked, dirty: onefast_dirty, saving,
+                on_selected: move |config| active_config.set(Some(config)),
+            }
             div {
                 class: "api-card",
                 div { class: "api-section-label", "Провайдер" }
@@ -437,7 +443,6 @@ pub fn build_api_settings() -> Element {
                                     app.model = saved.model.clone();
                                     app.model_local = false;
                                     app.model_connection_changed();
-                                    app.unsaved = false;
                                 }
                                 let model_name = saved.model.clone();
                                 let missing_trust = api_chat::private_http_hint(&saved.url) && !saved.http_private;
@@ -468,6 +473,185 @@ pub fn build_api_settings() -> Element {
                     "Для встроенной Gemma выберите локальную модель в каталоге. llama-server и Ollama запускаются отдельно."
                 }
             }
+        }
+    }
+}
+
+#[component]
+fn OneFastCard(
+    locked: bool,
+    mut dirty: Signal<bool>,
+    mut saving: Signal<bool>,
+    on_selected: EventHandler<ApiConfig>,
+) -> Element {
+    let mut state = use_context::<Signal<AppState>>();
+    let mut key = use_signal(String::new);
+    let mut loading = use_signal(|| true);
+    let mut connected = use_signal(|| false);
+    let mut catalog = use_signal(|| None::<Vec<String>>);
+    let mut query = use_signal(String::new);
+    let mut selected = use_signal(String::new);
+    let mut error = use_signal(String::new);
+    let mut status = use_signal(String::new);
+
+    use_future(move || async move {
+        let result = async {
+            let store = state::store(state)?;
+            let check = store.clone();
+            connected.set(
+                services::runtime::blocking(move || {
+                    onefast::is_connected(&check)
+                })
+                .await?,
+            );
+            if !connected() {
+                return Ok(None);
+            }
+            services::runtime::background(onefast::connect(
+                store,
+                String::new(),
+            ))
+            .await
+        }
+        .await;
+        match result {
+            Ok(models) => catalog.set(models),
+            Err(cause) => error.set(format!("{cause:#}")),
+        }
+        loading.set(false);
+    });
+
+    let search = query().trim().to_lowercase();
+    let catalogs = catalog.read();
+    let models = catalogs
+        .as_ref()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let matches = models
+        .iter()
+        .filter(|model| {
+            model.to_lowercase().contains(&search)
+        })
+        .collect::<Vec<_>>();
+    let visible = std::iter::once((
+        String::new(),
+        "Выберите модель".into(),
+    ))
+    .chain(
+        matches
+            .iter()
+            .take(60)
+            .map(|&model| (model.clone(), model.clone())),
+    )
+    .collect::<Vec<_>>();
+    rsx! {
+        section { class: "api-card onefast-card", "aria-labelledby": "onefast-title",
+            div { class: "api-title-group",
+                span { class: "api-title-badge", icons::build_icon { name: "bolt" } }
+                h2 { id: "onefast-title", "OneFast" }
+            }
+            form {
+                onsubmit: move |event| {
+                    event.prevent_default();
+                    if locked || loading() || !connected() && key.read().trim().is_empty() {
+                        return;
+                    }
+                    let entered = key.peek().trim().to_owned();
+                    loading.set(true);
+                    error.set(String::new());
+                    status.set(String::new());
+                    spawn(async move {
+                        let result = async {
+                            let store = state::store(state)?;
+                            services::runtime::background(onefast::connect(store, entered)).await
+                        }.await;
+                        match result {
+                            Ok(models) => {
+                                connected.set(models.is_some());
+                                catalog.set(models);
+                                key.set(String::new());
+                                dirty.set(false);
+                                selected.set(String::new());
+                            }
+                            Err(cause) => error.set(format!("{cause:#}")),
+                        }
+                        loading.set(false);
+                    });
+                },
+                label { class: "field api-field",
+                    span { class: "api-field-label", "API-ключ OneFast" }
+                    input { r#type: "password", autocomplete: "off", id: "onefast-key",
+                        placeholder: if connected() { "Сохранён · введите новый для замены" } else { "sk-…" },
+                        value: "{key}", maxlength: 512, disabled: locked || loading(),
+                        oninput: move |event| {
+                            let value = event.value();
+                            dirty.set(!value.trim().is_empty());
+                            key.set(value);
+                        }
+                    }
+                }
+                button { class: "button api-action-btn", r#type: "submit",
+                    disabled: locked || loading() || !connected() && key.read().trim().is_empty(),
+                    if loading() { "Загружаем модели…" }
+                    else if connected() && key.read().trim().is_empty() { "Обновить модели OneFast" }
+                    else { "Подключить OneFast" }
+                }
+            }
+            if catalogs.is_some() {
+                div { class: "api-probe-box",
+                    small { role: "status", "Доступно моделей OneFast · {models.len()}" }
+                    label { class: "field api-field",
+                        span { class: "api-field-label", "Поиск моделей OneFast" }
+                        input { r#type: "search", value: "{query}", disabled: loading(),
+                            oninput: move |event| {
+                                query.set(event.value());
+                                selected.set(String::new());
+                            }
+                        }
+                    }
+                    crate::app::shared::select::build_select {
+                        id: "onefast-model", label: "Модель OneFast", value: selected(),
+                        options: visible, disabled: loading() || locked || matches.is_empty(),
+                        onchange: move |value| selected.set(value),
+                    }
+                    if matches.len() > 60 {
+                        small { "Уточните поиск, чтобы увидеть остальные модели." }
+                    }
+                    button { class: "button primary api-action-btn", r#type: "button",
+                        disabled: locked || loading() || selected.read().is_empty() || dirty(),
+                        onclick: move |_| {
+                            if locked || saving() || loading() || dirty() || state.peek().any_busy() { return; }
+                            let model = selected();
+                            saving.set(true);
+                            error.set(String::new());
+                            status.set(String::new());
+                            spawn(async move {
+                                let result = async {
+                                    let store = state::store(state)?;
+                                    services::runtime::blocking(move || onefast::select(&store, model)).await
+                                }.await;
+                                match result {
+                                    Ok(config) => {
+                                        {
+                                            let mut app = state.write();
+                                            app.model = config.model.clone();
+                                            app.model_local = false;
+                                            app.model_connection_changed();
+                                        }
+                                        status.set(format!("Выбрана модель {}", config.model));
+                                        on_selected.call(config);
+                                    }
+                                    Err(cause) => error.set(format!("{cause:#}")),
+                                }
+                                saving.set(false);
+                            });
+                        },
+                        "Использовать модель OneFast"
+                    }
+                }
+            }
+            if !error.read().is_empty() { p { class: "api-banner error", role: "alert", "{error}" } }
+            if !status.read().is_empty() { p { class: "api-banner info", role: "status", "{status}" } }
         }
     }
 }

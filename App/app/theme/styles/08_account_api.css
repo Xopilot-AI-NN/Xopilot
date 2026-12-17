@@ -533,6 +533,15 @@
     gap: 12px;
 }
 
+.onefast-card form {
+    display: grid;
+    gap: 8px;
+}
+
+.onefast-card .choice-trigger {
+    width: 100%;
+}
+
 .api-field {
     margin: 0;
     gap: 6px;
