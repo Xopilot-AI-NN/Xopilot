@@ -3,6 +3,8 @@ package dev.dioxus.main
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.content.Intent
+import android.content.ClipData
+import android.content.Context
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.media.AudioManager
@@ -10,8 +12,11 @@ import android.os.Build
 import android.os.Bundle
 import android.net.Uri
 import android.provider.Settings
+import android.provider.DocumentsContract
 import android.view.KeyEvent
 import android.webkit.WebView
+import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 
@@ -19,6 +24,34 @@ typealias BuildConfig = by.xopilot.app.BuildConfig
 
 class MainActivity : WryActivity() {
     private var xopilotWebView: WebView? = null
+    private data class SupportDraft(val bytes: ByteArray, val email: String, val subject: String, val body: String)
+    private var supportDraft: SupportDraft? = null
+    private val saveSupportDocument = registerForActivityResult(
+        object : ActivityResultContracts.CreateDocument("application/zip") {
+            override fun createIntent(context: Context, input: String): Intent {
+                val documents = DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:Documents")
+                return super.createIntent(context, input).putExtra(DocumentsContract.EXTRA_INITIAL_URI, documents)
+            }
+        }
+    ) { uri ->
+        val draft = supportDraft
+        supportDraft = null
+        if (uri != null && draft != null) {
+            Thread {
+                val saved = runCatching {
+                    checkNotNull(contentResolver.openOutputStream(uri, "wt")).use { it.write(draft.bytes) }
+                }
+                runOnUiThread {
+                    if (isDestroyed) return@runOnUiThread
+                    if (saved.isFailure) {
+                        Toast.makeText(this, "Не удалось записать диагностический архив", Toast.LENGTH_LONG).show()
+                    } else {
+                        openSupportEmail(uri, draft)
+                    }
+                }
+            }.start()
+        }
+    }
     private val appearance by lazy {
         @Suppress("DEPRECATION")
         val metadata = packageManager.getApplicationInfo(packageName, PackageManager.GET_META_DATA).metaData
@@ -98,6 +131,46 @@ class MainActivity : WryActivity() {
 
     fun openNotificationAccess() {
         startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+    }
+
+    fun saveSupportArchive(bytes: ByteArray, email: String, subject: String, body: String) {
+        runOnUiThread {
+            if (supportDraft != null) return@runOnUiThread
+            supportDraft = SupportDraft(bytes, email, subject, body)
+            if (runCatching { saveSupportDocument.launch("xopilot-support.zip") }.isFailure) {
+                supportDraft = null
+                Toast.makeText(this, "Не удалось открыть «Документы»", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun openSupportEmail(uri: Uri, draft: SupportDraft) {
+        val sendTo = Intent(Intent.ACTION_SENDTO, Uri.fromParts("mailto", draft.email, null))
+        val apps = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            packageManager.queryIntentActivities(sendTo, PackageManager.ResolveInfoFlags.of(0))
+        } else {
+            packageManager.queryIntentActivities(sendTo, 0)
+        }
+        val candidates = apps.map { it.activityInfo.packageName }.distinct().map { app ->
+            Intent(Intent.ACTION_SEND).apply {
+                setPackage(app)
+                type = "application/zip"
+                putExtra(Intent.EXTRA_EMAIL, arrayOf(draft.email))
+                putExtra(Intent.EXTRA_SUBJECT, draft.subject)
+                putExtra(Intent.EXTRA_TEXT, draft.body)
+                putExtra(Intent.EXTRA_STREAM, uri)
+                clipData = ClipData.newRawUri("xopilot-support.zip", uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+        }.filter { it.resolveActivity(packageManager) != null }
+        val first = candidates.firstOrNull()
+        if (first != null) {
+            val chooser = Intent.createChooser(first, "Черновик письма в поддержку").apply {
+                putExtra(Intent.EXTRA_INITIAL_INTENTS, candidates.drop(1).toTypedArray())
+            }
+            if (runCatching { startActivity(chooser) }.isSuccess) return
+        }
+        Toast.makeText(this, "Архив сохранён. Почтовое приложение с поддержкой вложений недоступно.", Toast.LENGTH_LONG).show()
     }
 
     fun readPhoneNotifications(): String? = DeviceNotifications.snapshot()

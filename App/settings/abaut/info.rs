@@ -110,9 +110,13 @@ pub fn build_info() -> Element {
                 class: "button",
                 onclick: move |_| {
                     spawn(async move {
-                        let result = services::runtime::blocking(services::diagnostics::create).await;
+                        let result = async {
+                            let store = state::store(state)?;
+                            services::runtime::blocking(move || services::diagnostics::save_and_compose(&store)).await
+                        }.await;
                         match result {
-                            Ok(path) => state.write().notice = Some(format!("Диагностика сохранена: {}", path.display())),
+                            Ok(Some(path)) => state.write().notice = Some(format!("Диагностика сохранена: {}", path.display())),
+                            Ok(None) => {}
                             Err(error) => state::report(state, Err(error)),
                         }
                     });

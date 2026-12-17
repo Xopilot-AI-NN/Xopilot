@@ -97,6 +97,27 @@ pub(crate) fn open_notification_access() -> Result<()> {
     })
 }
 
+pub(crate) fn save_support_archive(
+    bytes: &[u8],
+    email: &str,
+    subject: &str,
+    body: &str,
+) -> Result<()> {
+    with_context(|env, activity| {
+        let bytes = env.byte_array_from_slice(bytes)?;
+        let email = env.new_string(email)?;
+        let subject = env.new_string(subject)?;
+        let body = env.new_string(body)?;
+        env.call_method(
+            activity,
+            jni_str!("saveSupportArchive"),
+            jni_sig!("([BLjava/lang/String;Ljava/lang/String;Ljava/lang/String;)V"),
+            &[JValue::Object(&bytes), JValue::Object(&email), JValue::Object(&subject), JValue::Object(&body)],
+        )?;
+        Ok(())
+    })
+}
+
 #[derive(Clone, PartialEq, serde::Deserialize)]
 pub(crate) struct PhoneNotification {
     pub app: String,
