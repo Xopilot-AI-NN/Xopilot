@@ -8,9 +8,13 @@ use crate::{
         state::{self, AppState, Screen},
     },
     services::ui_session::{
+        INTEGRATIONS_SETTINGS_SECTION,
         PRIVACY_SETTINGS_SECTION, STORAGE_SETTINGS_SECTION,
     },
-    settings::{abaut, personalizations, storage_privacy},
+    settings::{
+        abaut, integrations, personalizations,
+        storage_privacy,
+    },
 };
 use dioxus::prelude::*;
 
@@ -84,6 +88,15 @@ const GROUPS: &[(&str, &[Setting])] = &[
                 label: "Подключить API",
                 description: "OneFast, Google AI Studio, OpenRouter или свой сервер",
                 keywords: "Gemini API-ключ адрес облако Ollama llama-server",
+            },
+            Setting {
+                destination: Destination::Section(
+                    INTEGRATIONS_SETTINGS_SECTION,
+                ),
+                icon: "extension",
+                label: "Интеграции",
+                description: "Подключения партнёров, модели и баланс",
+                keywords: "OneFast облачные провайдеры интеграция",
             },
         ],
     ),
@@ -216,6 +229,9 @@ pub fn build_settings_dialog() -> Element {
                     },
                     PRIVACY_SETTINGS_SECTION => rsx! {
                         storage_privacy::build_privacy {}
+                    },
+                    INTEGRATIONS_SETTINGS_SECTION => rsx! {
+                        integrations::Integrations {}
                     },
                     _ => rsx! {
                         abaut::info::build_info {

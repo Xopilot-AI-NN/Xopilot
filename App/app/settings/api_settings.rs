@@ -157,6 +157,29 @@ pub fn build_api_settings() -> Element {
                 checking.set(false);
             });
         });
+    use_effect(move || {
+        if !loaded()
+            || state.peek().api_provider_target.is_none()
+        {
+            return;
+        }
+        let Some(endpoint) =
+            state.write().api_provider_target.take()
+        else {
+            return;
+        };
+        url.set(endpoint.into());
+        if let Some(config) = active_config
+            .peek()
+            .as_ref()
+            .filter(|config| config.url == endpoint)
+        {
+            model.set(config.model.clone());
+        }
+        if endpoint == onefast::ENDPOINT {
+            reload_models.call(true);
+        }
+    });
     let needs_trust =
         api_chat::private_http_hint(&url.read());
     let has_values = !url.read().is_empty()
@@ -385,8 +408,8 @@ pub fn build_api_settings() -> Element {
                     button {
                         class: "api-load-btn onefast-console-link",
                         r#type: "button",
-                        onclick: move |_| state::report(state, services::platform_links::open("https://platform.onefast.ai/login")),
-                        "Личный кабинет OneFast"
+                        onclick: move |_| state::report(state, services::platform_links::open(onefast::CONSOLE)),
+                        if onefast_connected() { "Личный кабинет OneFast" } else { "Получить API-ключ в OneFast" }
                         icons::build_icon { name: "open_in_new" }
                     }
                 }
@@ -508,7 +531,7 @@ pub fn build_api_settings() -> Element {
                     }
                     span {
                         if *checking.read() { "Загружаем…" }
-                        else if is_onefast { "Загрузить модели" }
+                        else if is_onefast { "Проверить и загрузить модели" }
                         else { "Проверить подключение" }
                     }
                 }

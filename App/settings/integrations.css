@@ -1,0 +1,89 @@
+.integrations-list {
+    display: grid;
+    gap: 12px;
+}
+
+.integration-card {
+    display: grid;
+    gap: 10px;
+    min-width: 0;
+    padding: clamp(12px, 2.5vw, 18px);
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    background: var(--raised);
+}
+
+.integration-offer {
+    border-color: var(--outline);
+    background: linear-gradient(125deg, var(--selection), var(--raised) 70%);
+}
+
+.integration-heading, .integration-actions, .integration-compact, .integration-balance {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+
+.integration-compact { justify-content: space-between; }
+.integration-card h2 { margin: 0; font-size: 16px; }
+.integration-card p { margin: 0; line-height: 1.5; }
+.integration-card small { color: var(--muted); }
+.integration-status {
+    margin-inline-start: auto;
+    padding: 3px 8px;
+    border-radius: 99px;
+    background: var(--selection);
+    color: var(--accent);
+    font-size: .8rem;
+}
+
+.integration-families, .integration-models ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.integration-families {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.integration-families li {
+    padding: 3px 8px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--surface);
+    color: var(--text);
+    font-size: .8rem;
+}
+
+.integration-actions .button {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.integration-actions .material-icons { font-size: 15px; }
+.integration-models ul {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+    gap: 5px 12px;
+    max-height: 180px;
+    margin-top: 8px;
+    overflow: auto;
+    overflow-wrap: anywhere;
+    color: var(--muted);
+}
+
+.integration-confirm {
+    display: grid;
+    gap: 8px;
+    padding-top: 8px;
+    border-top: 1px solid var(--line);
+}
+
+@media (pointer: coarse) {
+    .integration-actions .button { min-height: 44px; }
+}

@@ -81,6 +81,7 @@ pub struct AppState {
     pub notice: Option<String>,
     pub notifications_muted: bool,
     pub settings_section: Option<usize>,
+    pub api_provider_target: Option<&'static str>,
     pub dialog_history: Vec<Screen>,
     pub session_scrolls:
         std::collections::HashMap<String, f64>,

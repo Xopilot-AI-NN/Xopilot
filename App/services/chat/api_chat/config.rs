@@ -93,6 +93,24 @@ impl PresetSettings {
         db: &Database,
         select_api: bool,
     ) -> Result<()> {
+        self.persist_with(
+            db,
+            select_api.then_some("api"),
+            &[],
+        )
+    }
+
+    fn persist_with(
+        self,
+        db: &Database,
+        provider: Option<&str>,
+        extra: &[(&str, &str)],
+    ) -> Result<()> {
+        let mut expected = vec![
+            (SAVED_MODELS_KEY.into(), self.stored),
+            (KEY.into(), self.legacy.clone()),
+            (PROVIDER_KEY.into(), self.provider),
+        ];
         let mut updates = vec![(
             SAVED_MODELS_KEY.into(),
             serde_json::to_string(&self.presets)?,
@@ -104,19 +122,19 @@ impl PresetSettings {
         {
             updates.push((KEY.into(), "{}".into()));
         }
-        if select_api {
-            updates
-                .push((PROVIDER_KEY.into(), "api".into()));
+        if let Some(provider) = provider {
+            updates.push((
+                PROVIDER_KEY.into(),
+                provider.into(),
+            ));
+        }
+        for &(key, value) in extra {
+            expected
+                .push((key.into(), db.get_setting(key)?));
+            updates.push((key.into(), value.into()));
         }
         ensure!(
-            db.apply_sync_settings(
-                &[
-                    (SAVED_MODELS_KEY.into(), self.stored),
-                    (KEY.into(), self.legacy),
-                    (PROVIDER_KEY.into(), self.provider),
-                ],
-                &updates,
-            )?,
+            db.apply_sync_settings(&expected, &updates)?,
             "Настройки API изменились. Повторите операцию"
         );
         Ok(())
@@ -268,7 +286,9 @@ pub fn configuration(store: &Store) -> Result<ApiConfig> {
     store.with(configuration_in)
 }
 
-fn configuration_in(db: &Database) -> Result<ApiConfig> {
+pub(super) fn configuration_in(
+    db: &Database,
+) -> Result<ApiConfig> {
     let Some(raw) = db.get_setting(SAVED_MODELS_KEY)?
     else {
         return read_json(db, KEY);
@@ -308,11 +328,63 @@ pub fn save_configuration(
     store: &Store,
     config: &ApiConfig,
 ) -> Result<()> {
+    store.with(|db| save_configuration_in(db, config))
+}
+
+pub(super) fn save_configuration_in(
+    db: &Database,
+    config: &ApiConfig,
+) -> Result<()> {
     let config = config.validate_stored()?;
+    let mut settings = PresetSettings::load(db)?;
+    settings.presets.save(config);
+    settings.persist(db, true)
+}
+
+pub(super) fn replace_provider_key(
+    db: &Database,
+    endpoint: &str,
+    new_key: &str,
+    connection_settings: &[(&str, &str)],
+) -> Result<()> {
+    let mut settings = PresetSettings::load(db)?;
+    for preset in &mut settings.presets.models {
+        if preset.config.url == endpoint {
+            preset.config.key = new_key.into();
+        }
+    }
+    settings.persist_with(db, None, connection_settings)
+}
+
+pub(super) fn disconnect_provider(
+    store: &Store,
+    endpoint: &str,
+    connection_settings: &[(&str, &str)],
+) -> Result<()> {
     store.with(|db| {
         let mut settings = PresetSettings::load(db)?;
-        settings.presets.save(config);
-        settings.persist(db, true)
+        let remove_current =
+            settings.presets.models.iter().any(|preset| {
+                preset.config.url == endpoint
+                    && settings
+                        .presets
+                        .is_current(&preset.id)
+            });
+        settings
+            .presets
+            .models
+            .retain(|preset| preset.config.url != endpoint);
+        if remove_current {
+            settings.presets.current = None;
+        }
+        let provider = (remove_current
+            && settings.provider.as_deref() == Some("api"))
+        .then_some("local");
+        settings.persist_with(
+            db,
+            provider,
+            connection_settings,
+        )
     })
 }
 

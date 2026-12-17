@@ -9,6 +9,7 @@ use std::collections::HashMap;
 
 pub const STORAGE_SETTINGS_SECTION: usize = 6;
 pub const PRIVACY_SETTINGS_SECTION: usize = 7;
+pub const INTEGRATIONS_SETTINGS_SECTION: usize = 8;
 
 #[derive(
     Clone,
@@ -72,7 +73,7 @@ pub fn load(store: &Store) -> Result<Session> {
                 .unwrap_or_default();
         value.settings_section =
             value.settings_section.filter(|section| {
-                *section <= PRIVACY_SETTINGS_SECTION
+                *section <= INTEGRATIONS_SETTINGS_SECTION
             });
         value.history.truncate(16);
         value.scrolls.retain(|key, value| {

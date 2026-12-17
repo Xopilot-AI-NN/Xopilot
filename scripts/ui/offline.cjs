@@ -81,7 +81,40 @@ module.exports = async function offline({
     }
     await click("Назад к настройкам");
   }
-  await click("Подключить API");
+  await click("Интеграции");
+  await check("В настройках есть презентация интеграции OneFast", `
+    return document.querySelector('#dialog-title')?.textContent === 'Интеграции'
+      && document.querySelector('.integration-offer')?.textContent.includes('Xopilot × OneFast');
+  `);
+  await check("Карточка OneFast помещается на узком экране во всех семи темах", `
+    const app = document.querySelector('.app');
+    const theme = app.dataset.theme;
+    const list = document.querySelector('.integrations-list');
+    const card = list.querySelector('.integration-offer');
+    list.style.maxWidth = '260px';
+    try {
+      return ['light', 'dark', 'midnight', 'ocean', 'forest', 'lavender', 'sunset'].every(name => {
+        app.dataset.theme = name;
+        const bounds = card.getBoundingClientRect();
+        return getComputedStyle(card).backgroundImage.startsWith('linear-gradient')
+          && [...card.querySelectorAll('button, li')].every(node => {
+            const rect = node.getBoundingClientRect();
+            return rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1;
+          });
+      });
+    } finally {
+      app.dataset.theme = theme;
+      list.style.removeProperty('max-width');
+    }
+  `);
+  await click("Показывать предложения интеграций");
+  await check("Предложение можно скрыть, сохранив доступ к интеграции", `
+    return !document.querySelector('.integration-offer')
+      && document.querySelector('.integration-compact')?.textContent.includes('OneFast');
+  `);
+  await click("Показывать предложения интеграций");
+  await click("Подключить OneFast");
+  await until("return document.querySelector('input[type=url]')?.value === 'https://api.onefast.ai/v1' && !document.querySelector('.api-key-wrap input')?.disabled;", "Быстрое подключение не выбрало OneFast в общей форме");
   await click("OpenRouter");
   await input('.api-key-wrap input', 'fixture-key-for-openrouter');
   await click("OneFast");
@@ -92,9 +125,10 @@ module.exports = async function offline({
     const key = form.querySelectorAll('.api-key-wrap input');
     return form.querySelector('.api-presets-grid .active strong')?.textContent === 'OneFast'
       && url?.value === 'https://api.onefast.ai/v1' && key.length === 1 && key[0].value === ''
-      && !form.querySelector('.onefast-card') && form.textContent.includes('Загрузить модели');
+      && !form.querySelector('.onefast-card') && form.textContent.includes('Проверить и загрузить модели');
   `);
   await click("Новое подключение");
+  await click("Назад к настройкам");
   await click("Назад к настройкам");
   await close();
   await check(
