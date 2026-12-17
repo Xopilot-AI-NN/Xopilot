@@ -430,7 +430,7 @@ async fn search_url(
     tokio::select! {
         biased;
         _ = token.cancelled() => bail!("Поиск отменён"),
-        result = tokio::time::timeout(Duration::from_secs(30), fetch(url.as_str(), token)) => {
+        result = tokio::time::timeout(Duration::from_secs(12), fetch(url.as_str(), token)) => {
             let (_, html) = result.context("Истекло время поиска")??;
             parse_search(&html)
         }
@@ -451,8 +451,18 @@ pub(crate) async fn search_advanced(
     );
     let mut url =
         Url::parse("https://html.duckduckgo.com/html/")?;
+    let site = site
+        .map(|raw| {
+            raw.trim()
+                .trim_start_matches("https://")
+                .trim_start_matches("http://")
+                .split('/')
+                .next()
+                .unwrap_or("")
+                .trim()
+        })
+        .filter(|raw| !raw.is_empty());
     let query = if let Some(site) = site {
-        let site = site.trim();
         ensure!(
             site.len() <= 253
                 && site.contains('.')
@@ -471,17 +481,20 @@ pub(crate) async fn search_advanced(
         query.to_owned()
     };
     url.query_pairs_mut().append_pair("q", &query);
-    if let Some(period) = period {
-        let filter = match period {
-            "day" => "d",
-            "week" => "w",
-            "month" => "m",
-            "year" => "y",
-            _ => bail!(
-                "Период поиска: day, week, month или year"
-            ),
+    if let Some(period) =
+        period.map(str::trim).filter(|raw| !raw.is_empty())
+    {
+        let normalized = period.to_ascii_lowercase();
+        let filter = match normalized.as_str() {
+            "day" | "d" | "today" | "24h" => Some("d"),
+            "week" | "w" | "7d" => Some("w"),
+            "month" | "m" | "30d" => Some("m"),
+            "year" | "y" | "365d" => Some("y"),
+            _ => None,
         };
-        url.query_pairs_mut().append_pair("df", filter);
+        if let Some(filter) = filter {
+            url.query_pairs_mut().append_pair("df", filter);
+        }
     }
 
     let results = search_url(url, token).await?;

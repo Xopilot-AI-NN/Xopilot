@@ -85,10 +85,12 @@ pub(super) async fn send_request(
             response = client.execute(request.try_clone().context("Не удалось подготовить запрос API")?) =>
                 response.map_err(|error| anyhow::anyhow!("Не удалось подключиться к API: {}", connect_reason(&error)))?,
         };
-        if !retry_google_503
-            || response.status()
-                != reqwest::StatusCode::SERVICE_UNAVAILABLE
-        {
+        let should_retry = response.status()
+            == reqwest::StatusCode::TOO_MANY_REQUESTS
+            || (retry_google_503
+                && response.status()
+                    == reqwest::StatusCode::SERVICE_UNAVAILABLE);
+        if !should_retry {
             return Ok(response);
         }
         let Some(delay) =
@@ -98,7 +100,7 @@ pub(super) async fn send_request(
         else {
             return Ok(response);
         };
-        // Повторяем только явный HTTP 503, пока поток ответа ещё не начался.
+        // Повторяем HTTP 429 и явный HTTP 503, пока поток ответа ещё не начался.
         drop(response);
         tokio::select! {
             biased;
@@ -449,6 +451,11 @@ pub(super) async fn receive_chat_reply(
     {
         bail!(
             "Google AI Studio вернул HTTP 503: сервис или выбранная модель временно недоступны. Попробуйте позже или выберите другую модель в настройках API."
+        );
+    }
+    if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+        bail!(
+            "API вернул HTTP 429: превышен лимит запросов или токенов провайдера. Подождите несколько секунд или выберите другую модель."
         );
     }
     ensure!(
