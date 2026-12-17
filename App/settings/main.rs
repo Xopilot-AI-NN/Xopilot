@@ -93,7 +93,7 @@ const GROUPS: &[(&str, &[Setting])] = &[
                 destination: Destination::Section(
                     INTEGRATIONS_SETTINGS_SECTION,
                 ),
-                icon: "extension",
+                icon: "hub_outlined",
                 label: "Интеграции",
                 description: "Подключения партнёров, модели и баланс",
                 keywords: "OneFast облачные провайдеры интеграция",

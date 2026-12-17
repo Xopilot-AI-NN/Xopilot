@@ -84,7 +84,9 @@ module.exports = async function offline({
   await click("Интеграции");
   await check("В настройках есть презентация интеграции OneFast", `
     return document.querySelector('#dialog-title')?.textContent === 'Интеграции'
-      && document.querySelector('.integration-offer')?.textContent.includes('Xopilot × OneFast');
+      && document.querySelector('.integration-offer h2')?.textContent === 'Xopilot × OneFast'
+      && document.querySelector('.integration-icon .material-icons')?.textContent === String.fromCodePoint(0xf0616)
+      && document.querySelectorAll('.integration-benefits li').length === 2;
   `);
   await check("Карточка OneFast помещается на узком экране во всех семи темах", `
     const app = document.querySelector('.app');
@@ -97,6 +99,7 @@ module.exports = async function offline({
         app.dataset.theme = name;
         const bounds = card.getBoundingClientRect();
         return getComputedStyle(card).backgroundImage.startsWith('linear-gradient')
+          && parseFloat(getComputedStyle(card.querySelector('h2')).fontSize) >= 20
           && [...card.querySelectorAll('button, li')].every(node => {
             const rect = node.getBoundingClientRect();
             return rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1;
@@ -110,7 +113,8 @@ module.exports = async function offline({
   await click("Показывать предложения интеграций");
   await check("Предложение можно скрыть, сохранив доступ к интеграции", `
     return !document.querySelector('.integration-offer')
-      && document.querySelector('.integration-compact')?.textContent.includes('OneFast');
+      && document.querySelector('.integration-compact')?.textContent.includes('OneFast')
+      && document.querySelector('.integration-offers[aria-checked=false] .preference-switch-track');
   `);
   await click("Показывать предложения интеграций");
   await click("Подключить OneFast");

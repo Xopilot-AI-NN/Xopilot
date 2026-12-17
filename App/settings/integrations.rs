@@ -69,6 +69,7 @@ struct Integration {
     endpoint: &'static str,
     summary: &'static str,
     families: &'static [&'static str],
+    benefits: &'static [&'static str],
     register: &'static str,
     console: &'static str,
     prices: &'static str,
@@ -78,9 +79,13 @@ const INTEGRATIONS: &[Integration] = &[Integration {
     id: IntegrationId::OneFast,
     name: "OneFast",
     endpoint: onefast::ENDPOINT,
-    summary: "Облачные модели для чатов, агента и специалистов. Подключение одним API-ключом.",
+    summary: "Подключите облачные модели OneFast одним API-ключом.",
     families: &[
         "GPT", "Claude", "Gemini", "DeepSeek", "Qwen",
+    ],
+    benefits: &[
+        "Чаты, агент и специалисты",
+        "Загрузка моделей по вашему ключу",
     ],
     register: onefast::REGISTER,
     console: onefast::CONSOLE,
@@ -110,7 +115,7 @@ pub(super) fn Integrations() -> Element {
                     PartnerCard { key: "{partner.name}", partner, hide_offer: hide }
                 }
                 button {
-                    class: "settings-navigation-row integration-offers",
+                    class: "settings-navigation-row preference-switch-row integration-offers",
                     r#type: "button", role: "switch",
                     "aria-label": "Показывать предложения интеграций",
                     "aria-checked": (!hide).to_string(),
@@ -119,9 +124,8 @@ pub(super) fn Integrations() -> Element {
                         if result.is_ok() { hidden.restart(); }
                         state::report(app, result);
                     },
-                    div { class: "settings-panel-icon", icons::build_icon { name: "visibility" } }
                     span { class: "settings-row-copy", strong { "Показывать предложения интеграций" } }
-                    span { if hide { "Выкл" } else { "Вкл" } }
+                    span { class: "preference-switch-track", "aria-hidden": "true" }
                 }
             } else if hidden.finished() {
                 p { class: "notice", role: "alert", "Не удалось открыть настройки интеграций." }
@@ -171,13 +175,21 @@ fn PartnerCard(
         Some(Ok(None)) => rsx! {
             section { class: "integration-card integration-offer", "aria-label": "{partner.name}",
                 div { class: "integration-heading",
-                    div { class: "settings-panel-icon tone-ai", icons::build_icon { name: "extension" } }
+                    div { class: "settings-panel-icon integration-icon", icons::build_icon { name: "hub_outlined" } }
                     h2 { "Xopilot × {partner.name}" }
                 }
                 p { "{partner.summary}" }
                 ul { class: "integration-families", "aria-label": "Семейства в каталоге",
                     for family in partner.families {
                         li { "{family}" }
+                    }
+                }
+                ul { class: "integration-benefits",
+                    for benefit in partner.benefits {
+                        li {
+                            icons::build_icon { name: "check" }
+                            "{benefit}"
+                        }
                     }
                 }
                 div { class: "integration-actions",
@@ -224,7 +236,7 @@ fn ConnectedPartner(
     rsx! {
         section { class: "integration-card integration-connected", "aria-label": "{partner.name}",
             div { class: "integration-heading",
-                div { class: "settings-panel-icon", icons::build_icon { name: "extension" } }
+                div { class: "settings-panel-icon integration-icon", icons::build_icon { name: "hub_outlined" } }
                 h2 { "{partner.name}" }
                 span { class: "integration-status", role: "status", "Подключён" }
             }

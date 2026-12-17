@@ -14,8 +14,10 @@
 }
 
 .integration-offer {
+    gap: 12px;
+    padding: clamp(14px, 3vw, 22px);
     border-color: var(--outline);
-    background: linear-gradient(125deg, var(--selection), var(--raised) 70%);
+    background: linear-gradient(132deg, var(--selection), var(--raised) 68%);
 }
 
 .integration-heading, .integration-actions, .integration-compact, .integration-balance {
@@ -27,6 +29,23 @@
 
 .integration-compact { justify-content: space-between; }
 .integration-card h2 { margin: 0; font-size: 16px; }
+.integration-offer .integration-heading { gap: 11px; }
+.integration-offer h2 {
+    font-size: clamp(20px, 3.2vw, 28px);
+    font-weight: 650;
+    line-height: 1.15;
+    letter-spacing: -.025em;
+}
+.integration-card .integration-icon {
+    background: var(--surface);
+    color: var(--accent);
+    border: 1px solid var(--line);
+}
+.integration-offer .integration-icon {
+    width: 42px;
+    height: 42px;
+    border-radius: 12px;
+}
 .integration-card p { margin: 0; line-height: 1.5; }
 .integration-card small { color: var(--muted); }
 .integration-status {
@@ -38,7 +57,7 @@
     font-size: .8rem;
 }
 
-.integration-families, .integration-models ul {
+.integration-families, .integration-benefits, .integration-models ul {
     list-style: none;
     margin: 0;
     padding: 0;
@@ -51,12 +70,32 @@
 }
 
 .integration-families li {
-    padding: 3px 8px;
+    padding: 4px 10px;
     border: 1px solid var(--line);
-    border-radius: 8px;
+    border-radius: 99px;
     background: var(--surface);
     color: var(--text);
     font-size: .8rem;
+    font-weight: 600;
+}
+
+.integration-benefits {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px 16px;
+    color: var(--muted);
+    font-size: .85rem;
+}
+
+.integration-benefits li {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+}
+
+.integration-benefits .material-icons {
+    color: var(--accent);
+    font-size: 15px;
 }
 
 .integration-actions .button {
@@ -66,6 +105,12 @@
 }
 
 .integration-actions .material-icons { font-size: 15px; }
+.integration-offer .integration-actions .button {
+    justify-content: center;
+    min-height: 38px;
+    max-width: 100%;
+}
+.integration-offers { min-height: 48px; }
 .integration-models ul {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
@@ -85,5 +130,10 @@
 }
 
 @media (pointer: coarse) {
-    .integration-actions .button { min-height: 44px; }
+    .integration-actions .button,
+    .integration-offer .integration-actions .button { min-height: 44px; }
+}
+
+@media (max-width: 480px) {
+    .integration-offer .integration-actions .button { flex: 1 1 135px; }
 }
