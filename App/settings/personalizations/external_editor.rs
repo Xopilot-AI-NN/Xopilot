@@ -326,10 +326,16 @@ pub(super) fn build_external_editor(
 mod tests {
     use super::*;
 
+    #[cfg(windows)]
+    const CUSTOM_EDITOR: &str =
+        r"C:\Program Files\My Editor\editor.exe";
+    #[cfg(not(windows))]
+    const CUSTOM_EDITOR: &str = "/opt/my editor/bin/editor";
+
     fn draft(kind: Editor) -> Draft {
         Draft::from(Preference {
             kind,
-            program: "/opt/my editor/bin/editor".into(),
+            program: CUSTOM_EDITOR.into(),
             args: Vec::new(),
             reuse_window: false,
         })
@@ -346,10 +352,7 @@ mod tests {
             r#"["--reuse", "{path}", "one argument", ""]"#
                 .into();
         let preference = draft.preference().unwrap();
-        assert_eq!(
-            preference.program,
-            "/opt/my editor/bin/editor"
-        );
+        assert_eq!(preference.program, CUSTOM_EDITOR);
         assert_eq!(
             preference.args,
             ["--reuse", "{path}", "one argument", ""]

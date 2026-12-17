@@ -1250,8 +1250,9 @@ mod tests {
         fs::write(base.join("remove.txt"), "keep me")?;
         fs::write(base.join("unchanged.txt"), "same")?;
         fs::write(base.join("ignored.txt"), "excluded")?;
-        let file =
-            fs::File::open(base.join("src/selected.txt"))?;
+        let file = fs::OpenOptions::new()
+            .write(true)
+            .open(base.join("src/selected.txt"))?;
         file.set_times(
             fs::FileTimes::new()
                 .set_accessed(SystemTime::UNIX_EPOCH),

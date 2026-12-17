@@ -226,11 +226,11 @@ fn connect_reason(error: &reqwest::Error) -> String {
             if let Some(io) =
                 error.downcast_ref::<std::io::Error>()
             {
-                return match io.raw_os_error() {
-                    Some(libc::ECONNREFUSED) => "Соединение отклонено: сервер не запущен или указан неверный порт".into(),
-                    Some(libc::EHOSTUNREACH) | Some(libc::ENETUNREACH) => "Адрес недоступен с этого устройства".into(),
-                    _ => "Не удалось установить соединение с сервером: проверьте адрес и порт".into(),
-                };
+                match io.kind() {
+                    std::io::ErrorKind::ConnectionRefused => return "Соединение отклонено: сервер не запущен или указан неверный порт".into(),
+                    std::io::ErrorKind::HostUnreachable | std::io::ErrorKind::NetworkUnreachable => return "Адрес недоступен с этого устройства".into(),
+                    _ => {}
+                }
             }
             source = error.source();
         }

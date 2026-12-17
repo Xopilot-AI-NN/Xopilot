@@ -3,7 +3,7 @@ name: Build Xopilot
 on:
   workflow_dispatch:
   push:
-    branches: [develop]
+    branches: [develop, main]
     tags: ["v*", "dev-*"]
   pull_request:
 
@@ -147,7 +147,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/')
-    needs: [build, android]
+    needs: [build, android, windows-checks]
     runs-on: ubuntu-latest
     permissions:
       contents: write
