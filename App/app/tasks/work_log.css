@@ -368,39 +368,6 @@
     color: inherit;
 }
 
-.work-retry-button {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    flex-shrink: 0;
-    padding: 3px 9px;
-    border: 1px solid var(--line);
-    border-radius: 999px;
-    background: transparent;
-    color: var(--muted);
-    font: inherit;
-    font-size: .72rem;
-    font-weight: 500;
-    line-height: 1.2;
-    cursor: pointer;
-}
-
-.work-retry-button:hover:not(:disabled) {
-    border-color: var(--accent);
-    color: var(--text);
-    background: var(--selection);
-}
-
-.work-retry-button:disabled {
-    opacity: .5;
-    cursor: default;
-}
-
-.work-retry-button .material-icons {
-    font-size: 14px;
-    color: var(--accent);
-}
-
 .agent-action-row .action-canvas-link {
     min-height: 30px;
     margin: 3px 0 3px var(--work-indent);

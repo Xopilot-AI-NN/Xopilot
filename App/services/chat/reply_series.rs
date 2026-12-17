@@ -3,12 +3,81 @@ use advanced_xopilot::db::StoredMessage;
 use anyhow::{Result, ensure};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 pub const MAX_REPLIES: usize = 3;
 pub const MAX_REVISIONS: usize = 3;
 pub const MAX_PENDING: usize = 6;
 const MAX_EXCERPT: usize = 500;
+
+pub(crate) fn follow_up_request(
+    message: &StoredMessage,
+) -> Option<i64> {
+    (message.role == "ai"
+        && message.elapsed_seconds.is_none()
+        && message.attachments.is_empty()
+        && message.quote.is_none())
+    .then(|| message.reply_to_id())
+    .flatten()
+}
+
+/// Индекс серии по ID реплики. Старые дополнительные реплики шли сразу за
+/// основным ответом и не имели ссылки, вложений или собственного времени.
+pub(crate) fn reply_requests(
+    history: &[StoredMessage],
+    primary_replies: &HashMap<i64, i64>,
+) -> HashMap<i64, i64> {
+    let users: HashSet<_> = history
+        .iter()
+        .filter(|m| m.role == "user")
+        .map(|m| m.id)
+        .collect();
+    let mut primary = HashMap::new();
+    for (&request, &reply) in primary_replies {
+        primary
+            .entry(reply)
+            .and_modify(|first: &mut i64| {
+                *first = (*first).min(request)
+            })
+            .or_insert(request);
+    }
+    let mut owner = None;
+    let mut legacy_slots = 0;
+    let mut result = HashMap::new();
+    for message in history {
+        let request = match message.role.as_str() {
+            "ai" | "assistant" => {
+                primary.get(&message.id).copied()
+            }
+            _ => None,
+        };
+        if let Some(request) = request {
+            owner = Some(request);
+            legacy_slots = MAX_REPLIES - 1;
+            result.insert(message.id, request);
+        } else if let Some(request) =
+            follow_up_request(message)
+                .filter(|id| users.contains(id))
+        {
+            legacy_slots = 0;
+            result.insert(message.id, request);
+        } else if message.role == "ai"
+            && message.elapsed_seconds.is_none()
+            && message.attachments.is_empty()
+            && message.quote.is_none()
+            && message.reply_to.is_none()
+            && legacy_slots > 0
+        {
+            if let Some(request) = owner {
+                result.insert(message.id, request);
+                legacy_slots -= 1;
+            }
+        } else {
+            legacy_slots = 0;
+        }
+    }
+    result
+}
 
 const BATCH_INSTRUCTIONS: &str = r#"
 Ты готовишь дополнительные реплики ИИ в мессенджере. Отвечай на языке пользователя.
@@ -520,6 +589,43 @@ pub fn model_history(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retry_ownership_handles_old_and_saved_follow_ups() {
+        let earlier = msg(1, "user", "Original request");
+        let later = msg(2, "user", "Queued request");
+        let first = msg(3, "ai", "Original answer");
+        let old_follow_up = msg(4, "ai", "Old follow-up");
+        let clarification = msg(
+            5,
+            "user",
+            "Clarification for the queued request",
+        );
+        let second = msg(6, "ai", "Queued answer");
+        let mut saved_follow_up =
+            msg(7, "ai", "Explicit follow-up for original");
+        saved_follow_up.reply_to =
+            Some(StoredMessage::reply_reference(1));
+        let mut unrelated =
+            msg(8, "assistant", "Other assistant response");
+        unrelated.elapsed_seconds = Some(1.0);
+        let history = [
+            earlier,
+            later,
+            first,
+            old_follow_up,
+            clarification,
+            second,
+            saved_follow_up,
+            unrelated,
+        ];
+        let primary =
+            HashMap::from([(1, 3), (2, 6), (5, 6)]);
+        assert_eq!(
+            reply_requests(&history, &primary),
+            HashMap::from([(3, 1), (4, 1), (6, 2), (7, 1)])
+        );
+    }
 
     fn msg(
         id: i64,

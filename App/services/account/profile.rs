@@ -205,6 +205,14 @@ pub(crate) fn instructions_for_workspace(
     store: &Store,
     workspace_id: &str,
 ) -> Result<String> {
+    instructions_with_memory(store, workspace_id)
+        .map(|(instructions, _)| instructions)
+}
+
+pub(crate) fn instructions_with_memory(
+    store: &Store,
+    workspace_id: &str,
+) -> Result<(String, bool)> {
     let profile = read(store)?;
     let cloud = super::cloud_account::state(store)?;
     let saved_memory =
@@ -370,7 +378,7 @@ pub(crate) fn instructions_for_workspace(
                 )
             });
         }
-        Ok(sections.join("\n\n"))
+        Ok((sections.join("\n\n"), !saved_memory.trim().is_empty() || primary_name != "Пользователь"))
     })
 }
 

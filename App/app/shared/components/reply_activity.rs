@@ -47,6 +47,15 @@ pub fn build_reply_activity(
     #[props(!optional)] request: Option<(i64, i64)>,
 ) -> Element {
     let mut state = use_context::<Signal<AppState>>();
+    let started = use_memo(move || {
+        let value = state.read();
+        if request == value.active.zip(value.active_request)
+        {
+            value.request_started
+        } else {
+            None
+        }
+    });
     let stream = request
         .map(|(chat, request)| format!("{chat}:{request}"))
         .unwrap_or_else(|| "live".into());
@@ -78,6 +87,28 @@ pub fn build_reply_activity(
                     }
                 }
             }
+            if let Some(started) = started() {
+                ReplyClock { started }
+            }
         }
     }
+}
+
+#[component]
+fn ReplyClock(started: std::time::Instant) -> Element {
+    let mut tick = use_signal(std::time::Instant::now);
+    use_future(move || async move {
+        loop {
+            tokio::time::sleep(
+                std::time::Duration::from_millis(100),
+            )
+            .await;
+            tick.set(std::time::Instant::now());
+        }
+    });
+    let seconds = tick
+        .read()
+        .saturating_duration_since(started)
+        .as_secs_f64();
+    rsx! { small { class: "message-duration", "Время ответа · {seconds:.1} с" } }
 }

@@ -190,7 +190,16 @@ pub fn save(
     message: i64,
     actions: &[Action],
 ) -> Result<()> {
-    store.write(
+    store.with(|db| save_in(db, message, actions))
+}
+
+pub(crate) fn save_in(
+    db: &Database,
+    message: i64,
+    actions: &[Action],
+) -> Result<()> {
+    super::db::write_json(
+        db,
         &format!("agent_actions_v1:{message}"),
         &actions,
     )

@@ -58,6 +58,7 @@ pub fn build_messages(
         }
         if let Some(original) =
             message.reply_original(history)
+            && crate::services::reply_series::follow_up_request(message).is_none()
         {
             text.push_str(&format!(
                 "\nОтвет на сообщение:\n{}",

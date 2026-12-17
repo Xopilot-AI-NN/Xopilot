@@ -740,6 +740,37 @@ impl Database {
         Ok(())
     }
 
+    /// Удаляет ответы выбранного чата и сохраняет состояние повторного запроса атомарно.
+    pub fn replace_chat_replies<E>(
+        &self,
+        chat_id: i64,
+        reply_ids: &[i64],
+        update_request: impl FnOnce() -> std::result::Result<
+            (),
+            E,
+        >,
+    ) -> std::result::Result<(), E>
+    where
+        E: From<rusqlite::Error>,
+    {
+        let tx = self.conn.unchecked_transaction()?;
+        for id in reply_ids {
+            let deleted = tx.execute(
+                "DELETE FROM messages WHERE chat_id=?1 AND id=?2 AND role IN ('ai', 'assistant')",
+                params![chat_id, id],
+            )?;
+            if deleted != 1 {
+                return Err(
+                    rusqlite::Error::QueryReturnedNoRows
+                        .into(),
+                );
+            }
+        }
+        update_request()?;
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Удаляет сообщение вместе с его карточками агента в одной транзакции.
     pub fn delete_message(
         &self,

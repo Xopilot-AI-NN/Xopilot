@@ -395,6 +395,17 @@
     font-size: 14px;
 }
 
+.message-action.message-retry {
+    width: auto;
+    gap: 4px;
+    padding-inline: 5px;
+    font-size: .75rem;
+}
+
+.message-retry:disabled {
+    opacity: .5;
+}
+
 .message-action-menu {
     position: relative;
 }

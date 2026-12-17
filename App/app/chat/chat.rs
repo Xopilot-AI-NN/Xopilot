@@ -51,6 +51,10 @@ pub fn build_chat() -> Element {
     let history = history.read();
     let (messages, bookmarks, actions, statuses, replies) =
         &*history;
+    let reply_requests =
+        crate::services::reply_series::reply_requests(
+            messages, replies,
+        );
     let incomplete = replies
         .iter()
         .filter_map(|(id, reply)| {
@@ -522,10 +526,14 @@ pub fn build_chat() -> Element {
                             message::build_message {
                                 message: item.clone(),
                                 partial: incomplete.get(&item.id).copied(),
+                                retry_request: reply_requests.get(&item.id).copied(),
                             }
                             if let Some(status) = statuses.get(&item.id) {
                                 if *status != RequestStatus::Completed {
                                     small { class: "chat-request-status", role: "status", {status.label()} }
+                                    if matches!(status, RequestStatus::Failed | RequestStatus::Interrupted) && !replies.contains_key(&item.id) {
+                                        message::RetryReply { request: item.id }
+                                    }
                                 } else if clarifications.contains(&item.id) {
                                     small { class: "chat-request-status", "Уточнение обработано" }
                                 }
@@ -540,7 +548,7 @@ pub fn build_chat() -> Element {
                                     active: active_request == Some(item.id),
                                 }
                             }
-                            if stream_after == Some(item.id) && has_stream_text {
+                            if stream_after == Some(item.id) {
                                 crate::app::shared::components::reply_activity::build_reply_activity {
                                     key: "{active_request:?}",
                                     text: streaming.clone(), request: active.zip(active_request),

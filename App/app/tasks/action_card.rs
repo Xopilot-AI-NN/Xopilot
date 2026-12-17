@@ -143,9 +143,10 @@ pub fn build_action_cards(
             && model_summary(action).is_some()
     });
     let step_count = timeline.len();
-    // Объединяем только соседние обращения к модели без публичной сводки.
+    // Соседние обращения без публичной сводки и повторные записи в память сворачиваются.
     let entries = timeline.chunk_by(|a, b| {
         compact_step(a) && compact_step(b)
+            || a.tool == "save_memory" && b.tool == a.tool
     });
 
     let mut overview = Vec::new();
@@ -215,6 +216,7 @@ pub fn build_action_cards(
         div { class: "chat-work-activity",
             details {
                 class: "chat-work-log work-disclosure",
+                "data-request": request_id.to_string(),
                 summary { class: "work-log-header",
                     span { class: "work-log-symbol",
                         "data-state": if active { "running" } else { "idle" },
@@ -256,21 +258,6 @@ pub fn build_action_cards(
                             }
                         }
                     }
-                    if !active {
-                        button {
-                            class: "work-retry-button",
-                            r#type: "button",
-                            title: "Повторить запрос",
-                            disabled: state.read().busy || state.read().changing_chat,
-                            onclick: move |event| {
-                                event.stop_propagation();
-                                event.prevent_default();
-                                state::retry(state, request_id);
-                            },
-                            icons::build_icon { name: "refresh" }
-                            span { "Повторить" }
-                        }
-                    }
                     span { class: "work-caret", icons::build_icon { name: "expand_more" } }
                 }
                 div { class: "work-log-panel work-reveal",
@@ -299,6 +286,18 @@ pub fn build_action_cards(
                                                     div { class: "work-reveal",
                                                         for step in group.iter().copied() {
                                                             ServiceStep { action: step.clone() }
+                                                        }
+                                                    }
+                                                }
+                                            } else if action.tool == "save_memory" && group.len() > 1 {
+                                                details { class: "work-services work-disclosure",
+                                                    summary { class: "work-entry-header",
+                                                        span { class: "work-service-title", "Обновления памяти · {group.len()}" }
+                                                        span { class: "work-caret", icons::build_icon { name: "expand_more" } }
+                                                    }
+                                                    div { class: "work-reveal",
+                                                        for step in group.iter().copied() {
+                                                            ToolCard { key: "{step.id}", action: step.clone(), group_label: work_group(step).label() }
                                                         }
                                                     }
                                                 }
@@ -426,11 +425,13 @@ fn ToolCard(
         | "update_canvas" => "edit_note",
         "search_project" | "search_web"
         | "search_chats" | "search_memory" => "search",
+        "read_user_memory" => "bookmarks",
         "save_memory" => "bookmark_add",
         _ => "construction",
     };
     let display_title = match action.tool.as_str() {
         "search_memory" => "Память извлечена",
+        "read_user_memory" => "Чтение памяти",
         "save_memory" => "Память обновлена",
         "search_chats" => "Поиск по чатам",
         "list_recent_chats" => "Список прошлых чатов",

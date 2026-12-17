@@ -118,7 +118,7 @@ pub async fn send_live(
     .unwrap_or_default())
 }
 
-/// Повторно запускает один запрос, очищая его прежний журнал шагов.
+/// Повторно запускает один запрос, заменяя всю прежнюю серию ответов.
 pub(crate) fn retry(
     mut state: Signal<AppState>,
     request_id: i64,
@@ -129,20 +129,70 @@ pub(crate) fn retry(
             return;
         };
         if value.busy
-            || value.changing_chat
+            || value.workspace_locked()
+            || value.live_active
             || value.active_request.is_some()
             || value.message_queue.contains(&request_id)
+            || !value.messages.iter().any(|message| {
+                message.id == request_id
+                    && message.role == "user"
+            })
         {
             return;
         }
-        if let Some(store) = value.store.as_ref()
-            && let Err(error) = store.with(|db| {
-                RequestStatus::Queued.save(db, request_id)
+        let Some(store) = value.store.as_ref() else {
+            return;
+        };
+        let replies =
+            services::reply_series::reply_requests(
+                &value.messages,
+                &value.requests.replies,
+            );
+        let removed: Vec<_> = replies
+            .into_iter()
+            .filter_map(|(reply, request)| {
+                (request == request_id).then_some(reply)
             })
-        {
+            .collect();
+        if let Err(error) = store.with(|db| {
+            db.replace_chat_replies(
+                chat_id,
+                &removed,
+                || {
+                    for (&request, &reply) in
+                        &value.requests.replies
+                    {
+                        if request != request_id
+                            && removed.contains(&reply)
+                            && let Some(status) = value
+                                .requests
+                                .statuses
+                                .get(&request)
+                        {
+                            status.save(db, request)?;
+                        }
+                    }
+                    RequestStatus::Queued
+                        .save(db, request_id)?;
+                    task_history::save_in(
+                        db,
+                        request_id,
+                        &[],
+                    )
+                },
+            )
+        }) {
             value.error = Some(format!("{error:#}"));
             return;
         }
+        value.messages.retain(|message| {
+            !removed.contains(&message.id)
+        });
+        value.bookmarks.retain(|id| !removed.contains(id));
+        value.requests.replies.retain(|request, reply| {
+            *request != request_id
+                && !removed.contains(reply)
+        });
         value.action_history.remove(&request_id);
         value
             .requests
@@ -291,6 +341,7 @@ async fn send_one(
         );
     let control =
         services::agent::Control::measured(usage.clone());
+    let started = std::time::Instant::now();
     {
         let mut value = state.write();
         value.with_run_mut(id, |run| {
@@ -299,6 +350,7 @@ async fn send_one(
                 .statuses
                 .insert(request_id, RequestStatus::Running);
             *run.active_request = Some(request_id);
+            *run.request_started = Some(started);
             run.streaming.clear();
             *run.cancelled = Some(token.clone());
             *run.agent_control = Some(control.clone());
@@ -313,7 +365,6 @@ async fn send_one(
         }
         value.error = None;
     }
-    let started = std::time::Instant::now();
     let mut reply_saved = false;
     let mut renamed_by_tool = false;
     let mut follow_config = None;
@@ -367,20 +418,33 @@ async fn send_one(
         services::media::prepare_history(&history, &token).await?;
         let worker_store = store.clone();
         let worker_workspace = workspace.clone();
-        let messages = services::runtime::blocking(move || {
-            let mut instructions = format!("{}\n{}", services::profile::instructions_for_workspace(&worker_store, &worker_workspace.id)?, worker_workspace.instructions);
+        let context_started = std::time::Instant::now();
+        let (messages, used_memory) = services::runtime::blocking(move || {
+            let (mut instructions, mut used_memory) = services::profile::instructions_with_memory(&worker_store, &worker_workspace.id)?;
+            instructions.push('\n');
+            instructions.push_str(&worker_workspace.instructions);
             let user_query = history.last().map(|m| m.content.as_str()).unwrap_or_default();
             if let Ok(cross_chat) = services::cross_chat::context_for_request(&worker_store, id, user_query)
                 && !cross_chat.text.is_empty()
             {
                 instructions.push_str("\n\nКонтекст из других чатов пользователя (используй, если относится к вопросу):\n");
                 instructions.push_str(&cross_chat.text);
+                used_memory = true;
             }
             let mut messages = services::api_chat::build_messages(&history, &instructions);
             let code_context = services::code_blocks::model_context(&worker_store, id, &history)?;
             services::code_blocks::attach_model_context(&mut messages, &code_context);
-            Ok(messages)
+            Ok((messages, used_memory))
         }).await?;
+        if used_memory {
+            state.write().action_history.entry(request_id).or_default().push(Action {
+                id: usize::MAX - 3,
+                tool: "read_user_memory".into(),
+                state: "completed".into(),
+                seconds: context_started.elapsed().as_secs_f64(),
+                ..Default::default()
+            });
+        }
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         let request_token = token.clone();
         let (events, mut event_rx) = tokio::sync::mpsc::unbounded_channel();
@@ -751,6 +815,7 @@ async fn send_one(
             value.agent_progress.clear();
             value.streaming.clear();
             value.active_request = None;
+            value.request_started = None;
             value.restore_queue();
         } else {
             let db_messages =
@@ -760,6 +825,7 @@ async fn send_one(
                 run.agent_progress.clear();
                 run.streaming.clear();
                 *run.active_request = None;
+                *run.request_started = None;
                 if let Ok(messages) = db_messages {
                     *run.message_queue =
                         AppState::queue_from(
@@ -1063,7 +1129,7 @@ async fn send_follow_ups(
             chat,
             &answer,
             None,
-            None,
+            Some(request_id),
             |_, _| Ok(()),
         )?;
         let mut state = state;

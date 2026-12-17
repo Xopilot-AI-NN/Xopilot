@@ -133,6 +133,7 @@ fn AssistantMarkdown(
 pub fn build_message(
     message: StoredMessage,
     partial: Option<services::task_history::RequestStatus>,
+    retry_request: Option<i64>,
 ) -> Element {
     let state = use_context::<Signal<AppState>>();
     let mut state = state;
@@ -256,7 +257,8 @@ pub fn build_message(
             class: if user { "message user" } else { "message assistant" },
             div {
                 class: if *editing.read() { "message-bubble is-editing" } else { "message-bubble" },
-                if let Some(original) = message.reply_to_id() {
+                if let Some(original) = message.reply_to_id()
+                    && services::reply_series::follow_up_request(&message).is_none() {
                     ReplyReference { key: "{original}", original }
                 }
                 if let Some(quote) = message.quote {
@@ -384,6 +386,9 @@ pub fn build_message(
                     icons::build_icon {
                         name: "content_copy",
                     }
+                }
+                if let Some(request) = retry_request {
+                    RetryReply { request }
                 }
                 div {
                     class: "message-action-menu",
@@ -542,6 +547,28 @@ pub fn build_message(
                     }
                 }
             }
+        }
+    }
+}
+
+#[component]
+pub(crate) fn RetryReply(request: i64) -> Element {
+    let app = use_context::<Signal<AppState>>();
+    let disabled = use_memo(move || {
+        let value = app.read();
+        value.busy
+            || value.workspace_locked()
+            || value.live_active
+    });
+    rsx! {
+        button {
+            class: "message-action message-retry",
+            r#type: "button",
+            title: "Повторить запрос",
+            disabled: disabled(),
+            onclick: move |_| state::retry(app, request),
+            icons::build_icon { name: "refresh" }
+            span { "Повторить" }
         }
     }
 }
