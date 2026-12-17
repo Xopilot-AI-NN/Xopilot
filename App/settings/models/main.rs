@@ -167,7 +167,7 @@ pub fn build_model_catalog() -> Element {
     let mut provider_filter = use_signal(String::new);
     let mut show_hidden = use_signal(|| false);
     let mut sorting = use_signal(|| "ready".to_owned());
-    let mut collapsed_folders = use_signal(
+    let mut expanded_folders = use_signal(
         std::collections::HashSet::<String>::new,
     );
     let mut statuses = use_signal(|| {
@@ -355,7 +355,7 @@ pub fn build_model_catalog() -> Element {
         .sum();
     let filtering_active =
         !terms.is_empty() || !active_provider.is_empty();
-    let collapsed = collapsed_folders.read();
+    let expanded_set = expanded_folders.read();
     let mut tree_rows = Vec::new();
     for (folder_key, (label, mut items)) in grouped {
         items.sort_by_cached_key(|model| {
@@ -368,7 +368,7 @@ pub fn build_model_catalog() -> Element {
         let has_selected =
             items.iter().any(|model| model.saved.selected);
         let expanded = filtering_active
-            || !collapsed.contains(&folder_key);
+            || expanded_set.contains(&folder_key);
         tree_rows.push(TreeRow::Folder {
             key: folder_key.clone(),
             label,
@@ -387,7 +387,7 @@ pub fn build_model_catalog() -> Element {
             }
         }
     }
-    drop(collapsed);
+    drop(expanded_set);
     let tree_len = tree_rows.len();
     let count = entries.len() + managed_count;
     let selected_model =
@@ -567,7 +567,7 @@ pub fn build_model_catalog() -> Element {
                                         r#type: "button",
                                         "aria-expanded": *expanded,
                                         onclick: move |_| {
-                                            let mut set = collapsed_folders.write();
+                                            let mut set = expanded_folders.write();
                                             if !set.remove(&toggle_key) {
                                                 set.insert(toggle_key.clone());
                                             }

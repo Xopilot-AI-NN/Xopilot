@@ -457,6 +457,16 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
         await check('Новое подключение не переносит ключ из предыдущего', "return document.querySelector('.dialog input[type=password]').value==='';");
         await connectApi(apiRoot + '/alpha/v1', {key:'fixture-alpha'});
         await close(); await click('API');
+        await until("return document.querySelectorAll('.model-folder-row').length===2;", 'Две папки провайдеров не появились в каталоге');
+        const expandFolders = async () => {
+            for (let i = 0; i < 6; i++) {
+                const clicked = await evaluate("const btn=document.querySelector('.model-folder-row[aria-expanded=false]');if(!btn)return false;setTimeout(()=>btn.click(),0);return true;");
+                if (!clicked) break;
+                await wait(180);
+            }
+        };
+        await check('Папки провайдеров закрыты по умолчанию', "return document.querySelectorAll('.model-api-card').length===0;");
+        await expandFolders();
         await until("return document.querySelectorAll('.model-api-card').length===2;", 'Две API-модели не появились в каталоге');
         await check('API-модели показывают облако и провайдера, но не ключ', "return !!document.querySelector('.model-api-card svg') && document.querySelector('.model-library-list').innerText.includes('alpha-model-id') && !document.querySelector('.model-library-list').innerText.includes('fixture-');");
         await input('#model-search', 'beta-model-id');
@@ -464,6 +474,8 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
         await until("return document.querySelector('.model-api-card .button.primary')?.textContent==='Выбрана';", 'Сохранённая модель не выбрана');
         await close(); await wait(600); await stop(); await start();
         await openModelCatalog(); await click('API');
+        await until("return document.querySelectorAll('.model-folder-row').length===2;", 'Папки провайдеров не восстановились');
+        await expandFolders();
         await until("return document.querySelectorAll('.model-api-card').length===2;", 'Сохранённые модели не восстановились');
         await check('После перезапуска сохраняется список и активный API', "return [...document.querySelectorAll('.model-api-card')].some(card=>card.innerText.includes('Beta API')&&card.querySelector('.button.primary').textContent==='Выбрана');");
         if (windowId) {
@@ -497,6 +509,8 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
         await input('#model-search', '');
         await click('Обновить каталог');
         await until("return document.querySelector('[data-model-count=\"322\"]');", 'Каталог не обновился');
+        await expandFolders();
+        await wait(120);
         await check('В длинном каталоге отрисованы только видимые строки', "return document.querySelectorAll('.model-managed-row').length < 20;");
         await evaluate("const list=document.querySelector('[data-model-count=\"322\"]');list.scrollTop=list.scrollHeight;return true;");
         await until("return document.querySelector('.model-managed-row[title]')?.textContent.includes('Extra 319') || [...document.querySelectorAll('.model-managed-row')].some(row=>row.textContent.includes('Extra 319'));", 'Прокрутка не дошла до конца каталога');
