@@ -163,10 +163,12 @@ pub(crate) fn classify(
             OperationKind::CodeExecution,
             RiskLevel::High,
         )),
-        "inspect_computer_folder" => Some((
-            OperationKind::ComputerControl,
-            RiskLevel::High,
-        )),
+        "inspect_computer_folder" | "phone_control" => {
+            Some((
+                OperationKind::ComputerControl,
+                RiskLevel::High,
+            ))
+        }
         _ => None,
     }
 }
@@ -199,7 +201,9 @@ pub(crate) fn evaluate(
             );
         }
         OperationKind::ComputerControl
-            if !caps.computer_control.is_supported() =>
+            if !(caps.computer_control.is_supported()
+                || cfg!(target_os = "android")
+                    && tool == "phone_control") =>
         {
             return PermissionDecision::Deny(
                 caps.computer_control
@@ -342,7 +346,7 @@ pub(crate) fn evaluate(
         }
         OperationKind::ComputerControl => {
             PermissionDecision::Confirm {
-                title: "Управление компьютером",
+                title: "Управление устройством",
                 details: format_details(
                     tool, arguments, context,
                 ),
@@ -390,6 +394,18 @@ fn format_details(
         "read_website" => format!(
             "URL: {}",
             arguments["url"].as_str().unwrap_or("")
+        ),
+        "phone_control" => format!(
+            "{}{}",
+            match arguments["action"].as_str() {
+                Some("open_app") => "Открыть приложение",
+                Some("play") => "Возобновить воспроизведение",
+                Some("pause") => "Приостановить воспроизведение",
+                Some("next") => "Перейти к следующей записи",
+                Some("previous") => "Перейти к предыдущей записи",
+                _ => "Выполнить команду телефона",
+            },
+            arguments["target"].as_str().map_or_else(String::new, |target| format!(" · {target}")),
         ),
         "create_canvas" => format!(
             "{}\n\n{}",

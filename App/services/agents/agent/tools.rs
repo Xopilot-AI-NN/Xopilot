@@ -230,11 +230,19 @@ const TOOL_CATALOG: &[(&str, &str, ToolScope, &str)] = {
             Read,
             "Search messages in the current chat by default. Only pass include_other_chats:true when the user explicitly asks to search other conversations (requires confirmation).",
         ),
+        #[cfg(not(target_os = "android"))]
         (
             "inspect_computer_folder",
             "{command:location|list|size,path?:string}",
             Computer,
             "Inspect a non-system folder on the computer in an isolated sandbox when the user asks to check a folder, its contents, or size. Always requires explicit confirmation. Output stays in the local journal; never claim you can see it.",
+        ),
+        #[cfg(target_os = "android")]
+        (
+            "phone_control",
+            "{action:open_app|play|pause|next|previous,target?:application label or package name}",
+            Computer,
+            "When the user asks, open an installed app by its exact label or package name, or send the active player a media command. Requires confirmation. A media result confirms dispatch only, not playback.",
         ),
         (
             "run_code",
@@ -405,6 +413,7 @@ pub fn tool_title(tool: &str) -> &str {
         "save_memory" => "сохраняю память",
         "search_web" => "ищу в DuckDuckGo",
         "search_web_advanced" => "ищу и читаю источники",
+        "phone_control" => "управляю телефоном",
         "read_website" => "читаю сайт",
         _ => tool,
     }

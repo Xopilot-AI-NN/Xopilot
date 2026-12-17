@@ -1,15 +1,123 @@
+#[cfg(not(target_os = "android"))]
 use std::path::Path;
 
 use dioxus::prelude::*;
 
+#[cfg(not(target_os = "android"))]
+use crate::services::pc_session::Session;
 use crate::{
     app::{
         shared::{icons, popover},
         state::{self, AppState, Screen},
     },
-    services::{self, pc_session::Session},
+    services,
 };
 
+#[component]
+pub(in crate::app::chat) fn DevicePanel() -> Element {
+    #[cfg(target_os = "android")]
+    return rsx! { PhonePanel {} };
+    #[cfg(not(target_os = "android"))]
+    rsx! { PcPanel {} }
+}
+
+#[cfg(target_os = "android")]
+#[component]
+fn PhonePanel() -> Element {
+    let mut state = use_context::<Signal<AppState>>();
+    let open = use_memo(move || {
+        let value = state.read();
+        value.pc_panel_chat.is_some()
+            && value.pc_panel_chat == value.active
+            && value.screen == Screen::Chat
+    });
+    use_effect(move || {
+        if !open() && state.peek().pc_panel_chat.is_some() {
+            state.write().pc_panel_chat = None;
+        }
+    });
+    if !open() {
+        return rsx! {};
+    }
+    rsx! { PhoneControls { on_close: move |_| state.write().pc_panel_chat = None } }
+}
+
+#[cfg(target_os = "android")]
+#[component]
+fn PhoneControls(on_close: EventHandler<()>) -> Element {
+    let state = use_context::<Signal<AppState>>();
+    let mut notifications = use_signal(|| {
+        None::<Vec<services::android::PhoneNotification>>
+    });
+    let mut allowed = use_resource(move || async move {
+        let store = state::store(state)?;
+        services::runtime::blocking(move || {
+            services::pc_session::allowed(&store)
+        })
+        .await
+    });
+    let enabled = allowed
+        .read()
+        .as_ref()
+        .and_then(|result| result.as_ref().ok())
+        .copied();
+    rsx! {
+        style { {include_str!("pc_panel.css")} }
+        popover::build_popover {
+            id: "pc-access-panel", anchor: "chat-tools-toggle", role: "dialog",
+            label: "Управление устройством", onclose: move |_| on_close.call(()),
+            section { class: "pc-session",
+                header {
+                    strong { "Управление устройством" }
+                    button { class: "plain-icon", "aria-label": "Закрыть управление устройством",
+                        onclick: move |_| on_close.call(()), icons::build_icon { name: "close" }
+                    }
+                }
+                button { class: "pc-access-toggle", role: "switch", disabled: enabled.is_none(),
+                    "aria-checked": (enabled == Some(true)).to_string(),
+                    onclick: move |_| {
+                        let Some(value) = enabled else { return };
+                        let result = state::store(state).and_then(|store| store.with(|db| {
+                            Ok(db.set_setting(services::pc_session::DEVICE_CONTROL_SETTING, if value { "false" } else { "true" })?)
+                        }));
+                        if result.is_ok() {
+                            notifications.set(None);
+                            allowed.restart();
+                        }
+                        state::report(state, result);
+                    },
+                    span { "Команды телефона" }
+                    span { class: "pc-switch-track", "aria-hidden": "true" }
+                    span { class: "pc-switch-state", if enabled == Some(true) { "Вкл" } else { "Выкл" } }
+                }
+                p { "Адаптивный агент может открыть приложение или управлять медиаплеером после подтверждения в чате." }
+                button { class: "button", onclick: move |_| state::report(state, services::android::open_notification_access()), "Разрешения на чтение уведомлений" }
+                button { class: "button", disabled: enabled != Some(true), onclick: move |_| {
+                    let result = services::android::phone_notifications();
+                    match result {
+                        Ok(items) => notifications.set(Some(items)),
+                        Err(error) => {
+                            notifications.set(None);
+                            state::report(state, Err(error));
+                        }
+                    }
+                }, "Показать уведомления" }
+                if let Some(items) = notifications.read().as_ref() {
+                    if items.is_empty() { p { role: "status", "Нет активных уведомлений" } }
+                    for item in items {
+                        div { class: "device-notification",
+                            small { "{item.app}" }
+                            strong { "{item.title}" }
+                            p { "{item.text}" }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(not(target_os = "android"))]
 #[component]
 pub(in crate::app::chat) fn PcPanel() -> Element {
     let mut state = use_context::<Signal<AppState>>();
@@ -137,7 +245,7 @@ pub(in crate::app::chat) fn PcPanel() -> Element {
             id: "pc-access-panel",
             anchor: "chat-tools-toggle",
             role: "dialog",
-            label: "Управление ПК",
+            label: "Управление устройством",
             onclose: move |_| close_panel(),
             section { class: "pc-session",
                 header {
@@ -148,7 +256,7 @@ pub(in crate::app::chat) fn PcPanel() -> Element {
                     }
                 }
                 button { id: "pc-access-toggle", class: "pc-access-toggle", r#type: "button", role: "switch",
-                    "aria-label": "Управление ПК", "aria-checked": running, title: hint,
+                    "aria-label": "Управление устройством", "aria-checked": running, title: hint,
                     disabled: !running && !eligible,
                     onclick: move |_| {
                         let previous = session.peek().clone();
@@ -177,7 +285,7 @@ pub(in crate::app::chat) fn PcPanel() -> Element {
                             Err(cause) => error.set(format!("{cause:#}")),
                         }
                     },
-                    span { "Управление ПК" }
+                    span { "Управление устройством" }
                     span { class: "pc-switch-track", "aria-hidden": "true" }
                     span { class: "pc-switch-state", if running { "Вкл" } else { "Выкл" } }
                 }
@@ -194,6 +302,7 @@ pub(in crate::app::chat) fn PcPanel() -> Element {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 fn project_scope(
     value: &AppState,
 ) -> Option<(String, String)> {
@@ -203,11 +312,18 @@ fn project_scope(
         .then(|| (workspace.id.clone(), folder.to_owned()))
 }
 
+#[cfg(not(target_os = "android"))]
 fn can_enable(value: &AppState) -> anyhow::Result<()> {
     anyhow::ensure!(
         value.agent.enabled,
         "Включите адаптивный агент"
     );
+    if let Some(store) = &value.store {
+        anyhow::ensure!(
+            services::pc_session::allowed(store)?,
+            "Разрешите управление устройством в настройках конфиденциальности"
+        );
+    }
     anyhow::ensure!(
         super::image_prompt::model(value).is_none(),
         "Сначала выключите генерацию изображений"

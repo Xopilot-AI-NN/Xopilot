@@ -52,7 +52,7 @@ pub async fn send(
                 !draft.text.trim().is_empty()
                     && draft.files.is_empty()
                     && draft.reply_to.is_none(),
-                "Управление ПК принимает только текст команды, без цитат и вложений"
+                "Управление устройством принимает только текст команды, без цитат и вложений"
             );
         }
         value.enqueue_message(&draft, true)?;

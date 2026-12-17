@@ -5,10 +5,12 @@ import android.content.res.Configuration
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
+import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.net.Uri
 import android.provider.Settings
+import android.view.KeyEvent
 import android.webkit.WebView
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
@@ -92,6 +94,42 @@ class MainActivity : WryActivity() {
             Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null))
         }
         startActivity(intent)
+    }
+
+    fun openNotificationAccess() {
+        startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+    }
+
+    fun readPhoneNotifications(): String? = DeviceNotifications.snapshot()
+
+    fun controlPhone(action: String, target: String): String? {
+        if (action == "open_app") {
+            val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            val apps = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                packageManager.queryIntentActivities(launcher, PackageManager.ResolveInfoFlags.of(0))
+            } else {
+                packageManager.queryIntentActivities(launcher, 0)
+            }
+            val matches = apps.asSequence().filter {
+                it.activityInfo.packageName.equals(target, ignoreCase = true) ||
+                    it.loadLabel(packageManager).toString().equals(target, ignoreCase = true)
+            }.map { it.activityInfo.packageName }.distinct().toList()
+            val app = matches.singleOrNull() ?: return null
+            val intent = packageManager.getLaunchIntentForPackage(app) ?: return null
+            startActivity(intent)
+            return app
+        }
+        val key = when (action) {
+            "play" -> KeyEvent.KEYCODE_MEDIA_PLAY
+            "pause" -> KeyEvent.KEYCODE_MEDIA_PAUSE
+            "next" -> KeyEvent.KEYCODE_MEDIA_NEXT
+            "previous" -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
+            else -> return null
+        }
+        val audio = getSystemService(AudioManager::class.java) ?: return null
+        audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, key))
+        audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, key))
+        return "requested"
     }
 
     private fun startupColor(): Int {

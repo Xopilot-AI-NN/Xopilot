@@ -1,4 +1,6 @@
 #pc-access-panel { width: 360px; min-width: 0; }
+.device-notification { display: grid; gap: 3px; border-top: 1px solid var(--line); padding-block: 8px; overflow-wrap: anywhere; }
+.device-notification small { color: var(--muted); }
 .pc-access-toggle { display: inline-flex; align-items: center; gap: 7px; padding: 5px 8px; min-height: 36px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text); font: inherit; white-space: nowrap; justify-self: start; }
 .pc-access-toggle > span:first-child { margin-inline-end: 4px; }
 .pc-access-toggle:not(:disabled) { cursor: pointer; }

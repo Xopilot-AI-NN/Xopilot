@@ -8,7 +8,7 @@ module.exports = async function pcAccess({root, click, input, check, until, requ
     const basename = 'visible-fixture.txt';
     fs.mkdirSync(folder);
     fs.writeFileSync(path.join(folder, basename), 'fixture');
-    const switchLabel = 'Управление ПК';
+    const switchLabel = 'Управление устройством';
     const openPc = async () => {
         await click('Действия чата');
         await click(switchLabel, '#chat-tools-menu');

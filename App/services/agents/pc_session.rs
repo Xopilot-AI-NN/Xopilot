@@ -24,6 +24,7 @@ pub(crate) fn allowed(owner: &Store) -> Result<bool> {
     })
 }
 
+#[cfg(not(target_os = "android"))]
 pub(crate) fn revoke(owner: &Store) {
     let active =
         current().lock().ok().and_then(|current| {

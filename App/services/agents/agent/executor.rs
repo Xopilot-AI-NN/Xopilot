@@ -64,9 +64,10 @@ pub(super) fn computer_granted(
         && !context.settings.read_only
         && pc_session::allowed(&context.store)
             .unwrap_or(false)
-        && platform_capabilities::capabilities()
-            .computer_control
-            .is_supported()
+        && (cfg!(target_os = "android")
+            || platform_capabilities::capabilities()
+                .computer_control
+                .is_supported())
 }
 
 /// Проверяет область доступа, единую политику разрешений и выполняет объявленный инструмент.
@@ -152,6 +153,45 @@ pub(super) async fn execute(
             &context.settings,
             computer_granted(context),
         ))),
+        #[cfg(target_os = "android")]
+        "phone_control" => {
+            ensure!(
+                !token.is_cancelled()
+                    && pc_session::allowed(&context.store)?,
+                "Доступ к устройству отозван"
+            );
+            let action = string(arguments, "action")?;
+            let target = if action == "open_app" {
+                let target =
+                    string(arguments, "target")?.trim();
+                ensure!(
+                    !target.is_empty()
+                        && target.chars().count() <= 150
+                        && !target
+                            .chars()
+                            .any(char::is_control),
+                    "Укажите точное имя или пакет приложения"
+                );
+                target
+            } else {
+                ensure!(
+                    matches!(
+                        action,
+                        "play"
+                            | "pause"
+                            | "next"
+                            | "previous"
+                    ),
+                    "Неизвестная команда телефона"
+                );
+                ""
+            };
+            let result =
+                crate::services::android::control_phone(
+                    action, target,
+                )?;
+            Ok(json!({"action":action,"result":result}))
+        }
         "inspect_computer_folder" => {
             if pc_session::find(
                 &context.store,

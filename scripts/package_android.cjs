@@ -40,6 +40,7 @@ function main() {
     fs.writeFileSync(gradle, text);
     const kotlinDir = path.join(project, 'app/src/main/kotlin/dev/dioxus/main');
     fs.copyFileSync('App/android/MainActivity.kt', path.join(kotlinDir, 'MainActivity.kt'));
+    fs.copyFileSync('App/android/DeviceNotifications.kt', path.join(kotlinDir, 'DeviceNotifications.kt'));
     const clientPath = path.join(kotlinDir, 'RustWebViewClient.kt');
     let clientKt = fs.readFileSync(clientPath, 'utf8');
     if (!clientKt.includes('onRenderProcessGone')) {

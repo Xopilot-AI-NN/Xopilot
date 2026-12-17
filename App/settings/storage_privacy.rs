@@ -252,6 +252,8 @@ fn PermissionRows() -> Element {
                 onclick: move |_| state::report(app, services::android::open_permission_settings(true)) }
             PanelAction { icon: "devices", label: "Управление устройством", description: "Системные разрешения Xopilot",
                 onclick: move |_| state::report(app, services::android::open_permission_settings(false)) }
+        PanelAction { icon: "notifications", label: "Чтение уведомлений", description: "Доступ Xopilot к активным уведомлениям Android",
+            onclick: move |_| state::report(app, services::android::open_notification_access()) }
     }
 }
 

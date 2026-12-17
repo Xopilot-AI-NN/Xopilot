@@ -396,6 +396,18 @@ pub fn build_chat() -> Element {
                                 "{label}"
                             }
                         }
+                        if let Some(chat) = active
+                            && (cfg!(target_os = "android") || crate::services::platform_capabilities::capabilities().computer_control.is_supported())
+                        {
+                            button { class: "popup-item", role: "menuitem",
+                                onclick: move |_| {
+                                    popup.set(false);
+                                    state.write().pc_panel_chat = Some(chat);
+                                },
+                                icons::build_icon { name: "devices" }
+                                "Управление устройством"
+                            }
+                        }
                         {pet_menu}
                     }
                     if active.is_some() {
@@ -417,7 +429,7 @@ pub fn build_chat() -> Element {
                     }
                 }
             }
-            composer::pc_panel::PcPanel {}
+            composer::pc_panel::DevicePanel {}
         }
         if *searching.read() {
             div {

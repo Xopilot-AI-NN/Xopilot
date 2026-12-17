@@ -85,6 +85,59 @@ pub(crate) fn open_permission_settings(
     })
 }
 
+pub(crate) fn open_notification_access() -> Result<()> {
+    with_context(|env, activity| {
+        env.call_method(
+            activity,
+            jni_str!("openNotificationAccess"),
+            jni_sig!("()V"),
+            &[],
+        )?;
+        Ok(())
+    })
+}
+
+#[derive(Clone, PartialEq, serde::Deserialize)]
+pub(crate) struct PhoneNotification {
+    pub app: String,
+    pub title: String,
+    pub text: String,
+}
+
+pub(crate) fn phone_notifications()
+-> Result<Vec<PhoneNotification>> {
+    with_context(|env, activity| {
+        let value = env
+            .call_method(
+                activity,
+                jni_str!("readPhoneNotifications"),
+                jni_sig!("()Ljava/lang/String;"),
+                &[],
+            )?
+            .l()?;
+        let value = java_string(env, value)?.context(
+            "Разрешите Xopilot чтение уведомлений Android",
+        )?;
+        Ok(serde_json::from_str(&value)?)
+    })
+}
+
+pub(crate) fn control_phone(
+    action: &str,
+    target: &str,
+) -> Result<String> {
+    with_context(|env, activity| {
+        let action = env.new_string(action)?;
+        let target = env.new_string(target)?;
+        let value = env.call_method(
+            activity, jni_str!("controlPhone"),
+            jni_sig!("(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"),
+            &[JValue::Object(&action), JValue::Object(&target)],
+        )?.l()?;
+        java_string(env, value)?.context("Не найдено однозначное приложение или недоступна команда медиаплеера")
+    })
+}
+
 /// Отмечает готовый интерфейс после кадра и шрифтов для честного Android startup timing.
 pub fn report_fully_drawn() -> Result<()> {
     with_context(|env, activity| {
