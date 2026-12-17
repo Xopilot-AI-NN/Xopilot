@@ -4,9 +4,10 @@ use super::executor::{computer_granted, execute};
 #[cfg(target_os = "linux")]
 use super::managed_tools;
 use super::tools::{
-    Reply, ToolScope, add_instructions, parse, tool_scope,
-    tool_title,
+    Reply, add_instructions, parse, tool_title,
 };
+#[cfg(target_os = "linux")]
+use super::tools::{ToolScope, tool_scope};
 use crate::services::{
     agent_intent, agent_session, api_chat,
     generation::{self, Configuration},

@@ -2,9 +2,14 @@
 //! этот модуль ничего не применяет к проекту.
 #![cfg(any(target_os = "linux", target_os = "windows"))]
 
-use anyhow::{Context, Result, ensure};
+#[cfg(any(target_os = "linux", test))]
+use anyhow::Context;
+use anyhow::{Result, ensure};
+#[cfg(any(target_os = "linux", test))]
 use serde::{Deserialize, Serialize};
+#[cfg(any(target_os = "linux", test))]
 use sha2::{Digest, Sha256};
+#[cfg(any(target_os = "linux", test))]
 use std::{
     collections::{HashMap, HashSet},
     fs::{self, OpenOptions},
@@ -12,8 +17,11 @@ use std::{
     path::Path,
 };
 
+#[cfg(any(target_os = "linux", test))]
 const MAX_FILE: usize = 1024 * 1024;
+#[cfg(any(target_os = "linux", test))]
 const MAX_TOTAL: usize = 8 * MAX_FILE;
+#[cfg(any(target_os = "linux", test))]
 const MAX_FILES: usize = 256;
 
 pub(crate) use platform::{
@@ -21,6 +29,7 @@ pub(crate) use platform::{
     is_single_regular, same_inode, same_version,
 };
 
+#[cfg(any(target_os = "linux", test))]
 pub(crate) struct Snapshot {
     dir: tempfile::TempDir,
     root: ProjectRoot,
@@ -28,6 +37,7 @@ pub(crate) struct Snapshot {
     manifest: HashMap<String, Baseline>,
 }
 
+#[cfg(any(target_os = "linux", test))]
 struct Baseline {
     text: String,
     fingerprint: [u8; 32],
@@ -36,6 +46,7 @@ struct Baseline {
 
 /// `None` (явный JSON `null`) означает удаление.
 #[derive(Deserialize, Serialize)]
+#[cfg(any(target_os = "linux", test))]
 pub(crate) struct Proposal {
     pub(crate) path: String,
     #[serde(deserialize_with = "Deserialize::deserialize")]
@@ -43,6 +54,7 @@ pub(crate) struct Proposal {
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
+#[cfg(any(target_os = "linux", test))]
 pub(crate) struct Change {
     pub(crate) path: String,
     /// Доверенная версия снимка, не текущая версия и не копия из песочницы.
@@ -52,6 +64,7 @@ pub(crate) struct Change {
     pub(crate) conflict: bool,
 }
 
+#[cfg(any(target_os = "linux", test))]
 impl Snapshot {
     /// Либо копирует весь выбранный набор, либо возвращает ошибку, не выдавая частичный снимок.
     /// Fallback без проверки ссылок не допускается.
@@ -181,6 +194,7 @@ impl Snapshot {
     }
 }
 
+#[cfg(any(target_os = "linux", test))]
 fn create_private_tempdir() -> Result<tempfile::TempDir> {
     #[cfg(target_os = "linux")]
     {
@@ -195,6 +209,7 @@ fn create_private_tempdir() -> Result<tempfile::TempDir> {
     }
 }
 
+#[cfg(any(target_os = "linux", test))]
 fn open_private_new(path: &Path) -> Result<fs::File> {
     let mut opts = OpenOptions::new();
     opts.write(true).create_new(true);
@@ -532,7 +547,9 @@ mod platform {
 
 #[cfg(target_os = "windows")]
 mod platform {
-    use super::{Result, validate_text};
+    use super::Result;
+    #[cfg(test)]
+    use super::validate_text;
     use anyhow::{Context, ensure};
     use std::{
         fs::{File, OpenOptions},
@@ -646,12 +663,7 @@ mod platform {
         ) -> io::Result<File> {
             if path == "." || path.is_empty() {
                 return Self::open_root(&self.root_path)
-                    .map_err(|e| {
-                        io::Error::new(
-                            io::ErrorKind::Other,
-                            e,
-                        )
-                    });
+                    .map_err(io::Error::other);
             }
             let parts: Vec<&str> =
                 path.split('/').collect();
@@ -803,6 +815,7 @@ mod platform {
             Ok(bytes)
         }
 
+        #[cfg(test)]
         pub(super) fn read_text(
             &self,
             path: &str,
@@ -826,6 +839,7 @@ mod platform {
             Ok((text, initial))
         }
 
+        #[cfg(test)]
         pub(super) fn can_create(
             &self,
             path: &str,
@@ -992,10 +1006,12 @@ mod platform {
     }
 }
 
+#[cfg(any(target_os = "linux", test))]
 fn fingerprint(text: &str) -> [u8; 32] {
     Sha256::digest(text.as_bytes()).into()
 }
 
+#[cfg(any(target_os = "linux", test))]
 fn validate_paths<'a>(
     paths: impl Iterator<Item = &'a str>,
     count: usize,
@@ -1121,6 +1137,7 @@ fn sensitive_name(part: &str) -> bool {
 
 /// Эвристика, не DLP: произвольный, закодированный или разбитый секрет может пройти,
 /// а пример ключа или присваивание-заглушка могут быть отклонены. Нужен ручной отбор.
+#[cfg(any(target_os = "linux", test))]
 fn validate_text(text: &str) -> Result<()> {
     ensure!(
         !text.chars().any(|c| c.is_control()
@@ -1162,6 +1179,7 @@ fn validate_text(text: &str) -> Result<()> {
     Ok(())
 }
 
+#[cfg(any(target_os = "linux", test))]
 fn secret_assignment(line: &str) -> bool {
     let Some((key, value)) = line.split_once(['=', ':'])
     else {

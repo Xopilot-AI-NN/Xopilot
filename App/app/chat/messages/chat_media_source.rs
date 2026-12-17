@@ -1,4 +1,6 @@
-use anyhow::{Context, Result, ensure};
+#[cfg(target_os = "linux")]
+use anyhow::Context;
+use anyhow::{Result, ensure};
 use reqwest::Url;
 use std::{net::IpAddr, path::Path};
 

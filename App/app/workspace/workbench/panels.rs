@@ -162,6 +162,7 @@ pub(super) fn WorkspacePanels(
         (value.workspace_unsaved, value.workspace_locked())
     };
     let retry = bench.clone();
+    #[cfg(target_os = "linux")]
     let (active_chat, session) = {
         let app = state.read();
         (app.active, app.session_revision)
