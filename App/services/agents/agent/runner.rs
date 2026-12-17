@@ -137,25 +137,51 @@ pub async fn run(
         let _ = context.events.send(Event::Progress(
             format!("Шаг {} · запрос к модели", step + 1),
         ));
-        let (internal, mut chunks) =
-            mpsc::unbounded_channel();
-        let collector = tokio::spawn(async move {
-            while chunks.recv().await.is_some() {}
-        });
-        let answer = context
-            .model_step(
-                &token,
-                generation::reply_measured(
-                    config.clone(),
-                    messages.clone(),
-                    token.clone(),
-                    internal,
-                    context.metrics(),
-                ),
-            )
-            .await;
-        let _ = collector.await;
-        let answer = answer?;
+        let mut empty_retries = 0usize;
+        let answer = loop {
+            context.control.checkpoint(&token).await?;
+            let (internal, mut chunks) =
+                mpsc::unbounded_channel();
+            let collector = tokio::spawn(async move {
+                while chunks.recv().await.is_some() {}
+            });
+            let result = context
+                .model_step(
+                    &token,
+                    generation::reply_measured(
+                        config.clone(),
+                        messages.clone(),
+                        token.clone(),
+                        internal,
+                        context.metrics(),
+                    ),
+                )
+                .await;
+            let _ = collector.await;
+            match result {
+                Ok(text) => break text,
+                Err(err)
+                    if empty_retries < 2
+                        && !token.is_cancelled()
+                        && err
+                            .to_string()
+                            .contains("пустой ответ") =>
+                {
+                    empty_retries += 1;
+                    messages.push(json!({
+                        "role": "user",
+                        "content": "Предыдущий ответ был пустым. Ответь кратко по делу или верни JSON вызова нужного инструмента.",
+                    }));
+                    let _ = context.events.send(
+                        Event::Progress(format!(
+                            "Шаг {} · повтор после пустого ответа",
+                            step + 1
+                        )),
+                    );
+                }
+                Err(err) => return Err(err),
+            }
+        };
         if apply_notes(
             &context,
             &mut messages,
@@ -221,6 +247,8 @@ pub async fn run(
                                     | "update_canvas"
                                     | "write_project_file"
                                     | "save_memory"
+                                    | "open_app"
+                                    | "run_command"
                             )
                         )
                 });
@@ -237,11 +265,11 @@ pub async fn run(
                         }));
                         messages.push(json!({
                             "role": "user",
-                            "content": "Нет успешного результата инструмента, подтверждающего изменение. Не объявляй действие выполненным и не обещай его вместо выполнения. Для запрошенного изменения вызови инструмент с данными из разговора; если это невозможно, честно объясни причину без заявления об успехе.",
+                            "content": "Нет успешного результата инструмента, подтверждающего действие. Не объявляй действие или запуск приложения выполненным и не обещай его вместо выполнения. Для запрошенного действия вызови подходящий инструмент (например open_app или run_command) с данными из разговора; если это невозможно, честно объясни причину без заявления об успехе.",
                         }));
                         continue;
                     }
-                    let answer = "Изменение не выполнено: модель не вызвала подходящий инструмент. Попробуйте уточнить задачу.".to_owned();
+                    let answer = "Действие не выполнено: модель не вызвала подходящий инструмент. Попробуйте уточнить задачу.".to_owned();
                     let _ = updates.send(answer.clone());
                     return Ok(answer);
                 }
