@@ -163,12 +163,13 @@ pub(crate) fn classify(
             OperationKind::CodeExecution,
             RiskLevel::High,
         )),
-        "inspect_computer_folder" | "phone_control" => {
-            Some((
-                OperationKind::ComputerControl,
-                RiskLevel::High,
-            ))
-        }
+        "inspect_computer_folder"
+        | "phone_control"
+        | "open_app"
+        | "run_command" => Some((
+            OperationKind::ComputerControl,
+            RiskLevel::High,
+        )),
         _ => None,
     }
 }
@@ -344,14 +345,35 @@ pub(crate) fn evaluate(
                 ),
             }
         }
-        OperationKind::ComputerControl => {
-            PermissionDecision::Confirm {
-                title: "Управление устройством",
-                details: format_details(
-                    tool, arguments, context,
-                ),
+        OperationKind::ComputerControl => match mode {
+            ApprovalMode::Autonomous => {
+                PermissionDecision::Allow
             }
-        }
+            ApprovalMode::Safe
+                if tool == "run_command"
+                    && is_safe_read_command(
+                        arguments["command"]
+                            .as_str()
+                            .unwrap_or(""),
+                    ) =>
+            {
+                PermissionDecision::Allow
+            }
+            ApprovalMode::Manual | ApprovalMode::Safe => {
+                PermissionDecision::Confirm {
+                    title: match tool {
+                        "open_app" => "Запуск приложения",
+                        "run_command" => {
+                            "Выполнение команды"
+                        }
+                        _ => "Управление устройством",
+                    },
+                    details: format_details(
+                        tool, arguments, context,
+                    ),
+                }
+            }
+        },
     }
 }
 
@@ -430,6 +452,19 @@ fn format_details(
             "Запрос: {}\nАгент запрашивает доступ к истории других чатов. При использовании внешнего API найденные фрагменты могут быть переданы провайдеру.",
             arguments["query"].as_str().unwrap_or("")
         ),
+        "open_app" => format!(
+            "Приложение: {}",
+            arguments["target"].as_str().unwrap_or("")
+        ),
+        "run_command" => format!(
+            "Команда: {}{}",
+            arguments["command"].as_str().unwrap_or(""),
+            arguments["cwd"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map_or_else(String::new, |cwd| format!("\nПапка: {cwd}")),
+        ),
         "inspect_computer_folder" => format!(
             "Команда: {}\nПапка: {}",
             arguments["command"].as_str().unwrap_or(""),
@@ -444,4 +479,63 @@ fn format_details(
         ),
         _ => format!("{tool}: {arguments}"),
     }
+}
+
+fn is_safe_read_command(command: &str) -> bool {
+    let cmd = command.trim();
+    if cmd.is_empty()
+        || cmd.contains([
+            ';', '|', '&', '>', '<', '`', '\n', '\r',
+        ])
+        || cmd.contains("$(")
+    {
+        return false;
+    }
+    let mut parts = cmd.split_whitespace();
+    let Some(program) = parts.next() else {
+        return false;
+    };
+    let next = parts.next();
+    matches!(
+        program,
+        "ls" | "pwd"
+            | "whoami"
+            | "uname"
+            | "date"
+            | "which"
+            | "whereis"
+            | "cat"
+            | "head"
+            | "tail"
+            | "wc"
+            | "du"
+            | "df"
+            | "echo"
+            | "uptime"
+            | "hostname"
+            | "free"
+            | "ps"
+    ) || (program == "pacman"
+        && matches!(
+            next,
+            Some(
+                "-Q" | "-Qi"
+                    | "-Qs"
+                    | "-Si"
+                    | "-Ss"
+                    | "-Qe"
+                    | "-Ql"
+            )
+        ))
+        || (program == "git"
+            && matches!(
+                next,
+                Some(
+                    "status"
+                        | "log"
+                        | "diff"
+                        | "branch"
+                        | "show"
+                )
+            ))
 }

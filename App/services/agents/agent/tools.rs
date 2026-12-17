@@ -237,6 +237,20 @@ const TOOL_CATALOG: &[(&str, &str, ToolScope, &str)] = {
             Computer,
             "Inspect a non-system folder on the computer in an isolated sandbox when the user asks to check a folder, its contents, or size. Always requires explicit confirmation. Output stays in the local journal; never claim you can see it.",
         ),
+        #[cfg(not(target_os = "android"))]
+        (
+            "open_app",
+            "{target}",
+            Computer,
+            "Launch an installed desktop application by name or executable (for example telegram, telegram-desktop, firefox, code) when the user asks to open it.",
+        ),
+        #[cfg(not(target_os = "android"))]
+        (
+            "run_command",
+            "{command,cwd?:string}",
+            Computer,
+            "Execute a shell command on the user's computer when the user asks to run a command or interact with the system. Respects the active approval mode (manual/safe/autonomous).",
+        ),
         #[cfg(target_os = "android")]
         (
             "phone_control",
@@ -414,6 +428,8 @@ pub fn tool_title(tool: &str) -> &str {
         "search_web" => "ищу в DuckDuckGo",
         "search_web_advanced" => "ищу и читаю источники",
         "phone_control" => "управляю телефоном",
+        "open_app" => "запускаю приложение",
+        "run_command" => "выполняю команду",
         "read_website" => "читаю сайт",
         _ => tool,
     }

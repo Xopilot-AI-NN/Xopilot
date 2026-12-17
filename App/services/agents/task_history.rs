@@ -233,6 +233,8 @@ pub fn title(tool: &str) -> &str {
         "search_memory" => "Поиск в памяти",
         "search_web_advanced" => "Расширенный веб-поиск",
         "phone_control" => "Управление телефоном",
+        "open_app" => "Запуск приложения",
+        "run_command" => "Выполнение команды",
         "save_memory" => "Сохранение в память",
         "search_web" => "Поиск DuckDuckGo",
         "read_website" => "Чтение сайта",

@@ -447,6 +447,236 @@ pub(super) async fn run_action(
     )
 }
 
+#[cfg(not(target_os = "android"))]
+pub(super) fn open_app(
+    target: &str,
+) -> Result<serde_json::Value> {
+    let target = target.trim();
+    ensure!(
+        !target.is_empty()
+            && target.chars().count() <= 150
+            && !target.chars().any(char::is_control)
+            && !target.starts_with('-'),
+        "Укажите корректное имя или исполняемый файл приложения"
+    );
+    #[cfg(all(target_os = "linux", feature = "desktop"))]
+    {
+        use std::process::{Command as StdCommand, Stdio};
+        let needle = target.to_lowercase();
+        let desktop_dirs = [
+            std::env::var_os("HOME").map(|h| {
+                PathBuf::from(h)
+                    .join(".local/share/applications")
+            }),
+            Some(PathBuf::from(
+                "/usr/local/share/applications",
+            )),
+            Some(PathBuf::from("/usr/share/applications")),
+        ];
+        let mut matched_desktop: Option<String> = None;
+        for dir in desktop_dirs.into_iter().flatten() {
+            let Ok(entries) = std::fs::read_dir(&dir)
+            else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.extension().and_then(|e| e.to_str())
+                    != Some("desktop")
+                {
+                    continue;
+                }
+                let Some(stem) = path
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                else {
+                    continue;
+                };
+                let stem_lower = stem.to_lowercase();
+                if stem_lower == needle
+                    || stem_lower.contains(&needle)
+                {
+                    matched_desktop = Some(stem.to_owned());
+                    break;
+                }
+                if let Ok(content) =
+                    std::fs::read_to_string(&path)
+                {
+                    let is_match =
+                        content.lines().any(|line| {
+                            line.strip_prefix("Name=")
+                                .or_else(|| {
+                                    line.strip_prefix(
+                                        "GenericName=",
+                                    )
+                                })
+                                .is_some_and(|v| {
+                                    v.to_lowercase()
+                                        .contains(&needle)
+                                })
+                        });
+                    if is_match {
+                        matched_desktop =
+                            Some(stem.to_owned());
+                        break;
+                    }
+                }
+            }
+            if matched_desktop.is_some() {
+                break;
+            }
+        }
+        if let Some(desktop_id) = matched_desktop {
+            let status = StdCommand::new("gtk-launch")
+                .arg(&desktop_id)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .context("Не удалось запустить приложение через gtk-launch")?;
+            let _ = status;
+            return Ok(serde_json::json!({
+                "target": target,
+                "desktop_id": desktop_id,
+                "status": "launched",
+            }));
+        }
+        let child = StdCommand::new(target)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .with_context(|| format!("Приложение «{target}» не найдено или не удалось запустить"))?;
+        let _ = child;
+        return Ok(serde_json::json!({
+            "target": target,
+            "status": "launched",
+        }));
+    }
+    #[cfg(not(all(
+        target_os = "linux",
+        feature = "desktop"
+    )))]
+    {
+        let _ = target;
+        anyhow::bail!(
+            "Запуск приложений на этой платформе пока не поддерживается"
+        )
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+pub(super) async fn run_command(
+    command: &str,
+    cwd: Option<&Path>,
+    token: &CancellationToken,
+) -> Result<serde_json::Value> {
+    let command = command.trim();
+    ensure!(
+        !command.is_empty() && command.len() <= 4096,
+        "Укажите непустую команду длиной до 4096 байт"
+    );
+    #[cfg(all(target_os = "linux", feature = "desktop"))]
+    {
+        use std::process::Stdio;
+        use tokio::{
+            io::AsyncReadExt, process::Command as Process,
+        };
+        const CMD_OUTPUT_LIMIT: usize = 16 * 1024;
+        let workdir = match cwd {
+            Some(path) => {
+                ensure!(
+                    path.is_dir(),
+                    "Рабочая папка не существует"
+                );
+                path.to_path_buf()
+            }
+            None => std::env::var_os("HOME")
+                .map(PathBuf::from)
+                .filter(|p| p.is_dir())
+                .unwrap_or_else(|| PathBuf::from("/")),
+        };
+        let mut process = Process::new("/bin/sh");
+        process
+            .args(["-c", command])
+            .current_dir(&workdir)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        let mut child = process
+            .spawn()
+            .context("Не удалось запустить /bin/sh")?;
+        let mut stdout = child
+            .stdout
+            .take()
+            .context("Нет stdout")?
+            .take((CMD_OUTPUT_LIMIT + 1) as u64);
+        let mut stderr = child
+            .stderr
+            .take()
+            .context("Нет stderr")?
+            .take((CMD_OUTPUT_LIMIT + 1) as u64);
+        let (mut out_buf, mut err_buf) =
+            (Vec::new(), Vec::new());
+        let outcome = tokio::select! { biased;
+            _ = token.cancelled() => None,
+            res = tokio::time::timeout(Duration::from_secs(30), async {
+                tokio::try_join!(stdout.read_to_end(&mut out_buf), stderr.read_to_end(&mut err_buf), child.wait())
+            }) => Some(res),
+        };
+        let status = match outcome {
+            Some(Ok(Ok((_, _, status)))) => status,
+            Some(Ok(Err(error))) => {
+                return Err(error.into());
+            }
+            Some(Err(_)) => {
+                let _ = child.kill().await;
+                anyhow::bail!(
+                    "Команда превысила лимит времени (30 с) и была остановлена"
+                );
+            }
+            None => {
+                let _ = child.kill().await;
+                anyhow::bail!(
+                    "Команда отменена пользователем"
+                );
+            }
+        };
+        let mut out = String::from_utf8_lossy(
+            &out_buf[..out_buf.len().min(CMD_OUTPUT_LIMIT)],
+        )
+        .into_owned();
+        if out_buf.len() > CMD_OUTPUT_LIMIT {
+            out.push_str("\n[вывод усечён]");
+        }
+        let mut err = String::from_utf8_lossy(
+            &err_buf[..err_buf.len().min(CMD_OUTPUT_LIMIT)],
+        )
+        .into_owned();
+        if err_buf.len() > CMD_OUTPUT_LIMIT {
+            err.push_str("\n[вывод усечён]");
+        }
+        return Ok(serde_json::json!({
+            "exit_code": status.code(),
+            "success": status.success(),
+            "cwd": workdir.display().to_string(),
+            "stdout": out,
+            "stderr": err,
+        }));
+    }
+    #[cfg(not(all(
+        target_os = "linux",
+        feature = "desktop"
+    )))]
+    {
+        let _ = (cwd, token);
+        anyhow::bail!(
+            "Выполнение команд на этой платформе пока не поддерживается"
+        )
+    }
+}
+
 #[cfg(all(test, target_os = "linux", feature = "desktop"))]
 async fn call(
     owner: &Store,

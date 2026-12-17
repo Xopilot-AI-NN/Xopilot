@@ -192,6 +192,49 @@ pub(super) async fn execute(
                 )?;
             Ok(json!({"action":action,"result":result}))
         }
+        #[cfg(not(target_os = "android"))]
+        "open_app" => {
+            ensure!(
+                !token.is_cancelled()
+                    && pc_session::allowed(&context.store)?,
+                "Доступ к устройству отозван"
+            );
+            let target =
+                string(arguments, "target")?.to_owned();
+            runtime::blocking(move || {
+                pc_session::open_app(&target)
+            })
+            .await
+        }
+        #[cfg(not(target_os = "android"))]
+        "run_command" => {
+            ensure!(
+                !token.is_cancelled()
+                    && pc_session::allowed(&context.store)?,
+                "Доступ к устройству отозван"
+            );
+            let command = string(arguments, "command")?;
+            let cwd = arguments
+                .get("cwd")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(PathBuf::from)
+                .or_else(|| {
+                    (!context.workspace.folder.is_empty())
+                        .then(|| {
+                            PathBuf::from(
+                                &context.workspace.folder,
+                            )
+                        })
+                });
+            pc_session::run_command(
+                command,
+                cwd.as_deref(),
+                token,
+            )
+            .await
+        }
         "inspect_computer_folder" => {
             if pc_session::find(
                 &context.store,
