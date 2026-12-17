@@ -346,55 +346,68 @@ pub(in crate::app::chat) fn ChatMetrics() -> Element {
                 && last.model == app.model
                 && last.local == app.model_local
         });
-    let use_preview = last.is_none()
-        || app.busy
-        || !app.draft.text.trim().is_empty()
-        || !app.draft.files.is_empty()
-        || app.draft.reply_to.is_some();
+    let last_context =
+        last.map(|item| item.metrics.context);
     let draft_tokens = estimate_text(&app.draft.text);
-    let context = if use_preview {
-        ContextTokens::EstimatedText(
-            app.messages
-                .iter()
-                .map(|message| {
-                    estimate_text(&message.content)
-                })
-                .sum::<u64>()
-                + draft_tokens,
-        )
-    } else {
-        last.unwrap().metrics.context
-    };
-    let (used, exact, label, description) = match context {
-        ContextTokens::Input(count) => (
-            count,
-            true,
-            "Вход для основного ответа",
-            "Провайдер сообщил объём отправленного контекста, без ответа.",
-        ),
-        ContextTokens::Resident { used, .. } => (
-            used,
-            true,
-            "Занято после ответа",
-            "Снимок LiteRT после последнего вызова; ответ уже входит в это число.",
-        ),
-        ContextTokens::EstimatedText(count)
-            if use_preview =>
-        {
-            (
+    let has_draft_extras =
+        !app.draft.text.trim().is_empty()
+            || !app.draft.files.is_empty()
+            || app.draft.reply_to.is_some();
+    let (session_used, exact, resident, label, description) =
+        match last_context {
+            Some(ContextTokens::Input(count)) => (
                 count,
+                !has_draft_extras && !app.busy,
+                false,
+                if has_draft_extras || app.busy {
+                    "Сессия и черновик"
+                } else {
+                    "Вход для основного ответа"
+                },
+                if has_draft_extras || app.busy {
+                    "Последний измеренный объём контекста от провайдера плюс оценка черновика."
+                } else {
+                    "Провайдер сообщил объём отправленного контекста, без ответа."
+                },
+            ),
+            Some(ContextTokens::Resident {
+                used, ..
+            }) => (
+                used,
+                !has_draft_extras && !app.busy,
+                true,
+                if has_draft_extras || app.busy {
+                    "Сессия и черновик"
+                } else {
+                    "Занято после ответа"
+                },
+                "Снимок LiteRT после последнего вызова; ответ уже входит в это число.",
+            ),
+            Some(ContextTokens::EstimatedText(count)) => (
+                count,
+                false,
+                false,
+                if has_draft_extras || app.busy {
+                    "Сессия и черновик"
+                } else {
+                    "Вход для основного ответа"
+                },
+                "Оценка текста на входе модели, без медиатокенов.",
+            ),
+            None => (
+                app.messages
+                    .iter()
+                    .map(|message| {
+                        estimate_text(&message.content)
+                    })
+                    .sum::<u64>(),
+                false,
                 false,
                 "Чат и черновик",
                 "Оценка текста до подготовки запроса: без вложений, инструкций и сжатия истории.",
-            )
-        }
-        ContextTokens::EstimatedText(count) => (
-            count,
-            false,
-            "Вход для основного ответа",
-            "Оценка текста на входе модели, без медиатокенов.",
-        ),
-    };
+            ),
+        };
+    let used = session_used.saturating_add(draft_tokens);
     let input_only = matches!(
         advertised,
         Some(model_context::ContextLimit::Input(_))
@@ -423,7 +436,6 @@ pub(in crate::app::chat) fn ChatMetrics() -> Element {
         } else {
             format!("≈{compact_used}")
         };
-    let session_used = used.saturating_sub(draft_tokens);
     let context_label = if draft_tokens > 0 {
         let draft_part = compact_limit(draft_tokens);
         let session_part = compact_limit(session_used);
@@ -444,8 +456,7 @@ pub(in crate::app::chat) fn ChatMetrics() -> Element {
         .filter(|max| *max > 0)
         .map(|max| used.min(max) as f64 / max as f64);
     let occupied = occupancy.map(occupancy_label);
-    let resident =
-        matches!(context, ContextTokens::Resident { .. });
+
     let room = limit.map(|max| {
         context_room(
             max, used, input_only, resident, reserve,
