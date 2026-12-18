@@ -265,15 +265,19 @@ function screenshot(name) {
   if (adb("shell", "pidof", app).trim() !== pid)
     throw Error("Home пересоздал процесс");
   results.push("Home сохраняет тот же процесс");
-  const [menuX, menuY] = await evaluate(`
-    const menu = Array.from(document.querySelectorAll('button[aria-label="Открыть меню"]'))
-      .find(button => button.getClientRects().length);
-    if (!menu) throw Error('Кнопка меню не видна после возврата');
-    const r = menu.getBoundingClientRect();
-    return [r.left + r.width / 2, r.top + r.height / 2].map(value => Math.round(value * devicePixelRatio));
-  `);
-  androidInput("tap", String(menuX), String(menuY));
-  await ui.until("return !!document.querySelector('.drawer-layer.open');", "Касание кнопки меню после возврата не сработало");
+  async function tapMenuAfterResume() {
+    await ui.until("return document.visibilityState === 'visible' && document.hasFocus();", "Нет фокуса после возврата");
+    const [menuX, menuY] = await evaluate(`
+      const menu = Array.from(document.querySelectorAll('button[data-menu-trigger]'))
+        .find(button => button.getClientRects().length);
+      if (!menu) throw Error('Кнопка меню не видна после возврата');
+      const r = menu.getBoundingClientRect();
+      return [r.left + r.width / 2, r.top + r.height / 2].map(value => Math.round(value * devicePixelRatio));
+    `);
+    androidInput("tap", String(menuX), String(menuY));
+    await ui.until("return !!document.querySelector('.drawer-layer.open');", "Касание кнопки меню после возврата не сработало");
+  }
+  await tapMenuAfterResume();
   results.push("Касание кнопки меню работает после возврата из фона");
   await ui.click("Настройки");
   androidInput("keyevent", "KEYCODE_BACK");
@@ -282,6 +286,15 @@ function screenshot(name) {
     "Android Back закрывает окно",
     "return !document.querySelector('.dialog');",
   );
+  androidInput("keyevent", "KEYCODE_BACK");
+  await ui.until("return document.hidden;", "Корневой Back не свернул приложение");
+  launch();
+  if (adb("shell", "pidof", app).trim() !== pid)
+    throw Error("Back пересоздал процесс");
+  await tapMenuAfterResume();
+  androidInput("keyevent", "KEYCODE_BACK");
+  await ui.until("return !document.querySelector('.drawer-layer.open');", "После возврата меню не закрывается");
+  results.push("Касание и Back работают при повторном открытии в том же процессе");
   androidInput("keyevent", "KEYCODE_HOME");
   await wait(500);
   adb("shell", "am", "kill", app);

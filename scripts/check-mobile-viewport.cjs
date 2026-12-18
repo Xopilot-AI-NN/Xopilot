@@ -8,18 +8,20 @@ const install = new Function('window', 'document', 'requestAnimationFrame',
 
 function setup(viewport) {
     const frames = [];
+    const listeners = new Map();
     const styles = new Map();
     const root = {dataset: {}, style: {setProperty: (name, value) => styles.set(name, value)}};
     const window = {
         devicePixelRatio: 2,
         innerHeight: 760,
         visualViewport: viewport,
-        addEventListener() {},
+        addEventListener(type, fn) { listeners.set(type, fn); },
+        cancelAnimationFrame(id) { frames.splice(id - 1, 1); },
         dispatchEvent() {},
     };
     install(window, {documentElement: root}, callback => frames.push(callback));
     const insets = {top: 48, right: 0, bottom: 32, left: 0, gesture_left: 96, ime_visible: null};
-    return {root, window, styles, setInsets(latest = {}) {
+    return {root, window, styles, listeners, setInsets(latest = {}) {
         window.xopilotSetInsets({...insets, ...latest});
         assert.equal(frames.length, 1);
         frames.shift()();
@@ -52,4 +54,18 @@ test('legacy fallback ignores zoom and works without visualViewport', () => {
     window.visualViewport = undefined;
     setInsets();
     assert.equal(styles.get('--app-viewport-height'), '760px');
+});
+
+test('resume replaces a suspended frame and ignores zero-height WebView layouts', () => {
+    const {window, styles, listeners, setInsets} = setup();
+    listeners.get('xopilot-resume')();
+    assert.equal(styles.get('--app-viewport-height'), '760px');
+    window.innerHeight = 0;
+    setInsets();
+    assert.equal(styles.get('--app-viewport-height'), '760px');
+    window.innerHeight = 650;
+    listeners.get('resize')();
+    listeners.get('xopilot-resume')();
+    setInsets();
+    assert.equal(styles.get('--app-viewport-height'), '650px');
 });

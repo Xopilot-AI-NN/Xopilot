@@ -152,3 +152,17 @@ test('Android back closes a popup before navigating and consumes the native even
     assert.deepEqual(sent, [{kind: 'back', scrolls: {}, chat_scroll: 0}]);
     assert.equal(setup('desktop').windowListeners.has('xopilot-back'), false);
 });
+
+test('resume cancels a stale finger and restores the gesture zone', () => {
+    const {event, finger, sent, zones, windowListeners} = setup();
+    event('touchstart', [finger(42, 200)]);
+    event('touchmove', [finger(135, 215)]);
+    const before = zones.length;
+    windowListeners.get('xopilot-resume')();
+    assert.equal(zones.length, before + 1);
+    event('touchend', [], [finger(170, 216)]);
+    assert.deepEqual(sent, []);
+    event('touchstart', [finger(42, 200)]);
+    event('touchend', [], [finger(170, 216)]);
+    assert.deepEqual(sent, [{kind: 'open_drawer'}]);
+});

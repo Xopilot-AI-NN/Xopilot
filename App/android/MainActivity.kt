@@ -98,33 +98,59 @@ class MainActivity : WryActivity() {
             WebViewCompat.addDocumentStartJavaScript(webView, script, setOf("*"))
         }
         applySystemThemeColors(webView)
+        scheduleInputRestore()
+    }
+
+    private var resumed = false
+    private val restoreInput = Runnable {
+        val view = xopilotWebView ?: return@Runnable
+        if (!resumed || !view.isAttachedToWindow || !hasWindowFocus()) return@Runnable
+        if (!view.hasFocus()) view.requestFocus()
+        view.requestApplyInsets()
+        view.postInvalidateOnAnimation()
+        view.evaluateJavascript("window.dispatchEvent(new Event('xopilot-resume'));", null)
+    }
+
+    private fun scheduleInputRestore() {
+        xopilotWebView?.let { view ->
+            view.removeCallbacks(restoreInput)
+            view.postOnAnimation(restoreInput)
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        scheduleInputRestore()
     }
 
     override fun onResume() {
         super.onResume()
+        resumed = true
         xopilotWebView?.let { webView ->
             webView.onResume()
             webView.resumeTimers()
             applySystemThemeColors(webView)
         }
+        scheduleInputRestore()
     }
 
     override fun onPause() {
+        resumed = false
+        xopilotWebView?.removeCallbacks(restoreInput)
         xopilotWebView?.onPause()
         super.onPause()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) {
-            xopilotWebView?.let { webView ->
-                webView.post {
-                    if (webView.isAttachedToWindow && hasWindowFocus()) {
-                        webView.evaluateJavascript("window.dispatchEvent(new Event('xopilot-resume'));", null)
-                    }
-                }
-            }
-        }
+        if (hasFocus) scheduleInputRestore()
+    }
+
+    override fun onDestroy() {
+        xopilotWebView?.removeCallbacks(restoreInput)
+        xopilotWebView = null
+        super.onDestroy()
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
