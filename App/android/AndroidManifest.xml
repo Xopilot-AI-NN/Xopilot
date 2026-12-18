@@ -26,7 +26,7 @@
         android:theme="@style/AppTheme"
         android:extractNativeLibs="true"
         android:allowNativeHeapPointerTagging="false"
-        android:enableOnBackInvokedCallback="false"
+        android:enableOnBackInvokedCallback="true"
         android:usesCleartextTraffic="true"
         android:networkSecurityConfig="@xml/network_security_config">
         <uses-native-library android:name="libvndksupport.so" android:required="false" />

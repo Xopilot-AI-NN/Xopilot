@@ -197,12 +197,16 @@ pub fn build_session_lifecycle() -> Element {
                 let root = value.screen == Screen::Chat
                     && !value.sidebar;
                 let drawer = value.sidebar;
+                let section = value.screen == Screen::Settings
+                    && value.settings_section.is_some();
                 drop(value);
                 if pending {
                     state.write().pending_screen = None;
                     state.write().pending_section = None;
                 } else if drawer {
                     state.write().sidebar = false;
+                } else if section {
+                    state::select_settings_section(state, None);
                 } else if !root {
                     state::dismiss(state);
                 } else if approval {

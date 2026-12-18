@@ -1,4 +1,3 @@
-// В WebView добавляем единственную запись истории: Android Back не должен уничтожать Activity.
 for (let frame = 0; frame < 60 && !document.querySelector('.app'); frame++) {
     await new Promise(requestAnimationFrame);
 }
@@ -10,9 +9,17 @@ document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') dioxus.send({kind: 'background', ...scrolls()});
 });
 if (document.querySelector('.app')?.dataset.platform === 'android') {
-    history.pushState({xopilot: true}, '', location.href);
-    window.addEventListener('popstate', () => {
-        history.pushState({xopilot: true}, '', location.href);
+    window.addEventListener('xopilot-back', event => {
+        event.preventDefault();
+        const scrim = document.querySelector('.floating-scrim');
+        if (scrim) return scrim.click();
+        const transient = document.querySelector('.chat-edit-dialog, .confirmation[role="alertdialog"]')
+            || (!document.querySelector('[aria-modal="true"], .drawer-layer.open')
+                && document.querySelector('#chat-message-search'));
+        if (transient) {
+            transient.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}));
+            return;
+        }
         dioxus.send({kind: 'back', ...scrolls()});
     });
 

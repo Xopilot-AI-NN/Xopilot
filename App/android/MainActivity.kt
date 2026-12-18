@@ -16,6 +16,7 @@ import android.provider.DocumentsContract
 import android.view.KeyEvent
 import android.webkit.WebView
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
@@ -23,6 +24,7 @@ import androidx.webkit.WebViewFeature
 typealias BuildConfig = by.xopilot.app.BuildConfig
 
 class MainActivity : WryActivity() {
+    override val handleBackNavigation = false
     private var xopilotWebView: WebView? = null
     private data class SupportDraft(val bytes: ByteArray, val email: String, val subject: String, val body: String)
     private var supportDraft: SupportDraft? = null
@@ -67,6 +69,23 @@ class MainActivity : WryActivity() {
         // Не восстанавливаем устаревший снимок WebView после смерти процесса в фоне:
         // WryActivity заново поднимает Rust-контекст и привязывает свежий IPC.
         super.onCreate(null)
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                val view = xopilotWebView
+                if (view == null || !view.isAttachedToWindow) {
+                    moveTaskToBack(true)
+                    return
+                }
+                // Пока интерфейс загружается, обработчика в документе ещё нет.
+                view.evaluateJavascript(
+                    "window.dispatchEvent(new Event('xopilot-back', {cancelable:true}))"
+                ) { unhandled ->
+                    if (unhandled == "true" && view === xopilotWebView && hasWindowFocus()) {
+                        moveTaskToBack(true)
+                    }
+                }
+            }
+        })
         window.setBackgroundDrawable(ColorDrawable(startupColor()))
     }
 

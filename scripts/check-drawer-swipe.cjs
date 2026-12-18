@@ -24,6 +24,7 @@ function setup(platform = 'android') {
     const document = {
         documentElement: {dataset: {}, style: {setProperty() {}}},
         querySelector(selector) {
+            if (selector === '.floating-scrim') return options.scrim;
             if (selector === '.app') return app;
             if (selector === '.app main.main') return main;
             if (selector.startsWith('.drawer-layer') && options.overlay) return {};
@@ -54,6 +55,7 @@ function setup(platform = 'android') {
     const finger = (clientX, clientY, identifier = 1) => ({clientX, clientY, identifier});
     return {
         sent, zones, options, listeners, finger, root: document.documentElement, window,
+        windowListeners,
         updateInsets() { windowListeners.get('xopilot-insets')(); },
         event(type, touches, changedTouches = []) {
             for (const callback of listeners.get(type) ?? []) callback({target, touches, changedTouches});
@@ -135,4 +137,18 @@ test('the swipe band is 160 pixels wide from the top to the bottom of the app', 
         event('touchend', [], [finger(290, y)]);
     }
     assert.deepEqual(sent, Array.from({length: 3}, () => ({kind: 'open_drawer'})));
+});
+
+test('Android back closes a popup before navigating and consumes the native event', () => {
+    const {windowListeners, sent, options} = setup();
+    const back = windowListeners.get('xopilot-back');
+    const event = new Event('xopilot-back', {cancelable: true});
+    options.scrim = {click() { options.scrim = null; }};
+    back(event);
+    assert.equal(event.defaultPrevented, true);
+    assert.equal(options.scrim, null);
+    assert.deepEqual(sent, []);
+    back(new Event('xopilot-back', {cancelable: true}));
+    assert.deepEqual(sent, [{kind: 'back', scrolls: {}, chat_scroll: 0}]);
+    assert.equal(setup('desktop').windowListeners.has('xopilot-back'), false);
 });
