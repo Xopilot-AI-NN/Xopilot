@@ -164,7 +164,7 @@ const server = http.createServer(async (request, response) => {
         if (pathname.endsWith('/models') && !pathname.startsWith('/manual/')) {
             const loads = (catalogLoads.get(pathname) || 0) + 1;
             catalogLoads.set(pathname, loads);
-            let models = [{id:'interface-test', context_length:1000000}];
+            let models = [{id:'interface-test', context_length:process.env.XOPILOT_CHAT_CONTROLS_ONLY ? 8192 : 1000000}];
             if (pathname === '/alpha/v1/models') models = [{id:'alpha-model-id', name:'Alpha API'}];
             if (pathname === '/beta/v1/models') {
                 models = [{id:'beta-model-id', name:'Beta API'}];
@@ -608,7 +608,14 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
         await input('#settings-search-input', 'неттакогораздела');
         await check('Поиск объясняет пустой результат', "return !!document.querySelector('.settings-search-empty') && !document.querySelector('.settings-overview button');");
         await click('Очистить поиск настроек');
-        await check('Очистка поиска восстанавливает список настроек', "return document.querySelectorAll('.settings-overview button').length===10 && !document.querySelector('#settings-search-input').value;");
+        await check('Очистка поиска восстанавливает список настроек', `
+            const titles = [...document.querySelectorAll('.settings-overview button strong')].map(item => item.textContent);
+            const expected = ['Профиль и аккаунт', 'Персонализация', 'Модели', 'Подключить API', 'Интеграции',
+                'Хранилище', 'Конфиденциальность', 'История', 'Память обо мне', 'Обновления', 'О приложении'];
+            return titles.length === expected.length && titles.every((title, i) => title === expected[i])
+                && document.querySelectorAll('.settings-overview button').length === expected.length
+                && !document.querySelector('#settings-search-input').value;
+        `);
         await check('Короткие группы не растягивают кнопки до высоты соседней группы', `
             const [, , data, app] = [...document.querySelectorAll('.settings-overview-card')];
             const rows = [...app.querySelectorAll('button')];
@@ -702,7 +709,7 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
         await input('#chat-prompt', 'Проверка действий чата'); await click('Отправить сообщение');
         await until("return !!document.querySelector('.message.assistant') && !document.querySelector('button[title=\"Остановить ответ\"]');", 'Чат не получил ответ');
         await checkChatControls();
-        await require('./check-ui-features.cjs').chatMenu({evaluate,wait,click,check,resize});
+        await require('./check-ui-features.cjs').chatMenu({evaluate,wait,click,check,until,resize});
         const beforeEdit = requests.length;
         if (windowId) { resize(390); await wait(350); }
         const originalBubbleWidth = await evaluate("return document.querySelector('.message.user .message-bubble').offsetWidth;");
@@ -766,19 +773,20 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
         await until('return !!document.querySelector(".message.assistant") && !document.querySelector(\'button[title="Остановить ответ"]\');', 'Ветка не получила ответ');
         await check('Код в пользовательской реплике форматируется, контекст и скорость видны', `
             const code=document.querySelector('.message.user pre code');
-            const metrics=document.querySelector('.composer-generation-metrics');
+            const metrics=document.querySelector('.chat-header .chat-generation-metrics');
             return !!code && code.textContent.includes('let value = 42;') && !code.textContent.includes(String.fromCharCode(96).repeat(3))
                 && !!metrics && metrics.textContent.includes('ток.') && metrics.textContent.includes('ток/с');
         `);
-        await evaluate("const summary=document.querySelector('.composer-generation-metrics summary');setTimeout(()=>summary.click(),0);return true;");
+        await evaluate("const summary=document.querySelector('.chat-header .chat-generation-metrics summary');setTimeout(()=>summary.click(),0);return true;");
         await check('Контекстное окно показывает размер и заполнение из данных провайдера', `
-            const metrics=document.querySelector('.composer-generation-metrics');
+            const metrics=document.querySelector('.chat-header .chat-generation-metrics');
             const meter=metrics?.querySelector('.progress-track[role=progressbar]');
             return !!meter && metrics.open && Number(meter.getAttribute('aria-valuenow'))===128/8192*100
                 && getComputedStyle(metrics.querySelector('summary')).listStyleType==='none'
-                && metrics.querySelector('summary').innerText.includes('12,5 ток/с');
+                && metrics.querySelector('summary').innerText.includes('128')
+                && metrics.querySelector('.chat-metric-detail').innerText.includes('12,5 ток/с');
         `);
-        screenshot('composer-context');
+        screenshot('chat-context');
         console.log(`${results.length} проверок действий чата пройдено. Артефакты: ${root}`);
         return;
     }
