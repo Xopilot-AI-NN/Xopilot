@@ -1,7 +1,10 @@
 use crate::app::i18n::tr;
 use crate::{
     app::{
-        shared::icons,
+        shared::{
+            icons,
+            snippets::{Inputs, Parameters},
+        },
         state::{self, AppState},
     },
     services::{
@@ -20,6 +23,7 @@ use tokio_util::sync::CancellationToken;
 struct Run {
     version: u64,
     output: Output,
+    inputs: Inputs,
 }
 
 #[component]
@@ -62,6 +66,7 @@ pub(super) fn MessageMarkdown(
 enum Compare {
     Original,
     Proposal,
+    History,
 }
 
 #[component]
@@ -90,6 +95,15 @@ fn CodeCard(
     let mut live_output =
         use_signal(|| (Vec::<u8>::new(), Vec::<u8>::new()));
     let mut compare = use_signal(|| None::<Compare>);
+    let inputs = use_signal(Inputs::default);
+    let mut expanded = use_signal(|| false);
+    let mut reviewing = use_signal(String::new);
+    let mut undo = use_signal(|| None::<String>);
+    let apply = use_callback(move |text: String| {
+        undo.set(Some(draft.peek().clone()));
+        draft.set(text);
+        compare.set(None);
+    });
     let mut filename = use_signal(String::new);
     let mut download = use_signal(|| None::<String>);
     let mut export_busy = use_signal(|| false);
@@ -159,7 +173,9 @@ fn CodeCard(
         .as_ref()
         .zip(current.as_ref())
         .is_some_and(|(run, revision)| {
-            revision.version == run.version && !dirty
+            revision.version == run.version
+                && !dirty
+                && *inputs.read() == run.inputs
         });
     let error_line = output_matches
         .then(|| outcome.as_ref()?.output.line)
@@ -218,6 +234,7 @@ fn CodeCard(
             {
                 return;
             }
+            let parameters = inputs.peek().clone();
             let text = draft.peek().clone();
             let identity = identity.clone();
             let original = original.clone();
@@ -258,8 +275,12 @@ fn CodeCard(
                             let request = Request {
                                 language,
                                 code: revision.text,
-                                args: Vec::new(),
-                                stdin: Vec::new(),
+                                args: parameters
+                                    .arguments(),
+                                stdin: parameters
+                                    .stdin
+                                    .as_bytes()
+                                    .into(),
                             };
                             let execution = services::runtime::background(async move {
                                 snippet_runner::run_streaming(request, cancellation, Some(tx)).await
@@ -292,6 +313,7 @@ fn CodeCard(
                                 Ok(output) => last_run.set(
                                     Some(Run {
                                         version,
+                                        inputs: parameters,
                                         output,
                                     }),
                                 ),
@@ -334,8 +356,18 @@ fn CodeCard(
             });
         }
     };
-    let code_lines =
-        block.original.split('\n').count().clamp(4, 12);
+    let code_lines = if compare.read().is_some() {
+        12
+    } else {
+        (if *editor.read() {
+            draft_text.as_str()
+        } else {
+            saved_text
+        })
+        .split('\n')
+        .count()
+        .clamp(4, 12)
+    };
     let availability = capability.read();
     let reason = match availability.as_ref() {
         Some(Err(error)) => error.as_str(),
@@ -346,26 +378,34 @@ fn CodeCard(
         section { class: "chat-code-card", "aria-label": tr("Блок кода"),
             header { class: "chat-code-bar",
                 strong { class: "chat-code-language", "{block.language}" }
-                if current.as_ref().is_some_and(|value| value.version > 0) { small { "Версия {current.as_ref().unwrap().version}" } }
-                div { class: "chat-code-actions",
+                if current.as_ref().is_some_and(|value| value.version > 0) { small { {tr("Версия")} " {current.as_ref().unwrap().version}" } }
+                div { class: "chat-code-actions", "data-expanded": expanded(),
                     if *editor.read() && compare.read().is_some() && !*confirm_leave.read() {
                         button { class: "button", onclick: move |_| compare.set(None), {tr("Закрыть сравнение")} }
-                        if *compare.read() == Some(Compare::Proposal) && let Some(candidate) = proposal.clone() {
-                            button { class: "button primary", disabled: *saving.read(), onclick: move |_| { draft.set(candidate.clone()); compare.set(None); }, "Вставить в редактор" }
+                        if *compare.read() == Some(Compare::Proposal) {
+                            button { class: "button primary", disabled: *saving.read(), onclick: move |_| apply.call(reviewing.peek().clone()), {tr("Вставить в редактор")} }
                         }
                     } else if *editor.read() {
                         button { class: "button", disabled: *saving.read(), onclick: move |_| {
-                            if dirty { confirm_leave.set(true); } else { editor.set(false); }
-                        }, "Отменить" }
+                            if dirty { confirm_leave.set(true); } else { undo.set(None); editor.set(false); }
+                        }, {tr("Закрыть редактор")} }
                         button { class: "button primary", disabled: !dirty || *saving.read(), onclick: move |_| start.call((true, false)), {tr("Сохранить")} }
-                        if dirty { button { class: "button", disabled: !eligible || running || *saving.read(), title: reason, onclick: move |_| start.call((true, true)), "Сохранить и запустить" } }
-                        else { button { class: "button", disabled: !eligible || running || *saving.read(), title: reason, onclick: move |_| start.call((false, true)), {tr("Запустить")} } }
-                        button { class: "button", disabled: *saving.read(), onclick: move |_| compare.set(Some(Compare::Original)), "Сравнить с исходным" }
+                        if dirty { button { class: "button", disabled: !eligible || running || *saving.read(), title: tr(reason), onclick: move |_| start.call((true, true)), {tr("Сохранить и запустить")} } }
+                        else { button { class: "button", disabled: !eligible || running || *saving.read(), title: tr(reason), onclick: move |_| start.call((false, true)), {tr("Запустить")} } }
+                        if current.as_ref().is_some_and(|r| r.version > 1) {
+                            button { class: "button", disabled: *saving.read(), onclick: move |_| compare.set(Some(Compare::History)), {tr("История версий")} }
+                        }
+                        if undo.read().is_some() {
+                            button { class: "button", disabled: *saving.read(), onclick: move |_| {
+                                if let Some(text) = undo.take() {draft.set(text);}
+                            }, {tr("Отменить замену")} }
+                        }
+                        button { class: "button", disabled: *saving.read(), onclick: move |_| compare.set(Some(Compare::Original)), {tr("Сравнить с исходным")} }
                         button { class: "button", disabled: draft_text == block.original || *saving.read(), onclick: {
-                            let original = block.original.clone(); move |_| { draft.set(original.clone()); compare.set(None); }
-                        }, "Вернуть исходник" }
+                            let original = block.original.clone(); move |_| apply.call(original.clone())
+                        }, {tr("Вернуть исходник")} }
                         if let Some(line) = error_line {
-                            button { class: "button", onclick: { let id = field_id.clone(); move |_| jump_to(&id, line) }, "К строке ошибки · {line}" }
+                            button { class: "button", onclick: { let id = field_id.clone(); move |_| jump_to(&id, line) }, {tr("К строке ошибки")} " · {line}" }
                         }
                         button { class: "button", disabled: *saving.read(), onclick: {
                             let error = outcome.as_ref().filter(|run| output_matches && run.output.status == Status::Error).map(|run| run.output.text.chars().take(4000).collect::<String>());
@@ -380,14 +420,14 @@ fn CodeCard(
                                 drop(value);
                                 document::eval("document.getElementById('chat-prompt')?.focus();");
                             }
-                        }, "Исправить с ИИ" }
+                        }, {tr("Исправить с ИИ")} }
 
-                        if proposal.is_some() {
-                            button { class: "button", onclick: move |_| compare.set(Some(Compare::Proposal)), "Посмотреть правку ИИ" }
+                        if let Some(candidate) = proposal.clone() {
+                            button { class: "button", disabled: *saving.read(), onclick: move |_| { reviewing.set(candidate.clone()); compare.set(Some(Compare::Proposal)); }, {tr("Посмотреть правку ИИ")} }
                         }
                     } else {
-                        button { class: "button", disabled: !eligible || running, title: reason,
-                            onclick: move |_| start.call((false, true)), "▶ Запустить" }
+                        button { class: "button primary", disabled: !eligible || running, title: tr(reason),
+                            onclick: move |_| start.call((false, true)), {tr("▶ Запустить")} }
                         button { class: "button", disabled: current.is_none(), onclick: {
                             let initial = saved_text.to_owned();
                             move |_| { draft.set(initial.clone()); compare.set(None); editor.set(true); }
@@ -412,7 +452,8 @@ fn CodeCard(
                                 if app.screen == state::Screen::Canvas {
                                     app.canvas_target = None;
                                     app.canvas_import = Some(services::canvases::Document {
-                                        title: format!("Блок {} · {language}", index + 1),
+                                        title: format!("{} {} · {language}", tr("Блок"), index + 1),
+                                        extra: [("language".to_owned(), language.clone().into())].into(),
                                         kind: match language.to_ascii_lowercase().as_str() {
                                             "html" | "htm" => "web",
                                             "md" | "markdown" => "text",
@@ -442,16 +483,25 @@ fn CodeCard(
                         icons::build_icon { name: "content_copy" }
                     }
                 }
+                button {
+                    class:"plain-icon snippet-expand",
+                    "aria-label":if expanded() {tr("Свернуть действия")} else {tr("Показать все действия")},
+                    "aria-expanded":expanded(),
+                    onclick:move |_| expanded.toggle(),
+                    icons::build_icon {name:if expanded() {"expand_less"} else {"more_horiz"}}
+                }
             }
             if let Some(Err(error)) = availability.as_ref() {
-                p { class: "chat-code-hint", "{error}" }
+                p { class: "chat-code-hint", {tr(error)} }
+            } else if eligible && let Some(lang) = language {
+                Parameters { inputs, language: lang, running }
             }
             div { class: "chat-code-viewport", style: "--code-lines: {code_lines}",
                 if *editor.read() {
                     div { class: "chat-code-overlay",
                         pre { class: "chat-code-mirror", "aria-hidden": "true", Highlight { code: draft_text.clone(), language: block.language.clone(), numbered: true } }
                         textarea {
-                            id: field_id.clone(), class: "editor chat-code-input", "aria-label": "Редактор блока кода", wrap: "off", spellcheck: false, value: "{draft_text}", disabled: *saving.read() || compare.read().is_some() || *confirm_leave.read(),
+                            id: field_id.clone(), class: "editor chat-code-input", "aria-label": tr("Редактор блока кода"), wrap: "off", spellcheck: false, value: "{draft_text}", disabled: *saving.read() || compare.read().is_some() || *confirm_leave.read(),
                             onmounted: { let id = field_id.clone(); move |_| { document::eval(&format!("document.getElementById('{id}')?.focus({{preventScroll:true}});")); } },
                             oninput: move |event| { draft.set(event.value()); failure.set(String::new()); },
                             onscroll: {
@@ -461,22 +511,23 @@ fn CodeCard(
                                 if event.modifiers().ctrl() && matches!(event.key(), Key::Character(ref key) if key.eq_ignore_ascii_case("s")) {
                                     event.prevent_default();
                                     event.stop_propagation();
-                                    if dirty { start.call((true, false)); }
+                                    if dirty && compare.peek().is_none() && !*confirm_leave.peek() { start.call((true, false)); }
                                 }
                             },
                         }
                     }
                     if *confirm_leave.read() {
                         div { class: "chat-code-overlay-panel", role: "alert",
-                            p { "Отбросить несохранённые правки?" }
+                            p { {tr("Отбросить несохранённые правки?")} }
                             button { class: "button", onclick: move |_| confirm_leave.set(false), {tr("Продолжить редактирование")} }
-                            button { class: "button danger", onclick: move |_| { confirm_leave.set(false); editor.set(false); }, "Отбросить правки" }
+                            button { class: "button danger", onclick: move |_| { confirm_leave.set(false); undo.set(None); editor.set(false); }, {tr("Отбросить правки")} }
                         }
                     } else if let Some(comparison) = *compare.read() {
                         div { class: "chat-code-overlay-panel",
                             match comparison {
                                 Compare::Original => rsx! { Diff { before: block.original.clone(), after: draft_text.clone() } },
-                                Compare::Proposal => rsx! { if let Some(candidate) = proposal.clone() { Diff { before: draft_text.clone(), after: candidate } } },
+                                Compare::Proposal => rsx! { Diff { before: draft_text.clone(), after: reviewing() } },
+                                Compare::History => rsx! { History { identity:identity.clone(), draft:draft_text.clone(), onapply:move |text|apply.call(text) } },
                             }
                         }
                     }
@@ -485,7 +536,7 @@ fn CodeCard(
                     class: "chat-code-source",
                     role: current.as_ref().map(|_| "button"),
                     tabindex: current.as_ref().map(|_| 0),
-                    "aria-label": current.as_ref().map(|_| "Открыть редактор блока кода"),
+                    "aria-label": current.as_ref().map(|_| tr("Открыть редактор блока кода")),
                     onclick: {
                         let initial = current.as_ref().map(|_| saved_text.to_owned());
                         move |_| {
@@ -513,10 +564,10 @@ fn CodeCard(
                 }
                 }
             }
-            if proposal.is_some() { p { class: "chat-code-hint", "ИИ предложил новую версию. Ваш код не изменён." } }
+            if proposal.is_some() { p { class: "chat-code-hint", {tr("ИИ предложил новую версию. Ваш код не изменён.")} } }
             if download.read().is_some() {
                 div { class: "chat-code-editor chat-code-editor-controls",
-                    label { class: "field", "Имя файла", input { "aria-label": "Имя файла кода", value: "{filename}", oninput: move |event| filename.set(event.value()) } }
+                    label { class: "field", {tr("Имя файла")}, input { "aria-label": tr("Имя файла кода"), value: "{filename}", oninput: move |event| filename.set(event.value()) } }
                     button { class: "button", disabled: *export_busy.read(), onclick: move |_| {
                         if *export_busy.peek() { return; }
                         let name = filename.peek().clone();
@@ -530,15 +581,15 @@ fn CodeCard(
                                 Err(error) => failure.set(error.to_string()),
                             }
                         });
-                    }, "Сохранить файл" }
-                    button { class: "button", disabled: *export_busy.read(), onclick: move |_| download.set(None), "Отмена экспорта" }
+                    }, {tr("Сохранить файл")} }
+                    button { class: "button", disabled: *export_busy.read(), onclick: move |_| download.set(None), {tr("Отмена экспорта")} }
                 }
             }
-            if !failure.read().is_empty() { p { class: "chat-code-hint danger", role: "alert", "{failure}" } }
+            if !failure.read().is_empty() { p { class: "chat-code-hint danger", role: "alert", {tr(&failure.read()).to_owned()} } }
             if running || outcome.is_some() {
                 div { class: "chat-code-result", role: "status",
                     if running {
-                        strong { "Выполняется…" }
+                        strong { {tr("Выполняется…")} }
                         button { class: "button", onclick: move |_| { if let Some(token) = token.peek().as_ref() { token.cancel(); } }, {tr("Остановить")} }
                         if !live_output.read().0.is_empty() {
                             small { "stdout" }
@@ -549,18 +600,63 @@ fn CodeCard(
                             pre { "{String::from_utf8_lossy(&live_output.read().1)}" }
                         }
                     } else if let Some(run) = outcome {
-                        strong { class: "chat-code-result-status", { match run.output.status {
+                        strong { class: "chat-code-result-status", { tr(match run.output.status {
                             Status::Done => "Завершено", Status::Error => "Ошибка", Status::Stopped => "Остановлено", Status::Limit => "Превышен лимит",
-                        } } }
+                        }) } }
                         if let Termination::Exited(code) = run.output.termination {
-                            small { " · код завершения {code}" }
+                            small { " · " {tr("код завершения")} " {code}" }
                         }
-                        if !output_matches { small { " · результат предыдущей версии" } }
+                        if !output_matches { small { " · " {tr("результат предыдущей версии")} } }
                         if !run.output.text.is_empty() { pre { "{run.output.text}" } }
                     }
                 }
             }
         }
+    }
+}
+
+#[component]
+fn History(
+    identity: Identity,
+    draft: String,
+    onapply: EventHandler<String>,
+) -> Element {
+    let state = use_context::<Signal<AppState>>();
+    let mut selected = use_signal(|| 0usize);
+    let versions = use_resource(move || {
+        let identity = identity.clone();
+        async move {
+            let store = state::store(state)?;
+            services::runtime::blocking(move || {
+                code_blocks::history(&store, &identity)
+            })
+            .await
+        }
+    });
+    let data = versions.read();
+    let rows = match &*data {
+        None => {
+            return rsx! {p {role:"status",{tr("Загрузка…")}}};
+        }
+        Some(Err(error)) => {
+            return rsx! {p {role:"alert","{error}"}};
+        }
+        Some(Ok(rows)) => rows,
+    };
+    let Some(row) = rows.get(selected()) else {
+        return rsx! {p {{tr("Предыдущих версий нет")}}};
+    };
+    let content = row.text.clone();
+    rsx! {
+        div {class:"snippet-history",
+            for (index,version) in rows.iter().enumerate() {
+                button {class:"button", "aria-pressed":selected()==index,
+                    onclick: move |_|selected.set(index), "v{version.version}"}
+            }
+            button {class:"button primary", disabled:row.text == draft,
+                onclick:move |_|onapply.call(content.clone()), {tr("Восстановить в редакторе")} }
+        }
+        Diff {before:draft.clone(),after:row.text.clone()}
     }
 }
 
@@ -600,7 +696,7 @@ pub(crate) fn Diff(
         div { class: "chat-code-diff", "aria-label": tr("Сравнение версий"),
             if before == after { p { {tr("Нет изменений")} } }
             else {
-                p { "Изменения со строки {same_start + 1}" }
+                p { {tr("Изменения со строки")} " {same_start + 1}" }
                 pre {
                     for row in &old[same_start..old.len()-same_end] { span { class: "code-diff-del", "− {row}\n" } }
                     for row in &new[same_start..new.len()-same_end] { span { class: "code-diff-add", "+ {row}\n" } }

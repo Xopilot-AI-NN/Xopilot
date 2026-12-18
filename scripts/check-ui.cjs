@@ -401,7 +401,10 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
         await click('Агентность'); await click('Обычный чат');
         await input('#chat-prompt', 'Проверка редактируемого кода'); await click('Отправить сообщение');
         await until("return document.querySelectorAll('.chat-code-card').length===2;", 'Блоки не появились');
-        await check('Неподдерживаемый Python не запускается', "const python=[...document.querySelectorAll('.chat-code-card')].find(x=>x.querySelector('.chat-code-language').textContent==='python');return python.querySelector('button').disabled && python.innerText.includes('нельзя запускать');");
+        const python = "[...document.querySelectorAll('.chat-code-card')].find(x=>x.querySelector('.chat-code-language').textContent==='python')";
+        await until(`return !${python}.querySelector('button').disabled;`, 'Python не активировался');
+        await evaluate(`setTimeout(()=>${python}.querySelector('button').click(),0);return true;`);
+        await until(`return ${python}.querySelector('.chat-code-result pre')?.textContent.trim()==='1';`, 'Python не выполнил блок в песочнице');
         const rhai = "[...document.querySelectorAll('.chat-code-card')].find(x=>x.querySelector('.chat-code-language').textContent==='rhai' && x.closest('.message-bubble').innerText.includes('Пример:'))";
         await until(`return !${rhai}.querySelector('button').disabled;`, 'Rhai не активировался');
         const within = async (text) => {
@@ -434,7 +437,7 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
             return Math.abs(number.getBoundingClientRect().left - mirror.getBoundingClientRect().left) < 1;
         `);
         await input('.chat-code-input', 'print(42);');
-        await check('При несохранённых правках нельзя запустить старую версию', `const card=${rhai};return card.querySelector('.chat-code-actions button').disabled&&card.innerText.includes('Сохранить и запустить');`);
+        await check('При несохранённых правках нельзя запустить старую версию', `const card=${rhai};return ![...card.querySelectorAll('button:enabled')].some(b=>['Запустить','▶ Запустить'].includes(b.textContent.trim())) && card.innerText.includes('Сохранить и запустить');`);
         await evaluate("setTimeout(()=>document.querySelector('.chat-code-input').dispatchEvent(new KeyboardEvent('keydown',{key:'s',code:'KeyS',ctrlKey:true,bubbles:true,cancelable:true})),0);return true;");
         await until(`return ${rhai}.querySelector('.chat-code-bar small')?.textContent==='Версия 1';`, 'Ctrl+S не сохранил код');
         await within('Закрыть редактор'); await within('▶ Запустить');
@@ -455,6 +458,12 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
         await until(`return ${rhai}?.querySelector('.chat-code-source')?.textContent.includes('42');`, 'Версия не пережила перезапуск');
         await within('Редактировать код'); await input('.chat-code-input', 'let x = 1;\nthrow "ошибка";'); await within('Сохранить и запустить');
         await until(`return ${rhai}.innerText.includes('К строке ошибки · 2');`, 'Нет строки ошибки');
+        await within('История версий');
+        await until(`return !!${rhai}.querySelector('.snippet-history');`, 'Нет истории правок');
+        await check('В истории доступна сохранённая версия', `return ${rhai}.querySelector('.code-diff-add').textContent.includes('42');`);
+        await within('Восстановить в редакторе');
+        await check('Восстановление меняет только черновик', `return ${rhai}.querySelector('.chat-code-input').value==='print(42);' && ${rhai}.querySelector('.chat-code-bar small').textContent==='Версия 2';`);
+        await within('Отменить замену');
         await within('К строке ошибки · 2');
         await check('Переход выделяет строку ошибки в редакторе', "const field=document.querySelector('.chat-code-input');return field.value.slice(field.selectionStart,field.selectionEnd)==='throw \"ошибка\";';");
         await input('.chat-code-input', 'print(88);');
@@ -467,6 +476,18 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
         await until(`return ${rhai}.innerText.includes('ИИ предложил новую версию');`, 'Предложение не связано с исходным блоком');
         await within('Посмотреть правку ИИ');
         await check('Предложение показывает diff без перезаписи', `const card=${rhai};return card.querySelector('.code-diff-add').textContent.includes('99') && card.querySelector('.chat-code-input').value.includes('throw');`);
+        await within('Вставить в редактор');
+        await check('Правка ИИ сначала попадает в черновик', `return ${rhai}.querySelector('.chat-code-input').value.includes('99') && ${rhai}.querySelector('.chat-code-bar small').textContent==='Версия 2';`);
+        await within('Отменить замену');
+        await evaluate(`const card=${rhai};card.style.maxWidth='320px';card.querySelector('.snippet-inputs').open=true;return true;`);
+        await within('Показать все действия');
+        await check('Действия не выходят за границы карточки на ширине 320px', `const c=${rhai}, r=c.getBoundingClientRect();return [...c.querySelectorAll('.chat-code-bar button,.snippet-fields textarea')].every(b=>b.getBoundingClientRect().right<=r.right+1);`);
+        await input('.chat-code-card:has(.chat-code-input) .snippet-fields textarea:first-of-type','example');
+        await input('.chat-code-card:has(.chat-code-input) .snippet-fields label:last-child textarea','42');
+        await input('.chat-code-input','print(argv[0] + stdin);');
+        await within('Сохранить и запустить');
+        await until(`return ${rhai}.querySelector('.chat-code-result pre')?.textContent.trim()==='example42';`, 'Не переданы аргументы и ввод');
+        await evaluate(`${rhai}.style.maxWidth='';return true;`);
         if (windowId) {
             resize(390); await wait(350);
             await check('Редактор кода помещается в узком окне', `const card=${rhai};return card.getBoundingClientRect().right<=innerWidth && card.scrollWidth<=card.clientWidth+1;`);

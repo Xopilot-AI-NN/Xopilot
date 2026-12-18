@@ -1,13 +1,13 @@
 .message.user .markdown { white-space: normal; }
 .message.user .markdown pre { background: var(--surface); }
 .message-bubble:has(.chat-code-card) { width: min(100%, 760px); min-width: 0; }
-.chat-code-card { margin: 8px 0; min-width: 0; overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: var(--raised); }
-.chat-code-bar { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-bottom: 1px solid var(--line); }
+.chat-code-card { container-type: inline-size; margin: 8px 0; min-width: 0; overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: var(--raised); }
+.chat-code-bar { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-bottom: 1px solid var(--line); }
 .chat-code-bar > :is(strong, small) { max-width: 20%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.chat-code-language { font: 600 12px ui-monospace, monospace; overflow-wrap: anywhere; }
+.chat-code-language { color: var(--accent); font: 600 12px ui-monospace, monospace; overflow-wrap: anywhere; }
 .chat-code-bar small, .chat-code-hint, .chat-code-result small { color: var(--muted); font-size: 12px; }
 .chat-code-actions, .chat-code-editor-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
-.chat-code-actions { flex: 1; min-width: 0; flex-wrap: nowrap; overflow-x: scroll; scrollbar-width: thin; }
+.chat-code-actions { flex: 1; min-width: 0; flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-inline: contain; scrollbar-width: thin; }
 .chat-code-actions > button { flex: none; white-space: nowrap; }
 .chat-code-card .button { padding: 5px 8px; min-height: 34px; font-size: 12px; }
 .chat-code-card .plain-icon { width: 34px; height: 34px; }
@@ -50,3 +50,33 @@
 .code-diff-del { color: var(--danger-ink); background: var(--danger-from); }
 .code-diff-add { background: var(--selection); }
 @media (pointer: coarse) { .chat-code-card .button, .chat-code-card .plain-icon { min-height: 44px; } }
+
+/* Keep the primary action visible even in narrow message bubbles. */
+.chat-code-actions[data-expanded=true] { flex-wrap: wrap; }
+.chat-code-actions[data-expanded=true] > button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.chat-code-bar:has([data-expanded=true]) { align-items: flex-start; }
+.chat-code-bar:has([data-expanded=true]) .chat-code-language { padding-top: 9px; }
+.chat-code-card .snippet-expand { flex-shrink: 0; }
+.snippet-history { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 8px; }
+.snippet-history [aria-pressed=true], .snippet-set { background: var(--selection); color: var(--accent); }
+.snippet-set { font-size: 11px; border-radius: 12px; padding: 2px 7px; margin-inline-start: 8px; }
+.snippet-inputs { border-bottom: 1px solid var(--line); }
+.snippet-inputs > summary { cursor: pointer; color: var(--muted); font-size: 12px; padding: 8px 10px; }
+.snippet-inputs[open] > summary { color: var(--accent); }
+.snippet-fields { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(190px,100%),1fr)); gap: 10px; padding: 6px 10px 12px; }
+.snippet-fields label { display: grid; gap: 5px; min-width: 0; font-size: 12px; color: var(--muted); }
+.snippet-fields textarea { width: 100%; min-width: 0; padding: 8px; color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: 9px; font: 13px/1.5 ui-monospace, monospace; resize: vertical; }
+.snippet-fields textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.chat-code-result { background: var(--surface); }
+.chat-code-result-status { color: var(--accent); font-size: 13px; }
+.chat-code-result pre { margin-top: 6px; border-radius: 8px; background: var(--raised); }
+@container (max-width: 530px) {
+    .chat-code-bar { flex-wrap: wrap; gap: 4px 8px; }
+    .chat-code-bar > :is(strong, small) { max-width: 40%; }
+    .chat-code-actions { order: 1; flex-basis: 100%; }
+    .chat-code-card .snippet-expand { margin-inline-start: auto; }
+}
+@media (pointer: coarse) {
+    .chat-code-card .plain-icon { width: 44px; }
+    .snippet-inputs > summary { min-height: 44px; display: flex; align-items: center; }
+}

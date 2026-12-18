@@ -134,6 +134,26 @@ pub fn read(
     })
 }
 
+// Keep the original top-level fields for readers of pre-history records.
+// A single database write commits both the latest text and its predecessors.
+#[derive(Default, Deserialize, Serialize)]
+struct Record {
+    #[serde(flatten)]
+    latest: Revision,
+    #[serde(default)]
+    previous: Vec<Revision>,
+}
+
+pub fn history(
+    store: &Store,
+    id: &Identity,
+) -> Result<Vec<Revision>> {
+    store.with(|db| {
+        let record: Record = read_json(db, &id.key)?;
+        Ok(record.previous)
+    })
+}
+
 pub fn save(
     store: &Store,
     id: &Identity,
@@ -145,10 +165,16 @@ pub fn save(
         "Код превышает 128 КиБ"
     );
     store.with(|db| {
-        let current: Revision = read_json(db, &id.key)?;
+        let mut record: Record = read_json(db, &id.key)?;
+        let current = record.latest;
         ensure!(current.version == expected, "Появилась более свежая версия блока. Скопируйте свои правки и откройте редактор заново.");
         let revision = Revision { version: expected.checked_add(1).context("Слишком много версий")?, text };
-        write_json(db, &id.key, &revision)?;
+        if current.version > 0 {
+            record.previous.insert(0, current);
+            record.previous.truncate(10);
+        }
+        record.latest = revision.clone();
+        write_json(db, &id.key, &record)?;
         Ok(revision)
     })
 }
@@ -361,6 +387,57 @@ mod tests {
         assert_eq!(
             save(&store, &id, 1, "1".into()).unwrap().text,
             "1"
+        );
+    }
+
+    #[test]
+    fn history_migrates_existing_records_and_preserves_conflicts()
+     {
+        let store = Store::new(
+            advanced_xopilot::db::Database::open(
+                ":memory:",
+                &"a".repeat(64),
+            )
+            .unwrap(),
+        );
+        let id = Identity::new(1, 2, 0, "rhai", "0");
+        store
+            .with(|db| {
+                write_json(
+                    db,
+                    &id.key,
+                    &Revision {
+                        version: 1,
+                        text: "1".into(),
+                    },
+                )
+            })
+            .unwrap();
+        for version in 1..13 {
+            save(
+                &store,
+                &id,
+                version,
+                (version + 1).to_string(),
+            )
+            .unwrap();
+        }
+        assert!(
+            save(&store, &id, 5, "stale".into()).is_err()
+        );
+        let previous = history(&store, &id).unwrap();
+        assert_eq!(previous.len(), 10);
+        assert_eq!(previous[0].version, 12);
+        assert_eq!(previous[9].text, "3");
+        save(&store, &id, 13, previous[0].text.clone())
+            .unwrap();
+        assert_eq!(
+            history(&store, &id).unwrap()[0].text,
+            "13"
+        );
+        assert_eq!(
+            read(&store, &id, "0").unwrap().version,
+            14
         );
     }
 

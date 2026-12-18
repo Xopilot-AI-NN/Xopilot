@@ -60,6 +60,110 @@ pub fn tr(label: &str) -> &str {
 
 pub fn english(label: &str) -> &str {
     match label {
+        "Свернуть действия" => {
+            "Collapse actions"
+        }
+        "Показать все действия" => {
+            "Show all actions"
+        }
+        "Буфер обмена недоступен" => {
+            "Clipboard unavailable"
+        }
+        "Этот язык можно редактировать, но нельзя запускать" => {
+            "This language supports editing only"
+        }
+        "Запустить сохранённую версию" => {
+            "Run saved version"
+        }
+        "Проверяем песочницу…" => {
+            "Checking sandbox…"
+        }
+        "Изменения со строки" => {
+            "Changes from line"
+        }
+        "результат предыдущей версии" => {
+            "previous result"
+        }
+        "код завершения" => "exit code",
+        "Превышен лимит" => "Limit exceeded",
+        "Завершено" => "Completed",
+        "Загрузка…" => "Loading…",
+        "Восстановить в редакторе" => {
+            "Restore to editor"
+        }
+        "Предыдущих версий нет" => {
+            "No previous versions"
+        }
+        "Открыть редактор блока кода" => {
+            "Open code editor"
+        }
+        "Редактор блока кода" => {
+            "Code editor"
+        }
+        "Имя файла кода" => "Code file name",
+        "Отмена экспорта" => "Cancel export",
+        "Сохранить файл" => "Save file",
+        "Имя файла" => "File name",
+        "ИИ предложил новую версию. Ваш код не изменён." => {
+            "AI suggested a revision. Your code is unchanged."
+        }
+        "Отбросить правки" => {
+            "Discard edits"
+        }
+        "Отбросить несохранённые правки?" => {
+            "Discard unsaved edits?"
+        }
+        "▶ Запустить" => "▶ Run",
+        "Сохранить и запустить" => {
+            "Save and run"
+        }
+        "Сравнить с исходным" => {
+            "Compare with original"
+        }
+        "Вернуть исходник" => {
+            "Restore original"
+        }
+        "Исправить с ИИ" => "Fix with AI",
+        "Посмотреть правку ИИ" => {
+            "Review AI suggestion"
+        }
+        "Выполняется…" => "Running…",
+        "Блок" => "Block",
+        "К строке ошибки" => "Go to error",
+        "Отменить замену" => {
+            "Undo replacement"
+        }
+        "История версий" => "Version history",
+        "Закрыть редактор" => "Close editor",
+        "Вставить в редактор" => {
+            "Apply to editor"
+        }
+        "Версия" => "Version",
+        "Стандартный ввод" => {
+            "Standard input"
+        }
+        "Один аргумент на строку" => {
+            "One argument per line"
+        }
+        "Заданы" => "Set",
+        "Параметры запуска" => {
+            "Run options"
+        }
+        "Ввод передаётся при запуске программы." => {
+            "Input is sent when the program starts."
+        }
+        "Zapcode: подмножество JS и TS с argv и stdin. Без Node.js и браузера." => {
+            "Zapcode runs a subset of JS and TS with argv and stdin. No Node.js or browser APIs."
+        }
+        "Monty: подмножество Python с argv и stdin. Без установки пакетов." => {
+            "Monty runs a subset of Python with argv and stdin. No package installation."
+        }
+        "Subrust: fn main(), println! с i32 и строками. Без Cargo, ввода и библиотек." => {
+            "Subrust supports fn main() and println! with i32 and strings. No Cargo, input or libraries."
+        }
+        "В коде доступны argv и stdin." => {
+            "Use argv and stdin in your code."
+        }
         "ток/с" => "tokens/s",
         "специалисты" => "specialists",
         "Обновления памяти" => {
