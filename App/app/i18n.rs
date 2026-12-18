@@ -69,6 +69,13 @@ pub fn english(label: &str) -> &str {
         "Текущее сохранение" => {
             "Current save"
         }
+        "Код проекта" => "Project code",
+        "Создать кодовый Canvas" => {
+            "Create code canvas"
+        }
+        "Для запуска выберите «Рядом» или «Предпросмотр» в Canvas. Код выполняется на устройстве." => {
+            "In Canvas, choose Split or Preview to run code on this device."
+        }
         "Запуск файла" => "Run file",
         "Локальный запуск" => {
             "Local execution"

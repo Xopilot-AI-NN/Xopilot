@@ -175,7 +175,7 @@ pub(super) fn WorkspacePanels(
                 strong { title: "{workspace.name}", "{workspace.name}" }
                 if let Some(layout) = current_layout.as_ref() {
                     div { class: "workbench-switch", role: "group", "aria-label": "Рабочая панель проекта",
-                        for (target, label) in [(Pane::Files, "Файлы"), (Pane::Editor, "Редактор"), (Pane::Runs, if cfg!(target_os="android"){tr("Запуск файла")}else{"Запуск / Терминал"}), (Pane::Preview, "Превью")] {
+                        for (target, label) in [(Pane::Files, "Файлы"), (Pane::Editor, "Редактор"), (Pane::Runs, "Запуск / Терминал"), (Pane::Preview, "Превью")] {
                             button { r#type: "button", "aria-pressed": (*pane.read() == target).to_string(),
                                 onclick: move |_| { let mut pane = pane; pane.set(target); },
                                 "{label}"
@@ -219,9 +219,7 @@ pub(super) fn WorkspacePanels(
                 FilePanel {}
                 EditorPanel {}
                 if *pane.read() == Pane::Runs {
-                    if cfg!(target_os="android") {
-                        section {class:"workbench-preview", ActiveFileRunner {} }
-                    } else if let Some(reason) = crate::services::platform_capabilities::capabilities()
+                    if let Some(reason) = crate::services::platform_capabilities::capabilities()
                         .local_code_execution
                         .reason()
                     {

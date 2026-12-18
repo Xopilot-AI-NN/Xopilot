@@ -362,6 +362,24 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
         console.log(`${results.length} проверок интерфейса и замер БД в простое. Артефакты: ${root}`);
         return;
     }
+    if (process.env.XOPILOT_PROJECT_CODE_ONLY) {
+        await click('Рабочие пространства');
+        await click('Новое пространство');
+        await input('.workspaces-form input:not([placeholder])', 'Без папки');
+        await click('Сохранить проект');
+        await click('Запуск и окружение');
+        await click('Создать кодовый Canvas');
+        await until("return !!document.querySelector('#canvas-content');", 'Не открыт Canvas проекта');
+        await input('#canvas-title', 'Мой пример');
+        await input('#canvas-content', 'print(87);');
+        await click('Сохранить');
+        await until("return document.body.innerText.includes('Canvas сохранён');", 'Не сохранён Canvas проекта');
+        await click('Рядом');
+        await click('▶ Запустить');
+        await until("return document.querySelector('.snippet-runner pre')?.textContent.trim()==='87';", 'Не выполнен Canvas проекта');
+        console.log('Код проекта без папки запущен локально. Артефакты: ' + root);
+        return;
+    }
     if (process.env.XOPILOT_WORKSPACE_RUNTIME_ONLY) {
         await require('./ui/workspace_runtime.cjs')({root, evaluate, until, click, input, check});
         console.log(`${results.length} проверок Workspace Runtime. Артефакты: ${root}`);

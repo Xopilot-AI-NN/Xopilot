@@ -647,7 +647,7 @@ pub fn build_workspaces_dialog() -> Element {
                                 p { "Адаптивный агент использует разрешения текущего чата. Доступ к ПК выдаётся отдельно и не открывает запись или терминал. Запуски выполняются в изолированной среде." }
                             }
                         }
-                        if section == Section::Editor {
+                        if section == Section::Editor && !cfg!(target_os="android") {
                             section { class: "workspaces-panel workspaces-context",
                                 h3 { "Встроенный и внешний редакторы" }
                                 p { "Текстовые файлы открываются во встроенном Workbench. VS Code, Zed и пользовательская программа настраиваются в персонализации." }
@@ -657,7 +657,10 @@ pub fn build_workspaces_dialog() -> Element {
                                 }, "Настроить внешний редактор" }
                             }
                         }
-                        if section == Section::Runtime {
+                        if section == Section::Runtime || (section == Section::Editor && cfg!(target_os="android")) {
+                            ProjectCode { key:"{workspace.id}", workspace:workspace.id.clone(), locked }
+                        }
+                        if section == Section::Runtime && !cfg!(target_os="android") {
                             if let Some(reason) = crate::services::platform_capabilities::capabilities().local_code_execution.reason() {
                                 p { class: "workspaces-empty", "{reason}" }
                             } else {
@@ -804,4 +807,72 @@ async fn update_workspaces(
     let store = state::store(state)?;
     services::runtime::blocking(move || update(&store))
         .await
+}
+
+#[component]
+fn ProjectCode(workspace: String, locked: bool) -> Element {
+    let mut state = use_context::<Signal<AppState>>();
+    let project = workspace.clone();
+    let items = use_resource(move || {
+        let project = project.clone();
+        async move {
+            let store = state::store(state)?;
+            services::runtime::blocking(move || {
+                Ok(services::canvases::list_documents(
+                    &store,
+                )?
+                .into_iter()
+                .filter(|doc| {
+                    doc.kind == "code"
+                        && doc.workspace_id.as_ref()
+                            == Some(&project)
+                })
+                .map(|doc| (doc.id, doc.title))
+                .collect::<Vec<_>>())
+            })
+            .await
+        }
+    });
+    let open = use_callback(move |id: Option<String>| {
+        if workspace_locked(state) {
+            return;
+        }
+        state::navigate(state, Screen::Canvas);
+        let mut app = state.write();
+        if app.screen != Screen::Canvas {
+            return;
+        }
+        app.canvas_import = id.is_none().then(|| {
+            services::canvases::Document {
+                kind: "code".into(),
+                title: tr("Код проекта").into(),
+                workspace_id: Some(workspace.clone()),
+                ..Default::default()
+            }
+        });
+        app.canvas_target = id;
+    });
+    rsx! {
+        section {class:"workspaces-panel workspaces-context project-code",
+            h3 {{tr("Код проекта")}}
+            p {{tr("Для запуска выберите «Рядом» или «Предпросмотр» в Canvas. Код выполняется на устройстве.")}}
+            button {class:"button primary", disabled:locked, onclick:move |_|open.call(None),
+                icons::build_icon {name:"add"}
+                {tr("Создать кодовый Canvas")}
+            }
+            match &*items.read() {
+                None=>rsx! {p {role:"status",{tr("Загрузка…")}}},
+                Some(Err(error))=>rsx! {p {role:"alert","{error}"}},
+                Some(Ok(rows))=>rsx! {
+                    for (id,title) in rows {
+                        button {key:"{id}",class:"button",disabled:locked,
+                            onclick:{let id=id.clone();move |_|open.call(Some(id.clone()))},
+                            icons::build_icon {name:"code"}
+                            "{title}"
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
