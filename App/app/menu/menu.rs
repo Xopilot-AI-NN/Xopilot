@@ -4,7 +4,7 @@ use crate::app::i18n::tr;
 use crate::app::{
     chat::chats::ChatActivity,
     menu::buttons::brand,
-    shared::icons,
+    shared::{icons, popover},
     state::{self, AppState, Screen},
 };
 use dioxus::prelude::*;
@@ -167,6 +167,7 @@ pub fn build_menu_overlay() -> Element {
         use dioxus::mobile::wry::WebViewExtAndroid;
         dioxus::mobile::use_window().webview.handle()
     };
+    let mut selected = use_signal(|| None::<i64>);
     let open = use_memo(move || state.read().sidebar)();
     let changing_chat =
         use_memo(move || state.read().changing_chat)();
@@ -196,6 +197,7 @@ pub fn build_menu_overlay() -> Element {
                 "../shared/dialog_focus.js"
             ));
         } else {
+            selected.set(None);
             #[cfg(target_os = "android")]
             document::eval(
                 r#"
@@ -285,7 +287,7 @@ pub fn build_menu_overlay() -> Element {
                         }
                     }
                 }
-                DrawerHistory {}
+                DrawerHistory { selected }
                 nav {
                     class: "drawer-navigation drawer-bottom",
                     for (icon, label, screen) in [
@@ -309,12 +311,85 @@ pub fn build_menu_overlay() -> Element {
                     }
                 }
             }
+            if open && let Some(id) = selected() {
+                ChatActions { key: "{id}", id, selected }
+            }
         }
     }
 }
 
 #[component]
-fn DrawerHistory() -> Element {
+fn ChatActions(id: i64, mut selected: Signal<Option<i64>>) -> Element {
+    let mut state = use_context::<Signal<AppState>>();
+    let mut confirm = use_signal(|| false);
+    let locked = use_memo(move || {
+        let app = state.read();
+        app.changing_chat || app.is_chat_busy(id)
+    })();
+    rsx! {
+        popover::build_popover {
+            key: "{confirm}",
+            id: "drawer-chat-actions",
+            anchor: "drawer-chat-{id}",
+            role: "dialog",
+            label: tr("Действия чата"),
+            onclose: move |_| selected.set(None),
+            if confirm() {
+                p { class: "popover-description", {tr("Удалить чат?")} }
+                button { class: "popup-item", onclick: move |_| selected.set(None), {tr("Отмена")} }
+                button {
+                    class: "popup-item danger",
+                    disabled: locked,
+                    onclick: move |_| {
+                        selected.set(None);
+                        dioxus::core::spawn_forever(async move {
+                            state::report(state, state::delete_chat(state, id).await);
+                        });
+                    },
+                    icons::build_icon { name: "delete_outline" }
+                    {tr("Удалить")}
+                }
+            } else {
+                button {
+                    class: "popup-item",
+                    onclick: move |_| {
+                        selected.set(None);
+                        if state.peek().active == Some(id) {
+                            state.write().sidebar = false;
+                            return;
+                        }
+                        dioxus::core::spawn_forever(async move {
+                            state::report(state, state::switch_chat(state, id).await);
+                        });
+                    },
+                    icons::build_icon { name: "chat_bubble_outline" }
+                    {tr("Открыть")}
+                }
+                button {
+                    class: "popup-item",
+                    onclick: move |_| {
+                        selected.set(None);
+                        let mut app = state.write();
+                        app.sidebar = false;
+                        app.chat_edit = Some(id);
+                    },
+                    icons::build_icon { name: "edit" }
+                    {tr("Редактировать чат")}
+                }
+                button {
+                    class: "popup-item danger",
+                    disabled: locked,
+                    onclick: move |_| confirm.set(true),
+                    icons::build_icon { name: "delete_outline" }
+                    {tr("Удалить чат")}
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn DrawerHistory(mut selected: Signal<Option<i64>>) -> Element {
     let state = use_context::<Signal<AppState>>();
     let mut query = use_signal(String::new);
     let rows = use_memo(move || {
@@ -356,11 +431,13 @@ fn DrawerHistory() -> Element {
                         key: "{chat.id}",
                         class: if active { "recent-chat active" } else { "recent-chat" },
                         disabled: changing_chat,
-                        onclick: move |_| {
-                            spawn(async move {
-                                let result = state::switch_chat(state, chat.id).await;
-                                state::report(state, result);
-                            });
+                        id: "drawer-chat-{chat.id}",
+                        "aria-haspopup": "dialog",
+                        "aria-expanded": selected() == Some(chat.id),
+                        onclick: move |_| selected.set(Some(chat.id)),
+                        oncontextmenu: move |event| {
+                            event.prevent_default();
+                            if !changing_chat { selected.set(Some(chat.id)); }
                         },
                         icons::build_icon { name: "chat_bubble_outline" }
                         span { class: "recent-chat-copy",
@@ -368,6 +445,7 @@ fn DrawerHistory() -> Element {
                             small { {crate::app::i18n::message_count(chat.count)} }
                             ChatActivity { busy, unread }
                         }
+                        icons::build_icon { name: "more_horiz" }
                     }
                 }
             }

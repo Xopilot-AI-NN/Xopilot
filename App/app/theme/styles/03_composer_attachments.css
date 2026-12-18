@@ -535,6 +535,7 @@
     text-align: left;
 }
 
+.recent-chat[aria-expanded="true"],
 .recent-chat.active {
     background: var(--selection);
     border-color: var(--edge);
@@ -565,6 +566,7 @@
 }
 
 .recent-chat-copy {
+    flex: 1;
     min-width: 0;
     display: flex;
     flex-direction: column;
