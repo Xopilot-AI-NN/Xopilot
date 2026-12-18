@@ -26,5 +26,5 @@ identifier = "by.xopilot.app"
 uses_cleartext_traffic = true
 
 [android.raw]
-# Используем WebView Back-guard: закрытие окна не должно завершать процесс Rust.
-application_attrs = 'android:enableOnBackInvokedCallback="false"'
+# Системный возврат обрабатывает AndroidX в MainActivity.
+application_attrs = 'android:enableOnBackInvokedCallback="true"'

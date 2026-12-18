@@ -31,6 +31,9 @@
         android:networkSecurityConfig="@xml/network_security_config">
         <uses-native-library android:name="libvndksupport.so" android:required="false" />
         <uses-native-library android:name="libOpenCL.so" android:required="false" />
+        <service android:name="dev.dioxus.main.SnippetService"
+            android:exported="false" android:isolatedProcess="true"
+            android:process=":snippet" />
         <service
             android:name="dev.dioxus.main.DeviceNotifications"
             android:label="Xopilot"

@@ -1,6 +1,11 @@
 // Описание: Адаптеры языков и совместимость карточек чата с Runtime.
 use super::execution::{Chunk, Termination};
-use anyhow::{Result, bail};
+use anyhow::Result;
+#[cfg(not(target_os = "android"))]
+use anyhow::bail;
+#[cfg(target_os = "android")]
+#[path = "snippet_android.rs"]
+mod android;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio_util::sync::CancellationToken;
 
@@ -53,7 +58,15 @@ pub async fn available(language: Language) -> Result<()> {
     {
         linux::available(language).await
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "android")]
+    {
+        let _ = language;
+        Ok(())
+    }
+    #[cfg(not(any(
+        target_os = "linux",
+        target_os = "android"
+    )))]
     {
         let _ = language;
         bail!(
@@ -90,7 +103,14 @@ pub async fn run_streaming(
     {
         linux::run(request, &token, events.as_ref()).await
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "android")]
+    {
+        android::run(request, token, events).await
+    }
+    #[cfg(not(any(
+        target_os = "linux",
+        target_os = "android"
+    )))]
     {
         let _ = (request, token, events);
         bail!(

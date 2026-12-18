@@ -92,6 +92,8 @@ A connected project supports code search, Git integration, and an editor that de
 
 On Linux, saved Rhai, single-file Rust, Python, JavaScript, and TypeScript chat snippets can run in Bubblewrap without network, home directory, or workspace access. Each language needs its corresponding runtime, and there is no fallback to host execution. See the [Developer Mode roadmap](DEVELOPER_MODE_ROADMAP.md).
 
+On Android, Run evaluates snippets locally in a separate isolated process. The built-in engines are Rhai, Monty for Python, Zapcode for JavaScript and TypeScript, and Subrust for Rust. These are language subsets without Cargo, Node.js or package installation. Rust supports `fn main()` and basic i32 output such as `println!("result: {}", 6 * 7);`. Each job has a five-second timeout and a 32 KiB output limit. There is no fallback to execution in the app process.
+
 The interface uses shared color palettes, cards, lists, and indicators. Each panel retains its own scroll position. Notifications appear above the chat composer or in the upper-right corner outside the chat and disappear after 3 seconds; active downloads and approval prompts remain visible. Subtle animations respect `prefers-reduced-motion`.
 
 ## Platforms

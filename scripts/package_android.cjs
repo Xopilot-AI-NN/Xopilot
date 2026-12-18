@@ -41,6 +41,7 @@ function main() {
     const kotlinDir = path.join(project, 'app/src/main/kotlin/dev/dioxus/main');
     fs.copyFileSync('App/android/MainActivity.kt', path.join(kotlinDir, 'MainActivity.kt'));
     fs.copyFileSync('App/android/DeviceNotifications.kt', path.join(kotlinDir, 'DeviceNotifications.kt'));
+    fs.copyFileSync('App/android/SnippetService.kt', path.join(kotlinDir, 'SnippetService.kt'));
     const clientPath = path.join(kotlinDir, 'RustWebViewClient.kt');
     let clientKt = fs.readFileSync(clientPath, 'utf8');
     if (!clientKt.includes('onRenderProcessGone')) {
@@ -82,7 +83,7 @@ function main() {
     fs.appendFileSync(path.join(project, 'app/proguard-rules.pro'), '\n-keep class dev.dioxus.main.** { *; }\n-keepclassmembers class * { @android.webkit.JavascriptInterface <methods>; }\n');
     const manifestPath = path.join(project, 'app/src/main/AndroidManifest.xml');
     const marker = '<meta-data android:name="by.xopilot.DEV_TEST" android:value="true" />';
-    let manifest = fs.readFileSync(manifestPath, 'utf8').replace(`    ${marker}\n`, '');
+    let manifest = fs.readFileSync('App/android/AndroidManifest.xml', 'utf8');
     if (devTest) manifest = manifest.replace('</application>', `    ${marker}\n</application>`);
     fs.writeFileSync(manifestPath, manifest);
     const wrapper = process.platform === 'win32' ? 'gradlew.bat' : './gradlew';

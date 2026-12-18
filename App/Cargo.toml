@@ -93,6 +93,7 @@ windows = { version = "0.61.3", features = [
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.22"
 ndk-context = "0.1"
+xopilot-snippets = { path = "snippets" }
 
 [dev-dependencies]
 dioxus-ssr = "0.7.10"

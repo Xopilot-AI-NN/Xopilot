@@ -24,6 +24,10 @@ import androidx.webkit.WebViewFeature
 typealias BuildConfig = by.xopilot.app.BuildConfig
 
 class MainActivity : WryActivity() {
+    fun startSnippet(input: ByteArray): SnippetConnection? {
+        return SnippetConnection(applicationContext, input).takeIf { it.start() }
+    }
+
     override val handleBackNavigation = false
     private var xopilotWebView: WebView? = null
     private data class SupportDraft(val bytes: ByteArray, val email: String, val subject: String, val body: String)

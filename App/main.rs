@@ -117,3 +117,59 @@ fn main() {
 
     xopilot::flow_trace::end("Завершение Xopilot");
 }
+
+/// Invoked by the isolated Android service, never in the UI process.
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_dioxus_main_SnippetService_execute<
+    'a,
+>(
+    mut unowned: jni::EnvUnowned<'a>,
+    _service: jni::objects::JObject<'a>,
+    input: jni::objects::JByteArray<'a>,
+) -> jni::objects::JByteArray<'a> {
+    let outcome =
+        unowned.with_env(|env| -> jni::errors::Result<_> {
+            if !limit_snippet_memory() {
+                return env.byte_array_from_slice(&[]);
+            }
+            let data = env.convert_byte_array(input)?;
+            env.byte_array_from_slice(
+                &xopilot_snippets::execute(&data),
+            )
+        });
+    outcome
+        .resolve::<jni::errors::ThrowRuntimeExAndDefault>()
+}
+
+// The isolated process has already mapped ART and the app library. Bound
+// additional address space before parsing the request, including JS output.
+#[cfg(target_os = "android")]
+fn limit_snippet_memory() -> bool {
+    let Some(pages) =
+        std::fs::read_to_string("/proc/self/statm")
+            .ok()
+            .and_then(|line| {
+                line.split_whitespace()
+                    .next()?
+                    .parse::<u64>()
+                    .ok()
+            })
+    else {
+        return false;
+    };
+    // SAFETY: sysconf takes no pointers. This process handles one job only.
+    let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+    if page <= 0 {
+        return false;
+    }
+    let cap = pages
+        .saturating_mul(page as u64)
+        .saturating_add(192 * 1024 * 1024);
+    let limit = libc::rlimit {
+        rlim_cur: cap,
+        rlim_max: cap,
+    };
+    // SAFETY: the limit is initialized and valid throughout the call.
+    unsafe { libc::setrlimit(libc::RLIMIT_AS, &limit) == 0 }
+}
