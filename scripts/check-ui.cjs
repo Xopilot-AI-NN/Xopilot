@@ -505,6 +505,20 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
         await click('Python');
         await click('▶ Запустить');
         await until("return document.querySelector('.snippet-runner pre')?.textContent.trim()==='74';", 'Canvas не переключился на Python');
+        const saveCanvas = async () => {
+            await evaluate("setTimeout(()=>document.querySelector('.canvas-save').click(),0);return true;");
+            await until("return document.body.innerText.includes('Canvas сохранён');", 'Не сохранён Canvas');
+        };
+        await saveCanvas();
+        await input('#canvas-content','print(75)');
+        await saveCanvas();
+        await click('Изменения');
+        await until("return !!document.querySelector('.canvas-changes .snippet-history');", 'Версии Canvas не появились');
+        await click('−1');
+        await click('Восстановить текст');
+        await until("return document.querySelector('#canvas-content')?.value==='print(74)';", 'Не восстановлен текст Canvas');
+        await click('Изменения');
+        await check('После восстановления новая версия осталась в хранилище', "return document.querySelector('.canvas-changes .code-diff-del')?.innerText.includes('75');");
         console.log('Проверки кодовых блоков пройдены. Артефакты: ' + root);
         return;
     }

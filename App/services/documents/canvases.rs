@@ -23,6 +23,30 @@ pub struct Document {
     pub extra: BTreeMap<String, serde_json::Value>,
 }
 
+// Keep history in the same encrypted write, outside Document (including agent responses).
+#[derive(Deserialize, Serialize)]
+struct Stored {
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    xopilot_text_versions_v1: Vec<String>,
+    #[serde(flatten)]
+    document: Document,
+}
+
+pub fn text_versions(
+    store: &Store,
+    id: &str,
+) -> Result<Vec<String>> {
+    let records: Vec<Stored> = store.read(KEY)?;
+    Ok(records
+        .into_iter()
+        .find(|row| row.document.id == id)
+        .map(|row| row.xopilot_text_versions_v1)
+        .unwrap_or_default())
+}
+
 /// Возвращает текущее время для метаданных записей.
 pub fn now() -> f64 {
     std::time::SystemTime::now()
@@ -35,7 +59,11 @@ pub fn now() -> f64 {
 pub fn list_documents(
     store: &Store,
 ) -> Result<Vec<Document>> {
-    store.read(KEY)
+    let records: Vec<Stored> = store.read(KEY)?;
+    Ok(records
+        .into_iter()
+        .map(|record| record.document)
+        .collect())
 }
 
 /// Адрес для открытия в Canvas или системном браузере.
@@ -81,13 +109,34 @@ pub fn save_document(
         site_url(&document.content)?;
     }
     store.with(|db| {
-        let mut docs: Vec<Document> = read_json(db, KEY)?;
+        let mut docs: Vec<Stored> = read_json(db, KEY)?;
+        let mut versions = Vec::new();
+        let mut timestamp = now();
         if document.id.is_empty() {
             document.id = uuid::Uuid::new_v4().to_string();
+        } else {
+            let Some(index) = docs.iter().position(|row|row.document.id==document.id) else {
+                anyhow::bail!("Canvas удалён. Сохраните текст отдельно.");
+            };
+            let old = docs.remove(index);
+            let previous = old.document;
+            // JSON round trips may shift a Unix timestamp by a fraction of a microsecond.
+            ensure!((previous.updated_at-document.updated_at).abs()<0.000001,
+                "Canvas изменён в другом окне. Скопируйте правки перед повторным открытием.");
+            timestamp = timestamp.max(previous.updated_at + 0.001);
+            versions = old.xopilot_text_versions_v1;
+            if previous.kind != "drawing" && previous.content != document.content {
+                versions.insert(0,previous.content);
+                let mut bytes=0;
+                versions.truncate(10);
+                versions.retain(|text| {
+                    bytes += text.len();
+                    bytes <= 1024 * 1024
+                });
+            }
         }
-        document.updated_at = now();
-        docs.retain(|d| d.id != document.id);
-        docs.push(document.clone());
+        document.updated_at = timestamp;
+        docs.push(Stored{document:document.clone(), xopilot_text_versions_v1:versions});
         write_json(db, KEY, &docs)?;
         Ok(document)
     })
@@ -99,8 +148,8 @@ pub fn delete_document(
     id: &str,
 ) -> Result<()> {
     store.with(|db| {
-        let mut docs: Vec<Document> = read_json(db, KEY)?;
-        docs.retain(|d| d.id != id);
+        let mut docs: Vec<Stored> = read_json(db, KEY)?;
+        docs.retain(|d| d.document.id != id);
         write_json(db, KEY, &docs)
     })
 }

@@ -649,11 +649,18 @@ pub fn build_canvas_dialog() -> Element {
                         }
                         if active_view == View::Changes {
                             section { class: "canvas-pane canvas-changes", "aria-label": tr("Изменения Canvas"),
-                                div { class: "canvas-pane-heading",
-                                    if can_delete { {tr("Сравнение с последним сохранением")} } else { {tr("Сравнение с исходным текстом")} }
-                                }
-                                crate::app::chat::messages::code_block::Diff {
-                                    before: baseline.read().clone(), after: document.content.clone()
+                                CanvasChanges {
+                                    key:"{session}:{revision}",
+                                    id:document.id.clone(),
+                                    baseline:baseline.read().clone(),
+                                    draft:document.content.clone(),
+                                    locked:busy || *dirty.read(),
+                                    restore:move |text:String| {
+                                        if *dirty.peek() || *saving.peek() || *editor_session.peek()!=session {return;}
+                                        current.write().content=text;
+                                        mark_dirty();
+                                        view.set(View::Edit);
+                                    }
                                 }
                             }
                         } else if active_view != View::Edit {
@@ -835,6 +842,65 @@ fn CanvasWebPreview(
                     p { role: "status", "{error}" }
                 }
             }
+        }
+    }
+}
+
+#[component]
+fn CanvasChanges(
+    id: String,
+    baseline: String,
+    draft: String,
+    locked: bool,
+    restore: EventHandler<String>,
+) -> Element {
+    let state = use_context::<Signal<AppState>>();
+    let mut selected = use_signal(|| 0usize);
+    let saved = !id.is_empty();
+    let history = use_resource(move || {
+        let id = id.clone();
+        async move {
+            if id.is_empty() {
+                return Ok(Vec::new());
+            }
+            let store = state::store(state)?;
+            services::runtime::blocking(move || {
+                canvases::text_versions(&store, &id)
+            })
+            .await
+        }
+    });
+    let data = history.read();
+    let versions = data
+        .as_ref()
+        .and_then(|res| res.as_ref().ok())
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let previous = selected()
+        .checked_sub(1)
+        .and_then(|i| versions.get(i))
+        .cloned();
+    rsx! {
+        div {class:"canvas-pane-heading",
+            if !versions.is_empty(){
+                div {class:"snippet-history",
+                    button {class:"button", "aria-pressed":selected()==0, onclick:move |_|selected.set(0), {tr("Текущее сохранение")}}
+                    for i in 1..=versions.len() {
+                        button {class:"button", "aria-pressed":selected()==i, onclick:move |_|selected.set(i), "−{i}"}
+                    }
+                    if let Some(text)=previous.clone(){
+                        button {class:"button primary",disabled:locked || text==draft,onclick:move |_|restore.call(text.clone()),
+                            if locked {{tr("Сначала сохраните черновик")}} else {{tr("Восстановить текст")}}
+                        }
+                    }
+                }
+            } else if saved {{tr("Сравнение с последним сохранением")}} else {{tr("Сравнение с исходным текстом")}}
+            if let Some(Err(error))=data.as_ref(){span {role:"alert","{error}"}}
+        }
+        if let Some(text)=previous{
+            crate::app::chat::messages::code_block::Diff {before:draft,after:text}
+        } else {
+            crate::app::chat::messages::code_block::Diff {before:baseline,after:draft}
         }
     }
 }

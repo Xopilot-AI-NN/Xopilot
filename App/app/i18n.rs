@@ -60,6 +60,15 @@ pub fn tr(label: &str) -> &str {
 
 pub fn english(label: &str) -> &str {
     match label {
+        "Сначала сохраните черновик" => {
+            "Save your draft first"
+        }
+        "Восстановить текст" => {
+            "Restore text"
+        }
+        "Текущее сохранение" => {
+            "Current save"
+        }
         "Запуск файла" => "Run file",
         "Локальный запуск" => {
             "Local execution"

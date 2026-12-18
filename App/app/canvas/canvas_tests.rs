@@ -133,3 +133,50 @@ fn table_view_round_trips_as_text_without_mutating_content_or_other_metadata()
     assert_eq!(saved.extra["other"], 42);
     assert_eq!(saved.content, "А\tБ\n1\t2");
 }
+
+#[test]
+fn canvas_history_is_private_bounded_and_rejects_stale_saves()
+ {
+    let db = advanced_xopilot::db::Database::open(
+        ":memory:",
+        &"a".repeat(64),
+    )
+    .unwrap();
+    let store = services::db::Store::new(db);
+    let mut doc = canvases::save_document(
+        &store,
+        Document {
+            title: "Code".into(),
+            kind: "code".into(),
+            content: "original".into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let stale = doc.clone();
+    for index in 1..=12 {
+        doc.content = index.to_string();
+        doc = canvases::save_document(&store, doc).unwrap();
+    }
+    assert!(
+        canvases::save_document(&store, stale).is_err()
+    );
+    let history =
+        canvases::text_versions(&store, &doc.id).unwrap();
+    assert_eq!(history.len(), 10);
+    assert_eq!(history[0], "11");
+    assert_eq!(history[9], "2");
+    let loaded =
+        canvases::list_documents(&store).unwrap().remove(0);
+    assert!(loaded.extra.is_empty());
+    assert_eq!(loaded.content, "12");
+    canvases::delete_document(&store, &doc.id).unwrap();
+    assert!(
+        canvases::text_versions(&store, &doc.id)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        canvases::save_document(&store, loaded).is_err()
+    );
+}
