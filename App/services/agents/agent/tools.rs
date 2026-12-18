@@ -180,7 +180,7 @@ const TOOL_CATALOG: &[(&str, &str, ToolScope, &str)] = {
             "update_canvas",
             "{id,content}",
             Change,
-            "Replace an existing Canvas's full content. Read it first if the edit depends on its current text.",
+            "Replace an existing Canvas's full content. Call read_canvas first. If the content changed, read it again and reconcile edits.",
         ),
         (
             "search_web",
@@ -260,9 +260,9 @@ const TOOL_CATALOG: &[(&str, &str, ToolScope, &str)] = {
         ),
         (
             "run_code",
-            "{language?:rhai|python|javascript,code}",
+            "{language?:rhai|rust|python|javascript|typescript,code}",
             Read,
-            "Execute sandboxed code (default rhai; also python/javascript on Linux) for exact math, date/time, logic, and data calculations instead of guessing. Rhai provides now_local(), now_utc(), unix_timestamp(), and print().",
+            "Execute sandboxed code (default rhai; also Rust, Python, JS and TS on Linux and restricted subsets on Android) for exact math, date/time, logic, and data calculations instead of guessing. Rhai provides now_local(), now_utc(), unix_timestamp(), and print().",
         ),
         (
             "discover_tools",

@@ -7,6 +7,7 @@ use super::tools::{Call, available_tools, tool_scope};
 use crate::services::{
     canvases, pc_session, platform_capabilities, profile,
     project_inspection as project, project_tools, runtime,
+    snippet_runner::{self, Language},
     user_memory, web,
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -70,6 +71,25 @@ pub(super) fn computer_granted(
                 .is_supported())
 }
 
+fn visible_canvas(
+    context: &ContextData,
+    doc: &canvases::Document,
+) -> bool {
+    doc.chat_id == Some(context.chat)
+        || (!context.workspace.id.is_empty()
+            && doc.workspace_id.as_deref()
+                == Some(context.workspace.id.as_str()))
+}
+
+// NUL cannot occur in a project path. Keep file and Canvas reads separate.
+fn canvas_key(id: &str) -> String {
+    format!("\0canvas:{id}")
+}
+
+fn canvas_fingerprint(doc: &canvases::Document) -> String {
+    project_tools::fingerprint(&doc.content)
+}
+
 /// Проверяет область доступа, единую политику разрешений и выполняет объявленный инструмент.
 pub(super) async fn execute(
     call: &Call,
@@ -107,6 +127,16 @@ pub(super) async fn execute(
     );
     if let PermissionDecision::Deny(reason) = decision {
         bail!("{reason}");
+    }
+
+    ensure!(!token.is_cancelled(), "Задача остановлена");
+    if call.tool == "update_canvas" {
+        ensure!(
+            revisions.contains_key(&canvas_key(string(
+                arguments, "id"
+            )?)),
+            "Сначала прочитайте Canvas через read_canvas"
+        );
     }
 
     // Предварительная проверка целостности write_project_file до запроса подтверждения.
@@ -355,9 +385,7 @@ pub(super) async fn execute(
         "list_canvases" => Ok(json!(
             canvases::list_documents(&context.store)?
                 .into_iter()
-                .filter(|d| d.chat_id == Some(context.chat)
-                    || d.workspace_id.as_deref()
-                        == Some(&context.workspace.id))
+                .filter(|d| visible_canvas(context, d))
                 .collect::<Vec<_>>()
         )),
         "read_canvas" | "update_canvas" => {
@@ -367,24 +395,19 @@ pub(super) async fn execute(
             )?
             .into_iter()
             .find(|d| {
-                d.id == id
-                    && (d.chat_id == Some(context.chat)
-                        || (!context
-                            .workspace
-                            .id
-                            .is_empty()
-                            && d.workspace_id.as_deref()
-                                == Some(
-                                    context
-                                        .workspace
-                                        .id
-                                        .as_str(),
-                                )))
+                d.id == id && visible_canvas(context, d)
             })
             .context(
                 "Canvas не найден в этом чате/проекте",
             )?;
             if call.tool == "update_canvas" {
+                ensure!(
+                    revisions.get(&canvas_key(id))
+                        == Some(&canvas_fingerprint(
+                            &document
+                        )),
+                    "Canvas изменён после чтения. Повторите read_canvas и проверьте изменения."
+                );
                 document.content =
                     string(arguments, "content")?.into();
                 document = canvases::save_document(
@@ -392,6 +415,10 @@ pub(super) async fn execute(
                     document,
                 )?;
             }
+            revisions.insert(
+                canvas_key(id),
+                canvas_fingerprint(&document),
+            );
             Ok(json!(document))
         }
         "create_canvas" => {
@@ -414,7 +441,7 @@ pub(super) async fn execute(
                 .as_str()
                 .unwrap_or("text")
                 .to_owned();
-            Ok(json!(canvases::save_document(
+            let document = canvases::save_document(
                 &context.store,
                 canvases::Document {
                     title,
@@ -427,8 +454,13 @@ pub(super) async fn execute(
                         .is_empty())
                     .then(|| context.workspace.id.clone()),
                     ..Default::default()
-                }
-            )?))
+                },
+            )?;
+            revisions.insert(
+                canvas_key(&document.id),
+                canvas_fingerprint(&document),
+            );
+            Ok(json!(document))
         }
         "search_memory" => {
             let query =
@@ -617,19 +649,19 @@ pub(super) async fn execute(
                         "result": result,
                     }))
                 }
-                "python" | "py" | "javascript" | "js" => {
-                    let lang = match language.as_str() {
-                        "python" | "py" => crate::services::snippet_runner::Language::Python,
-                        _ => crate::services::snippet_runner::Language::JavaScript,
-                    };
-                    let output = crate::services::snippet_runner::run(
+                label => {
+                    let lang=Language::from_label(label).context(
+                        "Используйте rhai, rust, python, javascript или typescript"
+                    )?;
+                    let output = snippet_runner::run(
                         lang,
                         code,
-                        tokio_util::sync::CancellationToken::new(),
+                        token.child_token(),
                     )
                     .await?;
                     ensure!(
-                        output.status == crate::services::snippet_runner::Status::Done,
+                        output.status
+                            == snippet_runner::Status::Done,
                         "Ошибка выполнения ({language}): {}",
                         output.text.trim()
                     );
@@ -638,9 +670,6 @@ pub(super) async fn execute(
                         "stdout": output.text.trim(),
                     }))
                 }
-                _ => bail!(
-                    "Неподдерживаемый язык {language}. Используйте rhai, python или javascript"
-                ),
             }
         }
         _ => bail!(

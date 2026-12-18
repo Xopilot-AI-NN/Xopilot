@@ -34,6 +34,143 @@ mod research_tests {
     use super::*;
 
     #[tokio::test]
+    async fn agent_canvas_updates_require_current_text_and_scope()
+    -> Result<()> {
+        use crate::services::canvases;
+        let store = Store::new(
+            advanced_xopilot::db::Database::open(
+                ":memory:",
+                &"a".repeat(64),
+            )?,
+        );
+        let chat =
+            store.with(|db| Ok(db.create_chat("Test")?))?;
+        let context = ContextData {
+            store: store.clone(),
+            chat,
+            workspace: Workspace::default(),
+            settings: Settings {
+                approval_mode: ApprovalMode::Autonomous,
+                ..Default::default()
+            },
+            control: Default::default(),
+            events: mpsc::unbounded_channel().0,
+        };
+        let token = CancellationToken::new();
+        let mut revisions = HashMap::new();
+        let other = canvases::save_document(
+            &store,
+            canvases::Document {
+                title: "Private".into(),
+                kind: "text".into(),
+                workspace_id: Some(String::new()),
+                ..Default::default()
+            },
+        )?;
+        let list = Call {
+            tool: "list_canvases".into(),
+            arguments: json!({}),
+        };
+        assert_eq!(
+            execute(
+                &list,
+                &context,
+                &token,
+                &mut revisions
+            )
+            .await?,
+            json!([])
+        );
+        let read = |id: &str| Call {
+            tool: "read_canvas".into(),
+            arguments: json!({"id":id}),
+        };
+        assert!(
+            execute(
+                &read(&other.id),
+                &context,
+                &token,
+                &mut revisions
+            )
+            .await
+            .is_err()
+        );
+        let mut doc = canvases::save_document(
+            &store,
+            canvases::Document {
+                title: "Note".into(),
+                kind: "text".into(),
+                chat_id: Some(chat),
+                ..Default::default()
+            },
+        )?;
+        let update = Call {
+            tool: "update_canvas".into(),
+            arguments: json!({"id":doc.id,"content":"agent"}),
+        };
+        assert!(
+            execute(
+                &update,
+                &context,
+                &token,
+                &mut revisions
+            )
+            .await
+            .is_err()
+        );
+        execute(
+            &read(&doc.id),
+            &context,
+            &token,
+            &mut revisions,
+        )
+        .await?;
+        doc.content = "user".into();
+        let saved = canvases::save_document(&store, doc)?;
+        assert!(
+            execute(
+                &update,
+                &context,
+                &token,
+                &mut revisions
+            )
+            .await
+            .is_err()
+        );
+        assert_eq!(
+            execute(
+                &read(&saved.id),
+                &context,
+                &token,
+                &mut revisions
+            )
+            .await?["content"],
+            "user"
+        );
+        assert_eq!(
+            execute(
+                &update,
+                &context,
+                &token,
+                &mut revisions
+            )
+            .await?["content"],
+            "agent"
+        );
+        token.cancel();
+        let run = Call {
+            tool: "run_code".into(),
+            arguments: json!({"language":"rhai","code":"40+2"}),
+        };
+        assert!(
+            execute(&run, &context, &token, &mut revisions)
+                .await
+                .is_err()
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn prompt_and_discovery_match_mode_and_folder()
     -> Result<()> {
         let store = Store::new(
