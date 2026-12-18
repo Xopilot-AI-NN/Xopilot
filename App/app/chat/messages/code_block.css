@@ -80,3 +80,8 @@
     .chat-code-card .plain-icon { width: 44px; }
     .snippet-inputs > summary { min-height: 44px; display: flex; align-items: center; }
 }
+
+.snippet-runner { min-width: 0; min-height: 0; overflow: auto; padding: 12px; }
+.snippet-runner > .button { margin: 12px 8px 12px 0; }
+.snippet-runner .chat-code-result pre { padding: 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (pointer: coarse) { .snippet-runner button { min-height: 44px; } }

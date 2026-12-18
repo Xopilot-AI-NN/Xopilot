@@ -251,8 +251,10 @@ pub fn build_canvas_dialog() -> Element {
     let can_toggle_wrap =
         matches!(kind, "code" | "web" | "table");
     let wraps = !can_toggle_wrap || *wrap_source.read();
-    let can_preview =
-        matches!(kind, "text" | "table" | "web" | "site");
+    let can_preview = matches!(
+        kind,
+        "text" | "table" | "web" | "site" | "code"
+    );
     let can_delete = !document.id.is_empty();
     let active_view = if can_preview
         || (!drawing && *view.read() == View::Changes)
@@ -657,7 +659,18 @@ pub fn build_canvas_dialog() -> Element {
                         } else if active_view != View::Edit {
                             section { class: "canvas-pane canvas-preview", "aria-label": tr("Предпросмотр"),
                                 div { class: "canvas-pane-heading", {tr("Предпросмотр")} }
-                                if (kind == "table" && document.content.is_empty()) || (kind != "table" && document.content.trim().is_empty()) {
+                                if kind == "code" {
+                                    crate::app::shared::snippets::Runner {
+                                        key:"{session}",
+                                        code:document.content.clone(),
+                                        label:document.extra.get("language").and_then(|v|v.as_str()).unwrap_or("rhai").to_owned(),
+                                        onlanguage:move |label:String| {
+                                            if *editor_session.peek() != session {return;}
+                                            current.write().extra.insert("language".into(),label.into());
+                                            mark_dirty();
+                                        }
+                                    }
+                                } else if (kind == "table" && document.content.is_empty()) || (kind != "table" && document.content.trim().is_empty()) {
                                     div { class: "canvas-empty",
                                         icons::build_icon { name: "description" }
                                         p { {tr("Здесь появится предпросмотр, когда вы добавите содержимое.")} }

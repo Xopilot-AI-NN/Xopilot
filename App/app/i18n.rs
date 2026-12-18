@@ -60,6 +60,23 @@ pub fn tr(label: &str) -> &str {
 
 pub fn english(label: &str) -> &str {
     match label {
+        "Запуск файла" => "Run file",
+        "Локальный запуск" => {
+            "Local execution"
+        }
+        "Язык кода" => "Code language",
+        "Код превышает 128 КиБ" => {
+            "Code exceeds 128 KiB"
+        }
+        "Выберите язык для запуска" => {
+            "Select a language to run"
+        }
+        "Откройте файл Rhai, Rust, Python, JavaScript или TypeScript в редакторе." => {
+            "Open a Rhai, Rust, Python, JavaScript or TypeScript file in the editor."
+        }
+        "Запускается копия из редактора без доступа к папке проекта." => {
+            "Runs a copy from the editor without access to the project folder."
+        }
         "Свернуть действия" => {
             "Collapse actions"
         }

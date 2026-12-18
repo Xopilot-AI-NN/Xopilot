@@ -34,6 +34,12 @@ pub(super) fn WorkspacePreview() -> Element {
     });
     rsx! {
         section { class: "workbench-preview", "aria-label": "Превью проекта",
+            if cfg!(target_os="linux") {
+                details { class:"themed-disclosure",
+                    summary {{tr("Запуск файла")}}
+                    super::panels::ActiveFileRunner {}
+                }
+            }
             label { class: "field", "Порт локального сервера (127.0.0.1)"
                 input { value: "{port}", placeholder: "5173", inputmode: "numeric", oninput: move |event| port.set(event.value()) }
             }

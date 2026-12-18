@@ -492,6 +492,19 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
             resize(390); await wait(350);
             await check('Редактор кода помещается в узком окне', `const card=${rhai};return card.getBoundingClientRect().right<=innerWidth && card.scrollWidth<=card.clientWidth+1;`);
         }
+        await input('.chat-code-input','print(73);');
+        await within('В Canvas');
+        await until("return document.querySelector('#canvas-content')?.value==='print(73);';", 'Не перенесён черновик в Canvas');
+        await click('Рядом');
+        await until("return !!document.querySelector('.snippet-runner');", 'Нет панели запуска в Canvas');
+        await check('Canvas ожидает явного запуска', "return !document.querySelector('.snippet-runner .chat-code-result') && document.querySelector('.snippet-runner [aria-pressed=true]')?.innerText==='Rhai';");
+        await click('▶ Запустить');
+        await until("return document.querySelector('.snippet-runner pre')?.textContent.trim()==='73';", 'Canvas не запустил черновик');
+        await input('#canvas-content','print(74)');
+        await check('Результат Canvas отмечен как устаревший', "return document.querySelector('.snippet-runner').innerText.includes('результат предыдущей версии');");
+        await click('Python');
+        await click('▶ Запустить');
+        await until("return document.querySelector('.snippet-runner pre')?.textContent.trim()==='74';", 'Canvas не переключился на Python');
         console.log('Проверки кодовых блоков пройдены. Артефакты: ' + root);
         return;
     }

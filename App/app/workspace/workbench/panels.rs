@@ -175,7 +175,7 @@ pub(super) fn WorkspacePanels(
                 strong { title: "{workspace.name}", "{workspace.name}" }
                 if let Some(layout) = current_layout.as_ref() {
                     div { class: "workbench-switch", role: "group", "aria-label": "Рабочая панель проекта",
-                        for (target, label) in [(Pane::Files, "Файлы"), (Pane::Editor, "Редактор"), (Pane::Runs, "Запуск / Терминал"), (Pane::Preview, "Превью")] {
+                        for (target, label) in [(Pane::Files, "Файлы"), (Pane::Editor, "Редактор"), (Pane::Runs, if cfg!(target_os="android"){tr("Запуск файла")}else{"Запуск / Терминал"}), (Pane::Preview, "Превью")] {
                             button { r#type: "button", "aria-pressed": (*pane.read() == target).to_string(),
                                 onclick: move |_| { let mut pane = pane; pane.set(target); },
                                 "{label}"
@@ -219,7 +219,9 @@ pub(super) fn WorkspacePanels(
                 FilePanel {}
                 EditorPanel {}
                 if *pane.read() == Pane::Runs {
-                    if let Some(reason) = crate::services::platform_capabilities::capabilities()
+                    if cfg!(target_os="android") {
+                        section {class:"workbench-preview", ActiveFileRunner {} }
+                    } else if let Some(reason) = crate::services::platform_capabilities::capabilities()
                         .local_code_execution
                         .reason()
                     {
@@ -264,4 +266,24 @@ pub(super) fn WidthControl(
             }
         }
     }
+}
+
+#[component]
+pub(super) fn ActiveFileRunner() -> Element {
+    let bench = use_context::<Bench>();
+    let layout = bench.layout.read();
+    let buffers = bench.buffers.read();
+    if let Some(path)=layout.as_ref().and_then(|layout|layout.active.as_ref())
+        && let Some((_, ext))=path.rsplit_once('.')
+        && crate::services::snippet_runner::Language::from_label(&ext.to_ascii_lowercase()).is_some()
+        && let Some(super::bench::BufferContent::Text(text))=buffers.get(path).and_then(|buffer|buffer.content.as_ref()){
+        return rsx! {
+            div {key:"{path}",
+                strong {"{path}"}
+                p { small {{tr("Запускается копия из редактора без доступа к папке проекта.")}} }
+                crate::app::shared::snippets::Runner {label:ext.to_owned(), code:text.draft.clone()}
+            }
+        };
+    }
+    rsx! {p {role:"status",{tr("Откройте файл Rhai, Rust, Python, JavaScript или TypeScript в редакторе.")}}}
 }
