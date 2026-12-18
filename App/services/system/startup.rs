@@ -57,7 +57,10 @@ fn load() -> Result<Prepared> {
     let actions =
         task_history::load(&store, &snapshot.messages)?;
     let session = ui_session::load(&store)?;
-    let english_ui = store.with(|db| Ok(db.get_setting("ui_language")?.as_deref() == Some("en")))?;
+    let english_ui = store.with(|db| {
+        Ok(db.get_setting("ui_language")?.as_deref()
+            == Some("en"))
+    })?;
     let notifications_muted = store.with(|db| {
         Ok(db.get_setting("app_notifications")?.as_deref()
             == Some("false"))

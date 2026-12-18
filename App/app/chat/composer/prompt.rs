@@ -1,10 +1,10 @@
 // Файл: App/app/chat/composer/prompt.rs
 // Описание: Две строки: поле ввода и компактные инструменты.
-use crate::app::i18n::tr;
 use super::{
     buttons::{add_material, send},
     image_prompt, mentions,
 };
+use crate::app::i18n::tr;
 use crate::app::{
     shared::icons,
     state::{self, AppState, Screen},

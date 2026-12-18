@@ -1,6 +1,6 @@
 // Описание: Рабочая область Canvas с локальным сохранением и предпросмотром.
-use crate::app::i18n::tr;
 use super::drawing::build_drawing;
+use crate::app::i18n::tr;
 use crate::{
     app::{
         shared::{

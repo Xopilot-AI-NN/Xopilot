@@ -265,6 +265,42 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
 (async () => {
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     await start();
+    if (process.env.XOPILOT_NAVIGATION_UI_ONLY) {
+        await openModelCatalog(); await click("Подключить API");
+        await connectApi(`http://127.0.0.1:${server.address().port}/v1`);
+        await selectCatalogModel("interface-test");
+        await click('Настройки');
+        await click('Персонализация');
+        await click('Язык интерфейса');
+        await click('English');
+        await until("return document.querySelector('#dialog-title').textContent==='Personalization';", 'Не сменился язык окна');
+        await check('Язык модели не меняется вместе с интерфейсом', "return document.querySelector('#language-choice').innerText.includes('Русский') && document.querySelector('#chat-prompt').placeholder==='Write a message…';");
+        await click('Close window');
+        await check('Статистика отображается по-английски', "return !/[А-Яа-яЁё]/.test(document.querySelector('.chat-generation-metrics').textContent);");
+        await stop();
+        await start();
+        await check('Язык сохранился после запуска', "return document.querySelector('.app').lang==='en';");
+        await click('Settings');
+        await click('Personalization');
+        await click('Interface language');
+        await click('Русский');
+        await until("return document.querySelector('.app').lang==='ru';", 'Не восстановился русский язык');
+        await close();
+        await click('Открыть меню');
+        await until("return document.activeElement.classList.contains('drawer');", 'Меню не получило фокус');
+        await evaluate("setTimeout(()=>document.querySelector('.recent-chat').click(),0);return true;");
+        await click('Удалить чат');
+        await click('Отмена');
+        await evaluate("setTimeout(()=>document.querySelector('.recent-chat').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2})),0);return true;");
+        await click('Редактировать чат');
+        await click('Отмена');
+        await click('Открыть меню');
+        await until("return document.activeElement.classList.contains('drawer');", 'Меню не открылось повторно');
+        await evaluate("setTimeout(()=>document.querySelector('.recent-chat').click(),0);return true;");
+        await click('Открыть');
+        await check('Выбор чата закрывает оба меню', "return !document.querySelector('.drawer-layer.open, .floating-menu, .chat-edit-dialog');");
+        return;
+    }
     if (process.env.XOPILOT_REQUEST_UI_ONLY) {
         await openModelCatalog(); await click('Подключить API');
         await connectApi(`http://127.0.0.1:${server.address().port}/manual/v1`, {manual:'interface-test'});

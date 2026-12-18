@@ -155,7 +155,10 @@ pub fn build_action_cards(
 
     let mut overview = Vec::new();
     if total_seconds > 0.05 {
-        overview.push(format!("{total_seconds:.1} {}", tr("с")));
+        overview.push(format!(
+            "{total_seconds:.1} {}",
+            tr("с")
+        ));
     }
     if step_count > 0 {
         overview.push(format!(
@@ -165,7 +168,8 @@ pub fn build_action_cards(
     }
     if let Some(team) = &team {
         overview.push(format!(
-            "специалисты: {}",
+            "{}: {}",
+            tr("специалисты"),
             team.members.len()
         ));
     }
@@ -283,7 +287,7 @@ pub fn build_action_cards(
                                                     summary { class: "work-entry-header",
                                                         span { class: "work-service-title",
                                                             if group.len() == 1 { {tr("Запрос к модели")} }
-                                                            else { "Запросы к модели · {group.len()}" }
+                                                            else { {tr("Запросы к модели")} " · {group.len()}" }
                                                         }
                                                         span { class: "work-caret", icons::build_icon { name: "expand_more" } }
                                                     }
@@ -296,7 +300,7 @@ pub fn build_action_cards(
                                             } else if action.tool == "save_memory" && group.len() > 1 {
                                                 details { class: "work-services work-disclosure",
                                                     summary { class: "work-entry-header",
-                                                        span { class: "work-service-title", "Обновления памяти · {group.len()}" }
+                                                        span { class: "work-service-title", {tr("Обновления памяти")} " · {group.len()}" }
                                                         span { class: "work-caret", icons::build_icon { name: "expand_more" } }
                                                     }
                                                     div { class: "work-reveal",
@@ -341,7 +345,11 @@ fn ReasoningCard(
 ) -> Element {
     let thought_label = if phase == "running" {
         if seconds > 0.05 {
-            format!("{} · {seconds:.1} {}", tr("Думает"), tr("с"))
+            format!(
+                "{} · {seconds:.1} {}",
+                tr("Думает"),
+                tr("с")
+            )
         } else {
             tr("Думает…").to_owned()
         }

@@ -44,8 +44,11 @@ impl Setting {
         }
         let text = normalize_search(&format!(
             "{} {} {} {} {}",
-            self.label, self.description, self.keywords,
-            crate::app::i18n::english(self.label), crate::app::i18n::english(self.description)
+            self.label,
+            self.description,
+            self.keywords,
+            crate::app::i18n::english(self.label),
+            crate::app::i18n::english(self.description)
         ));
         terms.iter().all(|term| text.contains(term))
     }

@@ -338,9 +338,9 @@ pub fn build_message(
                  if let Some(status) = partial {
                      small { class: "notice",
                          if status == services::task_history::RequestStatus::Interrupted {
-                             "Ответ остановлен · неполный ответ"
+                             {tr("Ответ остановлен · неполный ответ")}
                          } else {
-                             "Поток прерван · неполный ответ"
+                             {tr("Поток прерван · неполный ответ")}
                          }
                      }
                  }
@@ -506,7 +506,7 @@ pub fn build_message(
                 if let Some(seconds) = message.elapsed_seconds {
                     span {
                         class: "message-duration",
-                        "Время ответа · {seconds:.1} с"
+                        {tr("Время ответа")} " · {seconds:.1} " {tr("с")}
                     }
                 }
               }

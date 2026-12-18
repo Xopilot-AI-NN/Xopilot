@@ -1,7 +1,7 @@
 // Файл: App/app/chat/chat.rs
 // Описание: Заголовок, лента и ввод собраны в общем окне.
-use crate::app::i18n::tr;
 use super::{composer, messages::message};
+use crate::app::i18n::tr;
 use crate::app::{
     menu::buttons::brand,
     shared::icons,
@@ -107,7 +107,10 @@ pub fn build_chat() -> Element {
             .chats
             .iter()
             .find(|c| Some(c.id) == active)
-            .map(|c| crate::app::i18n::chat_title(&c.title).to_owned())
+            .map(|c| {
+                crate::app::i18n::chat_title(&c.title)
+                    .to_owned()
+            })
             .unwrap_or_else(|| tr("Новый чат").into());
         let workspace = if value.workspace_name.is_empty() {
             tr("Все чаты").to_owned()

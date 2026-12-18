@@ -78,21 +78,29 @@ fn occupancy_label(ratio: f64) -> String {
 }
 
 fn seconds_value(seconds: f64) -> String {
+    let unit = tr("с");
     let text = if seconds >= 10.0 {
-        format!("{seconds:.0} с")
+        format!("{seconds:.0} {unit}")
     } else {
-        format!("{seconds:.1} с")
+        format!("{seconds:.1} {unit}")
     };
-    text.replace('.', ",")
+    if unit == "s" {
+        text
+    } else {
+        text.replace('.', ",")
+    }
 }
 
 fn rate_value(per_second: f64, exact: bool) -> String {
-    let value =
-        format!("{per_second:.1}").replace('.', ",");
+    let unit = tr("ток/с");
+    let mut value = format!("{per_second:.1}");
+    if unit == "ток/с" {
+        value = value.replace('.', ",");
+    }
     if exact {
-        format!("{value} ток/с")
+        format!("{value} {unit}")
     } else {
-        format!("≈{value} ток/с")
+        format!("≈{value} {unit}")
     }
 }
 
@@ -101,37 +109,41 @@ fn request_row_texts(
     metrics: Metrics,
     totals: Totals,
 ) -> Vec<String> {
+    let unit = tr("ток.");
     let mut rows = Vec::new();
     rows.push(format!(
-        "Вход: {} ток.",
+        "{}: {} {unit}",
+        tr("Вход"),
         tokens_value(totals.input, totals.exact_input)
     ));
     let output_known =
         totals.output > 0 || metrics.output.is_some();
     if output_known {
         rows.push(format!(
-            "Ответ: {} ток.",
+            "{}: {} {unit}",
+            tr("Ответ"),
             tokens_value(
                 totals.output,
                 totals.exact_output
             )
         ));
     } else {
-        rows.push("Ответ: нет данных о токенах".into());
+        rows.push(tr("Ответ: нет данных о токенах").into());
     }
     rows.push(format!(
-        "{}: {} ток.",
+        "{}: {} {unit}",
         if output_known {
-            "Всего"
+            tr("Всего")
         } else {
-            "Учтено"
+            tr("Учтено")
         },
         tokens_value(totals.total(), totals.exact())
     ));
 
     if totals.calls > 1 {
         rows.push(format!(
-            "Вызовов модели: {}",
+            "{}: {}",
+            tr("Вызовов модели"),
             totals.calls
         ));
     }
@@ -146,16 +158,17 @@ fn request_row_texts(
         rows.push(format!(
             "{}: {}",
             if matches!(rate, Rate::Provider(_)) {
-                "Скорость генерации"
+                tr("Скорость генерации")
             } else {
-                "Скорость с учётом ожидания"
+                tr("Скорость с учётом ожидания")
             },
             rate_value(per_second, counted)
         ));
     }
     if let Some(input_rate) = metrics.input_rate {
         rows.push(format!(
-            "Скорость обработки входа: {}",
+            "{}: {}",
+            tr("Скорость обработки входа"),
             rate_value(input_rate, true)
         ));
     }
@@ -175,7 +188,11 @@ fn request_row_texts(
         }
     };
     if output_known {
-        rows.push(format!("Точность: {precision}"));
+        rows.push(format!(
+            "{}: {}",
+            tr("Точность"),
+            tr(precision)
+        ));
     }
     rows
 }
@@ -193,35 +210,47 @@ fn session_row_texts(
     session: &SessionUsage,
     models: Option<String>,
 ) -> Vec<String> {
+    let unit = tr("ток.");
     let mut rows = Vec::new();
     rows.push(format!(
-        "Запросов: {} · Вызовов модели: {}",
-        session.requests, session.calls
+        "{}: {} · {}: {}",
+        tr("Запросов"),
+        session.requests,
+        tr("Вызовов модели"),
+        session.calls
     ));
     rows.push(format!(
-        "Вход: {} · Ответ: {} · Всего: {} ток.",
+        "{}: {} · {}: {} · {}: {} {unit}",
+        tr("Вход"),
         tokens_value(session.input, session.exact),
+        tr("Ответ"),
         tokens_value(session.output, session.exact),
+        tr("Всего"),
         tokens_value(session.total(), session.exact)
     ));
     if session.seconds > 0.0 {
         rows.push(format!(
-            "Время вызовов модели: {}",
+            "{}: {}",
+            tr("Время вызовов модели"),
             seconds_value(session.seconds)
         ));
     }
     if let Some(average) = session.average_rate() {
         rows.push(format!(
-            "В среднем за время вызовов: {}",
+            "{}: {}",
+            tr("В среднем за время вызовов"),
             rate_value(average, session.exact)
         ));
     }
     if let Some(models) = models {
-        rows.push(format!("По моделям: {models}"));
+        rows.push(format!(
+            "{}: {models}",
+            tr("По моделям")
+        ));
     }
     if !session.exact {
         rows.push(
-            "Точность: часть значений — оценка по объёму текста, не токенизатор"
+            tr("Точность: часть значений — оценка по объёму текста, не токенизатор")
                 .into(),
         );
     }
@@ -238,13 +267,17 @@ fn session_model_line(
         .iter()
         .take(4)
         .map(|(model, tokens)| {
-            format!("{model} — {tokens} ток.")
+            format!("{model} — {tokens} {}", tr("ток."))
         })
         .collect();
     let rest = models.len().saturating_sub(4);
     (!shown.is_empty()).then(|| {
         if rest > 0 {
-            format!("{} и ещё {rest}", shown.join(", "))
+            format!(
+                "{} {} {rest}",
+                shown.join(", "),
+                tr("и ещё")
+            )
         } else {
             shown.join(", ")
         }
@@ -432,10 +465,15 @@ pub(in crate::app::chat) fn ChatMetrics() -> Element {
     };
     let compact_limit = |count| {
         let compact = compact_limit(count);
-        if let Some((number, suffix)) = compact.split_once(' ')
+        if let Some((number, suffix)) =
+            compact.split_once(' ')
             && crate::app::i18n::code() == "en"
         {
-            format!("{}{}", number.replace(',', "."), tr(suffix))
+            format!(
+                "{}{}",
+                number.replace(',', "."),
+                tr(suffix)
+            )
         } else {
             compact
         }
@@ -456,7 +494,10 @@ pub(in crate::app::chat) fn ChatMetrics() -> Element {
                 compact_limit(max)
             )
         } else {
-            format!("{draft_part} + {session_part} {}", tr("ток."))
+            format!(
+                "{draft_part} + {session_part} {}",
+                tr("ток.")
+            )
         }
     } else if let Some(max) = limit {
         format!("{compact_used} / {}", compact_limit(max))
@@ -484,11 +525,15 @@ pub(in crate::app::chat) fn ChatMetrics() -> Element {
     let session_models =
         session.as_ref().and_then(session_model_line);
     let chat = app.active;
+    let monitor = tr("Мониторинг токенов");
+    let unit = tr("ток.");
+    let label = tr(label);
+    let limit_title = tr(limit_title);
     rsx! {
         details { key: "{chat:?}", class: "chat-generation-metrics themed-disclosure",
             summary {
-                title: "Мониторинг токенов · {label}",
-                "aria-label": "Мониторинг токенов: {label} · {context_label}",
+                title: "{monitor} · {label}",
+                "aria-label": "{monitor}: {label} · {context_label}",
                 span { class: "chat-metric-caption", {tr("Токены")} }
                 span { class: "chat-metric-count", "{context_label}" }
                 if let Some(occupied) = occupied.as_ref() {
@@ -498,41 +543,41 @@ pub(in crate::app::chat) fn ChatMetrics() -> Element {
             div { class: "chat-metric-detail",
                 section { class: "chat-metric-section", "aria-label": tr("Контекст модели"),
                     strong { {tr("Контекст модели")} }
-                    p { "{label}: {room_count(used, exact)} ток." }
+                    p { "{label}: {room_count(used, exact)} {unit}" }
                     if let Some(max) = limit {
                         p { class: "chat-metric-limit",
-                            span { "{limit_title}: {grouped_tokens(max)} ток." }
+                            span { "{limit_title}: {grouped_tokens(max)} {unit}" }
                             if let Some(occupied) = occupied.as_ref() { span { "{occupied}" } }
                         }
                         if let Some(ratio) = occupancy {
                             progress::build_progress_bar { value: Some(ratio), label: tr("Использование лимита") }
-                            if used > max { p { "Сверх лимита: {room_count(used - max, exact)} ток." } }
+                            if used > max { p { {tr("Сверх лимита")} ": {room_count(used - max, exact)} {unit}" } }
                         }
                     } else {
-                        p { "Лимит контекста неизвестен." }
+                        p { {tr("Лимит контекста неизвестен.")} }
                     }
                     if let Some(reserve) = reserve {
-                        p { "До {grouped_tokens(reserve)} ток. под ответ (лимит клиента)." }
+                        p { {tr("До")} " {grouped_tokens(reserve)} " {tr("ток. под ответ (лимит клиента).")} }
                         if let Some(max) = limit {
-                            p { "На вход при максимальном ответе: до {grouped_tokens(max.saturating_sub(reserve))} ток." }
+                            p { {tr("На вход при максимальном ответе: до")} " {grouped_tokens(max.saturating_sub(reserve))} {unit}" }
                         }
                     } else {
-                        p { "Клиент не задаёт резерв под ответ; его ограничивает сервер." }
+                        p { {tr("Клиент не задаёт резерв под ответ; его ограничивает сервер.")} }
                     }
                     if let Some(room) = room {
-                        p { "{room.label}: {room_count(room.tokens, exact)} ток." }
+                        p { {tr(room.label)} ": {room_count(room.tokens, exact)} {unit}" }
                     }
-                    p { class: "chat-metric-note", "{description}" }
-                    if limit.is_some() { p { class: "chat-metric-note", "Источник лимита: {limit_source}." } }
+                    p { class: "chat-metric-note", {tr(description)} }
+                    if limit.is_some() { p { class: "chat-metric-note", {tr("Источник лимита")} ": " {tr(limit_source)} "." } }
                 }
                 section { class: "chat-metric-section", "aria-label": tr("Последний запрос"),
                     strong { {tr("Последний запрос")} }
                     if let Some(last) = last {
-                        p { "Время запроса: {seconds_value(last.elapsed.as_secs_f64())}" }
+                        p { {tr("Время запроса")} ": {seconds_value(last.elapsed.as_secs_f64())}" }
                         {paragraph_rows(request_row_texts(last.metrics, last.totals))}
-                        if last.totals.calls > 1 { p { class: "chat-metric-note", "Токены суммируются по всем вызовам, включая подготовку дополнительных реплик." } }
+                        if last.totals.calls > 1 { p { class: "chat-metric-note", {tr("Токены суммируются по всем вызовам, включая подготовку дополнительных реплик.")} } }
                     } else {
-                        p { "Пока нет данных о завершённом запросе." }
+                        p { {tr("Пока нет данных о завершённом запросе.")} }
                     }
                 }
                 section { class: "chat-metric-section", "aria-label": tr("Сессия чата"),
@@ -542,7 +587,7 @@ pub(in crate::app::chat) fn ChatMetrics() -> Element {
                             session, session_models,
                         ))}
                     } else {
-                        p { "Пока нет завершённых запросов в этом чате." }
+                        p { {tr("Пока нет завершённых запросов в этом чате.")} }
                     }
                 }
             }

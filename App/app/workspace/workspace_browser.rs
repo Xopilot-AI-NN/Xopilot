@@ -1,6 +1,6 @@
 // Описание: Каталог проектов, обзор выбранного проекта и локальные инструменты.
-use crate::app::i18n::tr;
 use super::project_editor;
+use crate::app::i18n::tr;
 use crate::{
     app::{
         shared::icons,

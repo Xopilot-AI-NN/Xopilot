@@ -1,6 +1,6 @@
 // Описание: Предпросмотр документа и управление внешним редактором.
-use crate::app::i18n::tr;
 use super::bench::Bench;
+use crate::app::i18n::tr;
 use crate::services::{
     external_editor::{self, Editor},
     runtime::{background, blocking},

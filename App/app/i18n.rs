@@ -49,11 +49,151 @@ pub fn message_count(
 }
 
 pub fn tr(label: &str) -> &str {
-    if ENGLISH() { english(label) } else { label }
+    if dioxus::core::Runtime::try_current().is_some()
+        && ENGLISH()
+    {
+        english(label)
+    } else {
+        label
+    }
 }
 
 pub fn english(label: &str) -> &str {
     match label {
+        "ток/с" => "tokens/s",
+        "специалисты" => "specialists",
+        "Обновления памяти" => {
+            "Memory updates"
+        }
+        "Запросы к модели" => {
+            "Model requests"
+        }
+        "Скопировано" => "Copied",
+        "Поток прерван · неполный ответ" => {
+            "Stream interrupted · incomplete reply"
+        }
+        "Ответ остановлен · неполный ответ" => {
+            "Stopped · incomplete reply"
+        }
+        "Время ответа" => "Response time",
+        "Ответ: нет данных о токенах" => {
+            "Output: token count unavailable"
+        }
+        "Пока нет завершённых запросов в этом чате." => {
+            "No completed requests in this chat yet."
+        }
+        "Пока нет данных о завершённом запросе." => {
+            "No completed request data yet."
+        }
+        "Токены суммируются по всем вызовам, включая подготовку дополнительных реплик." => {
+            "Token counts include all calls, including follow-up preparation."
+        }
+        "Время запроса" => "Request time",
+        "Источник лимита" => "Limit source",
+        "Клиент не задаёт резерв под ответ; его ограничивает сервер." => {
+            "The server sets the reply limit. The client reserves no tokens."
+        }
+        "На вход при максимальном ответе: до" => {
+            "Input with maximum reply length: up to"
+        }
+        "ток. под ответ (лимит клиента)." => {
+            "tokens reserved for the reply (client limit)."
+        }
+        "До" => "Up to",
+        "Лимит контекста неизвестен." => {
+            "Context limit unknown."
+        }
+        "Сверх лимита" => "Over limit",
+        "Мониторинг токенов" => {
+            "Token usage"
+        }
+        "Окно модели по данным API" => {
+            "Context window reported by the API"
+        }
+        "Лимит входа модели" => {
+            "Model input limit"
+        }
+        "Лимит сервера" => "Server limit",
+        "Лимит контекста" => "Context limit",
+        "Лимит входа (полное окно неизвестно)" => {
+            "Input limit (full context unknown)"
+        }
+        "Данные последнего ответа API" => {
+            "Last API response"
+        }
+        "Настройка LiteRT" => "LiteRT settings",
+        "Оценка текста до подготовки запроса: без вложений, инструкций и сжатия истории." => {
+            "Estimated text before attachments, instructions and history compression."
+        }
+        "Чат и черновик" => "Chat and draft",
+        "Оценка текста на входе модели, без медиатокенов." => {
+            "Estimated input text, excluding media tokens."
+        }
+        "Снимок LiteRT после последнего вызова; ответ уже входит в это число." => {
+            "LiteRT usage after the last call, including the reply."
+        }
+        "Занято после ответа" => {
+            "Used after reply"
+        }
+        "Провайдер сообщил объём отправленного контекста, без ответа." => {
+            "Context size reported by the provider, excluding the reply."
+        }
+        "Последний измеренный объём контекста от провайдера плюс оценка черновика." => {
+            "Last context size reported by the provider plus the estimated draft size."
+        }
+        "Вход для основного ответа" => {
+            "Input for the main reply"
+        }
+        "Сессия и черновик" => {
+            "Session and draft"
+        }
+        "Свободно до ответа" => {
+            "Available before reply"
+        }
+        "Остаток входа после резерва" => {
+            "Remaining input after reservation"
+        }
+        "Свободно после ответа" => {
+            "Available after reply"
+        }
+        "Остаток входа" => "Remaining input",
+        "и ещё" => "and more:",
+        "Точность: часть значений — оценка по объёму текста, не токенизатор" => {
+            "Accuracy: some values are estimated from text length"
+        }
+        "По моделям" => "By model",
+        "В среднем за время вызовов" => {
+            "Average over all calls"
+        }
+        "Время вызовов модели" => {
+            "Model runtime"
+        }
+        "Запросов" => "Requests",
+        "Точность" => "Accuracy",
+        "оценки по объёму текста, не токенизатор" => {
+            "estimates based on text length"
+        }
+        "ответ — оценка по объёму текста (не токенизатор)" => {
+            "output estimated from text length"
+        }
+        "вход — оценка по объёму текста (не токенизатор)" => {
+            "input estimated from text length"
+        }
+        "точный подсчёт" => "exact count",
+        "Скорость обработки входа" => {
+            "Input processing speed"
+        }
+        "Скорость с учётом ожидания" => {
+            "Speed including wait time"
+        }
+        "Скорость генерации" => {
+            "Generation speed"
+        }
+        "Вызовов модели" => "Model calls",
+        "Учтено" => "Counted",
+        "Всего" => "Total",
+        "Ответ" => "Output",
+        "Вход" => "Input",
         "тыс." => "K",
         "млн" => "M",
         "млрд" => "B",
@@ -65,7 +205,9 @@ pub fn english(label: &str) -> &str {
         "шагов" => "steps",
         "шага" => "steps",
         "шаг" => "step",
-        "Например: отвечай по-русски и начинай с краткого вывода." => "For example, reply in English and start with a short summary.",
+        "Например: отвечай по-русски и начинай с краткого вывода." => {
+            "For example, reply in English and start with a short summary."
+        }
         "Главное меню" => "Main menu",
         "Меню" => "Menu",
         "Открыть меню" => "Open menu",

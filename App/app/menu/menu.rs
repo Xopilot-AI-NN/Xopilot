@@ -319,7 +319,10 @@ pub fn build_menu_overlay() -> Element {
 }
 
 #[component]
-fn ChatActions(id: i64, mut selected: Signal<Option<i64>>) -> Element {
+fn ChatActions(
+    id: i64,
+    mut selected: Signal<Option<i64>>,
+) -> Element {
     let mut state = use_context::<Signal<AppState>>();
     let mut confirm = use_signal(|| false);
     let locked = use_memo(move || {
@@ -389,7 +392,9 @@ fn ChatActions(id: i64, mut selected: Signal<Option<i64>>) -> Element {
 }
 
 #[component]
-fn DrawerHistory(mut selected: Signal<Option<i64>>) -> Element {
+fn DrawerHistory(
+    mut selected: Signal<Option<i64>>,
+) -> Element {
     let state = use_context::<Signal<AppState>>();
     let mut query = use_signal(String::new);
     let rows = use_memo(move || {

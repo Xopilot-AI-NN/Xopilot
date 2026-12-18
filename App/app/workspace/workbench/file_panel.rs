@@ -1,10 +1,10 @@
 // Описание: Дерево файлов проекта, поиск, создание, переименование и удаление.
-use crate::app::i18n::tr;
 use super::bench::Bench;
 use super::layout_queue::{
     FILE_LIMIT, FILES_WIDTH, RECENT_LIMIT,
 };
 use super::panels::WidthControl;
+use crate::app::i18n::tr;
 use crate::{
     app::state::WorkspaceWrite,
     services::{runtime::blocking, workspace_document},

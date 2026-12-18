@@ -1,12 +1,12 @@
 // Файл: App/app/main.rs
 // Разработчик: DenBroLiik
 // Описание: Окно собирается из меню, чата, строки ввода и страниц настроек.
-use crate::app::i18n::tr;
 use super::{
     chat, menu,
     state::{self, AppState},
     theme::palette,
 };
+use crate::app::i18n::tr;
 use crate::{
     app::{dialogs, shared::icons},
     services,
@@ -415,7 +415,7 @@ pub fn build_window() -> Element {
                         class: "snackbar",
                         role: "status",
                         span {
-                            "{notice}"
+                            {tr(&notice)}
                         }
                         button {
                             class: "plain-icon",

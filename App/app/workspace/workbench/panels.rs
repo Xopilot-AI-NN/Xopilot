@@ -1,11 +1,11 @@
 // Описание: Корневая рамка проекта, управление шириной панелей и координация интерфейса.
-use crate::app::i18n::tr;
 use super::bench::{Bench, Buffer, Pane};
 use super::editor_panel::EditorPanel;
 use super::file_panel::FilePanel;
 use super::layout_queue::TAB_LIMIT;
 use super::preview::ExternalEditorControls;
 use super::preview::WorkspacePreview;
+use crate::app::i18n::tr;
 use crate::{
     app::state::AppState,
     services::{
