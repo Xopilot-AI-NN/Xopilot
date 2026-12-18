@@ -1,3 +1,4 @@
+use crate::app::i18n::tr;
 // Статус активного запроса отображается под карточкой хода работы.
 use crate::app::state::AppState;
 use dioxus::prelude::*;
@@ -49,7 +50,7 @@ pub fn build_task_messages(
                 class: "agent-inline-label",
                 role: "status",
                 "data-working": !paused,
-                "{status}"
+                {tr(status)}
             }
         }
     }

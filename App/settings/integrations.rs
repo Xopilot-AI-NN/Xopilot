@@ -1,3 +1,4 @@
+use crate::app::i18n::tr;
 use crate::{
     app::{
         shared::icons,
@@ -127,7 +128,7 @@ pub(super) fn Integrations() -> Element {
                 }
             } else if hidden.finished() {
                 p { class: "notice", role: "alert", "Не удалось открыть настройки интеграций." }
-                button { class: "button", onclick: move |_| hidden.restart(), "Повторить" }
+                button { class: "button", onclick: move |_| hidden.restart(), {tr("Повторить")} }
             } else {
                 p { class: "notice", role: "status", "Загружаем интеграции…" }
             }
@@ -206,7 +207,7 @@ fn PartnerCard(
         Some(Err(_)) => rsx! {
             section { class: "integration-card integration-compact",
                 p { role: "alert", "Не удалось открыть подключение {partner.name}" }
-                button { class: "button", onclick: move |_| connection.restart(), "Повторить" }
+                button { class: "button", onclick: move |_| connection.restart(), {tr("Повторить")} }
             }
         },
         None => {
@@ -298,7 +299,7 @@ fn ConnectedPartner(
                 div { class: "integration-confirm",
                     p { "Ключ {partner.name} будет удалён. Модели станут недоступны, история чатов сохранится." }
                     div { class: "integration-actions",
-                        button { class: "button", onclick: move |_| confirm.set(false), "Отмена" }
+                        button { class: "button", onclick: move |_| confirm.set(false), {tr("Отмена")} }
                         button { class: "button danger", disabled: locked,
                             onclick: move |_| {
                                 if app.peek().any_busy() || app.peek().live_active { return; }

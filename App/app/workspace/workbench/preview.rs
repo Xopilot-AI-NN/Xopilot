@@ -1,4 +1,5 @@
 // Описание: Предпросмотр документа и управление внешним редактором.
+use crate::app::i18n::tr;
 use super::bench::Bench;
 use crate::services::{
     external_editor::{self, Editor},
@@ -141,7 +142,7 @@ pub(super) fn ExternalEditorControls(
     let editor_disabled = editor_reason.is_some();
     rsx! {
         details { class: "workbench-external",
-            summary { "Внешний редактор" }
+            summary { {tr("Внешний редактор")} }
             if let Some(reason) = editor_reason {
                 p { class: "workbench-hint", role: "status", "{reason}" }
             }

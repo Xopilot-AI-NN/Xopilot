@@ -1,4 +1,5 @@
 // Описание: Единый каталог сохранённых API и моделей LiteRT-LM.
+use crate::app::i18n::tr;
 use crate::{
     app::{
         models::model_download::{
@@ -494,7 +495,7 @@ pub fn build_model_catalog() -> Element {
                 div { class: "outlined-search model-library-search",
                     icons::build_icon { name: "search" }
                     input {
-                        id: "model-search", "aria-label": "Поиск моделей", placeholder: "Поиск моделей",
+                        id: "model-search", "aria-label": tr("Поиск моделей"), placeholder: tr("Поиск моделей"),
                         value: "{query}",
                         oninput: move |event| query.set(event.value()),
                         onkeydown: move |event| {
@@ -505,54 +506,54 @@ pub fn build_model_catalog() -> Element {
                     }
                 }
                 build_select {
-                    id: "model-sort", label: "Сортировка моделей", value: sorting.read().clone(),
-                    options: vec![("ready".into(), "Готовые сначала".into()), ("name".into(), "По названию".into()), ("size".into(), "По размеру".into())],
+                    id: "model-sort", label: tr("Сортировка моделей"), value: sorting.read().clone(),
+                    options: vec![("ready".into(), tr("Готовые сначала").into()), ("name".into(), tr("По названию").into()), ("size".into(), tr("По размеру").into())],
                     onchange: move |value| sorting.set(value),
                 }
             }
-            div { class: "model-library-filters", role: "group", "aria-label": "Категории моделей",
+            div { class: "model-library-filters", role: "group", "aria-label": tr("Категории моделей"),
                 for (choice, label) in [(Filter::All, "Все"), (Filter::Ready, "Готовые"), (Filter::Local, "Локальные"), (Filter::Api, "API")] {
-                    button { class: "button model-filter", "aria-pressed": selected_filter == choice, onclick: move |_| filter.set(choice), "{label}" }
+                    button { class: "button model-filter", "aria-pressed": selected_filter == choice, onclick: move |_| filter.set(choice), {tr(label)} }
                 }
             }
             div { class: "model-library-actions",
                 super::import::build_model_import {}
                 button { class: "button model-api-row", disabled: locked, onclick: move |_| state::navigate(state, Screen::Api),
-                    CloudIcon {} "Подключить API"
+                    CloudIcon {} {tr("Подключить API")}
                 }
                 if provider_options.len() > 1 && selected_filter != Filter::Local {
                     build_select {
-                        id: "model-provider", label: "Провайдер модели", value: active_provider.clone(),
+                        id: "model-provider", label: tr("Провайдер модели"), value: active_provider.clone(),
                         options: provider_options,
                         onchange: move |value| provider_filter.set(value),
                     }
                     button { class: "button", disabled: locked, onclick: refresh_catalogs,
                         icons::build_icon { name: "refresh" }
-                        "Обновить каталог"
+                        {tr("Обновить каталог")}
                     }
                     button { class: "button model-filter", "aria-pressed": include_hidden,
-                        onclick: move |_| show_hidden.toggle(), "Показывать скрытые"
+                        onclick: move |_| show_hidden.toggle(), {tr("Показывать скрытые")}
                     }
                 }
             }
             if matches!(remote.as_ref(), Some(Err(_))) {
                 div { class: "model-library-empty", role: "status",
-                    p { "Не удалось загрузить сохранённые API-модели." }
-                    button { class: "button", onclick: move |_| api.restart(), "Повторить" }
+                    p { {tr("Не удалось загрузить сохранённые API-модели.")} }
+                    button { class: "button", onclick: move |_| api.restart(), {tr("Повторить")} }
                 }
             }
-            div { class: "model-library-list", "aria-label": "Список моделей",
+            div { class: "model-library-list", "aria-label": tr("Список моделей"),
                 if count == 0 {
                     p { class: "model-library-empty", role: "status",
-                        if remote.is_none() && selected_filter != Filter::Local { "Загружаем каталог…" }
-                        else if !terms.is_empty() { "Модели не найдены. Попробуйте другое название." }
-                        else if selected_filter == Filter::Api { "Нет сохранённых API-моделей." }
-                        else { "Здесь появятся готовые модели после импорта, загрузки или подключения API." }
+                        if remote.is_none() && selected_filter != Filter::Local { {tr("Загружаем каталог…")} }
+                        else if !terms.is_empty() { {tr("Модели не найдены. Попробуйте другое название.")} }
+                        else if selected_filter == Filter::Api { {tr("Нет сохранённых API-моделей.")} }
+                        else { {tr("Здесь появятся готовые модели после импорта, загрузки или подключения API.")} }
                     }
                 }
                 if managed_count > 0 {
                     VirtualModels { key: "{q}:{active_provider}:{include_hidden}:{sort}:{selected_filter as usize}",
-                        label: "Модели подключённых провайдеров",
+                        label: tr("Модели подключённых провайдеров"),
                         len: tree_len,
                         model_count: Some(managed_count),
                         row_px: 72,
@@ -580,7 +581,7 @@ pub fn build_model_catalog() -> Element {
                                         }
                                         strong { class: "model-folder-title", title: "{label}", "{label}" }
                                         if *has_selected {
-                                            span { class: "model-folder-active", "Активна" }
+                                            span { class: "model-folder-active", {tr("Активна")} }
                                         }
                                         span { class: "model-folder-count", "{count}" }
                                     }
@@ -630,12 +631,12 @@ pub fn build_model_catalog() -> Element {
             }
             div { class: "model-catalog-footer",
                 p { class: "notice", "Текстовые модели и модели генерации изображений (gpt-image, imagen, flux, dall-e и др.) подключаются в общем разделе «Подключение API» и определяются автоматически." }
-                p { class: "notice", "Загрузка моделей продолжается после закрытия окна." }
+                p { class: "notice", {tr("Загрузка моделей продолжается после закрытия окна.")} }
                 button { class: "text-button", disabled: locked,
                     onclick: move |_| {
                         spawn(async move { state::report(state, services::runtime::blocking(services::litert::unload).await); });
                     },
-                    "Освободить память"
+                    {tr("Освободить память")}
                 }
             }
             if !services::litert::available() {
@@ -708,11 +709,11 @@ fn CatalogModelRow(
                                 on_select.call(selection_id.clone());
                             }
                         },
-                        if model.selected { "Выбрана" } else if needs_trust { "Настроить" } else { "Выбрать" }
+                        if model.selected { {tr("Выбрана")} } else if needs_trust { {tr("Настроить")} } else { {tr("Выбрать")} }
                     }
                     button { class: "plain-icon model-remove-api", disabled: locked,
-                        title: if hidden { "Показать модель" } else { "Скрыть модель" },
-                        "aria-label": if hidden { "Показать модель" } else { "Скрыть модель" },
+                        title: if hidden { tr("Показать модель") } else { tr("Скрыть модель") },
+                        "aria-label": if hidden { tr("Показать модель") } else { tr("Скрыть модель") },
                         onclick: move |_| on_hide.call((model.id.clone(), !hidden)),
                         icons::build_icon { name: if hidden { "visibility" } else { "visibility_off" } }
                     }
@@ -783,7 +784,7 @@ fn SavedModelRow(
                 span { class: "catalog-copy",
                     strong { "{model.model}" }
                     small { "{provider} · API" }
-                    if needs_trust { small { "Требуется доверие к HTTP" } }
+                    if needs_trust { small { {tr("Требуется доверие к HTTP")} } }
                     small { "{input}" }
                     small { "{output}" }
                 }
@@ -796,12 +797,12 @@ fn SavedModelRow(
                                 else { on_select.call(id.clone()); }
                             }
                         },
-                        if needs_trust { "Настроить доверие" } else if model.selected { "Выбрана" } else { "Выбрать" }
+                        if needs_trust { "Настроить доверие" } else if model.selected { {tr("Выбрана")} } else { {tr("Выбрать")} }
                     }
                     button {
                         class: "plain-icon model-remove-api", disabled: locked,
-                        title: if hidden { "Показать модель" } else { "Скрыть модель" },
-                        "aria-label": if hidden { "Показать модель" } else { "Скрыть модель" },
+                        title: if hidden { tr("Показать модель") } else { tr("Скрыть модель") },
+                        "aria-label": if hidden { tr("Показать модель") } else { tr("Скрыть модель") },
                         onclick: move |_| on_hide.call((hide_id.clone(), !hidden)),
                         icons::build_icon { name: if hidden { "visibility" } else { "visibility_off" } }
                     }
@@ -869,7 +870,7 @@ fn SavedModelRow(
                             input { r#type: "checkbox", checked: config.http_private, disabled: locked,
                                 onchange: move |event| { if let Some(config) = edit.write().as_mut() { config.http_private = event.checked(); } }
                             }
-                            "Доверять HTTP в частной сети"
+                            {tr("Доверять HTTP в частной сети")}
                         }
                         p { class: "notice", "Сообщения и ключ передаются без шифрования. Включайте только для своего сервера в доверенной сети." }
                     }
@@ -889,7 +890,7 @@ fn SavedModelRow(
                     }
                     div { class: "row",
                         button { class: "button primary", r#type: "submit", disabled: locked, "Сохранить изменения" }
-                        button { class: "button", r#type: "button", disabled: locked, onclick: move |_| edit.set(None), "Отмена" }
+                        button { class: "button", r#type: "button", disabled: locked, onclick: move |_| edit.set(None), {tr("Отмена")} }
                     }
                 }
             }
@@ -897,7 +898,7 @@ fn SavedModelRow(
                 div { class: "model-library-confirm", role: "alert",
                     p { "Удалить API-подключение и его сохранённый ключ? Чаты сохранятся." }
                     div { class: "row",
-                        button { class: "button", onclick: move |_| deleting.set(false), "Отмена" }
+                        button { class: "button", onclick: move |_| deleting.set(false), {tr("Отмена")} }
                         button { class: "button danger", disabled: locked || model.selected,
                             onclick: move |_| { deleting.set(false); on_remove.call(model.id.clone()); },
                             "Удалить подключение"

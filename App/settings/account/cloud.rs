@@ -1,4 +1,5 @@
 // Описание: Google и почта используют серверный контракт; локальные профили находятся отдельно.
+use crate::app::i18n::tr;
 use crate::{
     app::state::{self, AppState},
     services::{self, cloud_account as cloud},
@@ -322,7 +323,7 @@ pub fn build_cloud_card(
                                     password.set(String::new());
                                     repeat.set(String::new());
                                 },
-                                "Отмена"
+                                {tr("Отмена")}
                             }
                         }
                     }

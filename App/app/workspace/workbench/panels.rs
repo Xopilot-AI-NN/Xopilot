@@ -1,4 +1,5 @@
 // Описание: Корневая рамка проекта, управление шириной панелей и координация интерфейса.
+use crate::app::i18n::tr;
 use super::bench::{Bench, Buffer, Pane};
 use super::editor_panel::EditorPanel;
 use super::file_panel::FilePanel;
@@ -207,7 +208,7 @@ pub(super) fn WorkspacePanels(
                             if retry.layout_error.peek().is_some() {
                                 retry.load_layout();
                             }
-                        }, "Повторить" }
+                        }, {tr("Повторить")} }
                 } else if let Some(error) = persist_error.as_ref() {
                     span { role: "alert", "{error}" }
                 } else if current_layout.is_none() {

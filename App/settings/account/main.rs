@@ -1,3 +1,4 @@
+use crate::app::i18n::tr;
 // Описание: Профиль и вход собраны в одну страницу, по прежней архитектуре account/.
 use crate::{
     app::{
@@ -125,13 +126,13 @@ pub fn build_account_page() -> Element {
                         h2 {
                             id: "profile-local-title",
                             class: "profile-section-label",
-                            "Локальный профиль"
+                            {tr("Локальный профиль")}
                         }
 
                         if *editing.read() {
                             input {
                                 class: "profile-name-input",
-                                "aria-label": "Имя пользователя",
+                                "aria-label": tr("Имя пользователя"),
                                 "aria-invalid": (!name_error.read().is_empty()).to_string(),
                                 "aria-describedby": if name_error.read().is_empty() { None } else { Some("profile-name-error") },
                                 value: "{draft}",
@@ -171,7 +172,7 @@ pub fn build_account_page() -> Element {
                         } else {
                             button {
                                 class: "profile-name",
-                                title: "Изменить имя",
+                                title: tr("Изменить имя"),
                                 onclick: move |_| {
                                     draft.set(name.peek().clone());
                                     editing.set(true);
@@ -187,7 +188,7 @@ pub fn build_account_page() -> Element {
 
                         span {
                             class: "profile-device-badge",
-                            "На этом устройстве"
+                            {tr("На этом устройстве")}
                         }
                     }
                 }
@@ -204,7 +205,7 @@ pub fn build_account_page() -> Element {
                 h2 {
                     id: "profile-usage-title",
                     class: "profile-section-label",
-                    "Локальная статистика"
+                    {tr("Локальная статистика")}
                 }
                 div {
                     class: "profile-statistics",
@@ -221,7 +222,7 @@ pub fn build_account_page() -> Element {
                     div {
                         class: "profile-stat",
                         strong { "{mib} МиБ" }
-                        span { "данных" }
+                        span { {tr("данных")} }
                     }
                 }
             }

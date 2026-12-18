@@ -1,0 +1,869 @@
+use super::state::{self, AppState};
+use dioxus::prelude::*;
+
+static ENGLISH: GlobalSignal<bool> =
+    Signal::global(|| false);
+
+pub fn set_english(enabled: bool) {
+    *ENGLISH.write() = enabled;
+}
+
+pub fn code() -> &'static str {
+    if ENGLISH() { "en" } else { "ru" }
+}
+
+pub async fn save(
+    state: Signal<AppState>,
+    code: String,
+) -> anyhow::Result<()> {
+    let enabled = code == "en";
+    let store = state::store(state)?;
+    crate::services::runtime::blocking(move || {
+        store.with(|db| {
+            db.set_setting("ui_language", &code)?;
+            Ok(())
+        })
+    })
+    .await?;
+    set_english(enabled);
+    Ok(())
+}
+
+// Only translate interface labels. Chat text and user-defined names stay verbatim.
+pub fn chat_title(title: &str) -> &str {
+    if title == "Новый чат" {
+        tr(title)
+    } else {
+        title
+    }
+}
+
+pub fn message_count(
+    count: impl std::fmt::Display,
+) -> String {
+    if ENGLISH() {
+        format!("Standard chat · Messages: {count}")
+    } else {
+        format!("Обычный чат · сообщений: {count}")
+    }
+}
+
+pub fn tr(label: &str) -> &str {
+    if ENGLISH() { english(label) } else { label }
+}
+
+pub fn english(label: &str) -> &str {
+    match label {
+        "тыс." => "K",
+        "млн" => "M",
+        "млрд" => "B",
+        "ток." => "tokens",
+        "Мышление" => "Thinking",
+        "Думал" => "Thought for",
+        "Думает" => "Thinking",
+        "с" => "s",
+        "шагов" => "steps",
+        "шага" => "steps",
+        "шаг" => "step",
+        "Например: отвечай по-русски и начинай с краткого вывода." => "For example, reply in English and start with a short summary.",
+        "Главное меню" => "Main menu",
+        "Меню" => "Menu",
+        "Открыть меню" => "Open menu",
+        "Закрыть меню" => "Close menu",
+        "Навигация и ваши чаты" => {
+            "Navigation and chats"
+        }
+        "Новый чат" => "New chat",
+        "Рабочие пространства" => {
+            "Workspaces"
+        }
+        "Чаты" => "Chats",
+        "Материалы" => "Materials",
+        "Защищённые чаты" => {
+            "Protected chats"
+        }
+        "Настройки" => "Settings",
+        "Аккаунт" => "Account",
+        "Ваши чаты" => "Your chats",
+        "Все чаты" => "All chats",
+        "Найти чат" => "Find a chat",
+        "Поиск по чатам" => "Search chats",
+        "Обычный чат" => "Standard chat",
+        "Сообщения" => "Messages",
+        "Редактировать чат" => "Edit chat",
+        "Перенести в проект" => {
+            "Move to project"
+        }
+        "Панель проекта" => "Project panel",
+        "Поиск в чате" => "Search chat",
+        "Действия чата" => "Chat actions",
+        "Действия" => "Actions",
+        "В этом чате" => "In this chat",
+        "Редактировать и перенести чат" => {
+            "Edit or move chat"
+        }
+        "Закладки" => "Bookmarks",
+        "К последним сообщениям" => {
+            "Jump to latest"
+        }
+        "Экспортировать чат" => {
+            "Export chat"
+        }
+        "Инструменты" => "Tools",
+        "Шаблоны запросов" => {
+            "Prompt templates"
+        }
+        "Удалить чат" => "Delete chat",
+        "Удалить чат?" => "Delete chat?",
+        "Чат и его сообщения будут удалены. Остальные чаты сохранятся." => {
+            "This chat and its messages will be deleted. Other chats will be kept."
+        }
+        "Поиск по сообщениям" => {
+            "Search messages"
+        }
+        "Поиск в закладках" => {
+            "Search bookmarks"
+        }
+        "Закрыть поиск" => "Close search",
+        "Закладок пока нет" => {
+            "No bookmarks yet"
+        }
+        "Ничего не найдено" => "No results",
+        "Добавьте сообщение в закладки через его меню." => {
+            "Use a message’s menu to bookmark it."
+        }
+        "Попробуйте другой запрос." => {
+            "Try a different search."
+        }
+        "С чего начнём?" => {
+            "Where shall we start?"
+        }
+        "Напишите вопрос, прикрепите файл или начните голосовой разговор." => {
+            "Ask a question, attach a file or start a voice conversation."
+        }
+        "Уточнение обработано" => {
+            "Follow-up processed"
+        }
+        "Готовятся дополнительные реплики…" => {
+            "Preparing follow-ups…"
+        }
+        "Вниз" => "Down",
+        "Отмена" => "Cancel",
+        "Удалить" => "Delete",
+        "Да" => "Yes",
+        "Остановить задачу" => "Stop task",
+        "Отклонить" => "Decline",
+        "Разрешить действие" => {
+            "Allow action"
+        }
+        "Название чата" => "Chat title",
+        "Расположение / Перенести в" => {
+            "Location / Move to"
+        }
+        "Название нового пространства" => {
+            "New workspace name"
+        }
+        "Обычные чаты (без проекта)" => {
+            "Standard chats (no project)"
+        }
+        "Создать новое пространство…" => {
+            "Create workspace…"
+        }
+        "Сохранить" => "Save",
+        "Сохранение…" => "Saving…",
+        "В работе" => "In progress",
+        "Новый ответ" => "New reply",
+        "Выбор модели" => "Choose model",
+        "Модель не выбрана" => {
+            "No model selected"
+        }
+        "Модель" => "Model",
+        "Доверие к локальному HTTP" => {
+            "Local HTTP trust"
+        }
+        "Доверять этому HTTP-адресу?" => {
+            "Trust this HTTP address?"
+        }
+        "Сообщения и API-ключ, если он задан, передаются без шифрования. Подтверждайте только для своего сервера в доверенной сети." => {
+            "Messages and any API key are sent unencrypted. Only confirm for your own server on a trusted network."
+        }
+        "Назад" => "Back",
+        "Доверять и выбрать" => {
+            "Trust and select"
+        }
+        "Готовые модели" => "Ready models",
+        "Поиск готовых моделей" => {
+            "Search ready models"
+        }
+        "Поиск моделей" => "Search models",
+        "Провайдер модели" => {
+            "Model provider"
+        }
+        "Все провайдеры" => "All providers",
+        "Локальные модели" => "Local models",
+        "Сменить модель можно после завершения текущего действия." => {
+            "You can change models when the current action finishes."
+        }
+        "Не удалось загрузить сохранённые API-модели." => {
+            "Could not load saved API models."
+        }
+        "Повторить загрузку" => {
+            "Retry download"
+        }
+        "Загружаем модели…" => {
+            "Loading models…"
+        }
+        "Готовых моделей пока нет. Скачайте модель или подключите API в каталоге." => {
+            "No models yet. Download a model or connect an API in the catalog."
+        }
+        "Модели не найдены" => {
+            "No models found"
+        }
+        "Доступные модели" => {
+            "Available models"
+        }
+        "Требуется доверие к HTTP" => {
+            "HTTP trust required"
+        }
+        "Уровень мышления" => {
+            "Reasoning effort"
+        }
+        "Каталог моделей" => "Model catalog",
+        "Напишите сообщение…" => {
+            "Write a message…"
+        }
+        "Опишите изображение…" => {
+            "Describe the image…"
+        }
+        "Описание изображения" => {
+            "Image description"
+        }
+        "Сообщение" => "Message",
+        "Убрать ответ" => "Remove reply",
+        "Убрать вложение" => {
+            "Remove attachment"
+        }
+        "Прикрепить файл или материал" => {
+            "Attach a file or material"
+        }
+        "Добавить материал" => {
+            "Add attachment"
+        }
+        "Отправить сообщение" => {
+            "Send message"
+        }
+        "Остановить ответ" => {
+            "Stop response"
+        }
+        "Остановить запись" => {
+            "Stop recording"
+        }
+        "Отменить распознавание" => {
+            "Cancel transcription"
+        }
+        "Диктовка" => "Dictation",
+        "Чат" => "Chat",
+        "Агент · ручной" => "Agent · manual",
+        "Агент · безопасный" => {
+            "Agent · safe"
+        }
+        "Агент · авто" => "Agent · auto",
+        "Агентность" => "Agent mode",
+        "Режим работы" => "Mode",
+        "Режим работы: Обычный чат" => {
+            "Mode: Standard chat"
+        }
+        "Общение с моделью без агентов и инструментов" => {
+            "Chat without agents or tools"
+        }
+        "Адаптивный агент" => {
+            "Adaptive agent"
+        }
+        "Координатор сам подбирает инструменты, специалистов и проверки" => {
+            "The coordinator chooses tools, specialists and checks"
+        }
+        "Разрешения" => "Permissions",
+        "Ручной режим" => "Manual",
+        "Безопасный режим" => "Safe",
+        "Автономный режим" => "Autonomous",
+        "Подтверждение перед любыми действиями с проектом, сетью и системой." => {
+            "Confirm all project, network and system actions."
+        }
+        "Свободное чтение и анализ; изменения, код и управление ПК — с подтверждением." => {
+            "Read and analyze freely. Confirm changes, code execution and PC control."
+        }
+        "Обратимые правки в рабочем пространстве без пауз; чувствительные операции — с подтверждением." => {
+            "Allow reversible workspace edits. Confirm sensitive actions."
+        }
+        "Личное" => "Personal",
+        "Профиль и аккаунт" => {
+            "Profile and account"
+        }
+        "Имя и статистика использования" => {
+            "Name and usage statistics"
+        }
+        "Персонализация" => "Personalization",
+        "Тема, язык ответов, ускорение ИИ и голос Live" => {
+            "Theme, interface and reply languages, AI acceleration and Live voice"
+        }
+        "Модели и подключения" => {
+            "Models and connections"
+        }
+        "Модели" => "Models",
+        "Выбор, загрузка и импорт локальных моделей" => {
+            "Choose, download and import local models"
+        }
+        "Подключить API" => "Connect API",
+        "OneFast, Google AI Studio, OpenRouter или свой сервер" => {
+            "OneFast, Google AI Studio, OpenRouter or your own server"
+        }
+        "Интеграции" => "Integrations",
+        "Подключения партнёров, модели и баланс" => {
+            "Partner connections, models and balance"
+        }
+        "Данные и память" => "Data and memory",
+        "Хранилище" => "Storage",
+        "Объём локальных данных, чаты и модели" => {
+            "Local storage, chats and models"
+        }
+        "Конфиденциальность" => "Privacy",
+        "Шифрование, память и передача данных" => {
+            "Encryption, memory and data sharing"
+        }
+        "История" => "History",
+        "Просмотр, поиск и удаление чатов" => {
+            "Browse, search and delete chats"
+        }
+        "Память обо мне" => "Memory",
+        "Инструкции и сохранённые сведения" => {
+            "Instructions and saved information"
+        }
+        "Приложение" => "Application",
+        "Обновления" => "Updates",
+        "Проверка обновлений и список изменений" => {
+            "Check for updates and view changes"
+        }
+        "О приложении" => "About",
+        "Версия, описание и разработчик" => {
+            "Version, description and developer"
+        }
+        "Поиск настроек" => "Settings search",
+        "Поиск по настройкам" => {
+            "Search settings"
+        }
+        "Очистить поиск настроек" => {
+            "Clear settings search"
+        }
+        "Ничего не найдено. Попробуйте другое слово, например «модели» или «память»." => {
+            "No matches. Try “models” or “memory”."
+        }
+        "Параметры приложения" => {
+            "Application settings"
+        }
+        "Мои шаблоны" => "My templates",
+        "Модель чата" => "Chat model",
+        "Подключение API" => "API connection",
+        "Назад к настройкам" => {
+            "Back to settings"
+        }
+        "Закрыть окно" => "Close window",
+        "Изменения применяются сразу" => {
+            "Changes take effect immediately"
+        }
+        "Сохраните изменения перед закрытием" => {
+            "Save changes before closing"
+        }
+        "Закрыть выпадающее меню" => {
+            "Close menu"
+        }
+        "Язык интерфейса" => {
+            "Interface language"
+        }
+        "Внешний вид" => "Appearance",
+        "Тема оформления" => "Theme",
+        "Семь палитр для чата и всех окон" => {
+            "Color schemes for chat and dialogs"
+        }
+        "Системная · динамическая" => {
+            "System · dynamic"
+        }
+        "Аква · светлая" => "Aqua · light",
+        "Аква · тёмная" => "Aqua · dark",
+        "Полночь" => "Midnight",
+        "Океан" => "Ocean",
+        "Лес" => "Forest",
+        "Лаванда" => "Lavender",
+        "Закат" => "Sunset",
+        "Язык ответов ИИ" => {
+            "AI response language"
+        }
+        "Предпочтительный язык обычного чата и Live" => {
+            "Preferred language for chat and Live"
+        }
+        "Автоназвание чата" => {
+            "Automatic chat titles"
+        }
+        "Генерировать короткое название по первому сообщению в чате" => {
+            "Generate a short title from the first message"
+        }
+        "ИИ и Live" => "AI and Live",
+        "Сохранённые сведения, предпочтения и управление памятью" => {
+            "Manage saved facts, preferences and memory"
+        }
+        "Устройство вычислений" => {
+            "Compute device"
+        }
+        "Ускорение ИИ" => "AI acceleration",
+        "Автоматически · GPU / CPU" => {
+            "Automatic · GPU / CPU"
+        }
+        "Авто выбирает GPU при достаточной памяти и переходит на CPU при нехватке или ошибке. История хранится отдельно в SQLCipher." => {
+            "Auto selects the GPU when memory permits and falls back to CPU on errors or low memory. SQLCipher stores history separately."
+        }
+        "Основная модель для обычных сообщений." => {
+            "Default model for chat messages."
+        }
+        "Модель Live" => "Live model",
+        "Используется выбранная модель чата. Для диктовки и Live нужна поддержка аудиовложений." => {
+            "Live uses your chat model. Dictation and Live require audio input support."
+        }
+        "Выберите аудиомодель" => {
+            "Choose an audio model"
+        }
+        "Внешний редактор" => {
+            "External editor"
+        }
+        "Редактор для открытия файлов по умолчанию на Desktop." => {
+            "Default desktop file editor."
+        }
+        "Питомцы" => "Pets",
+        "Выберите персонажа, добавьте свой атлас и настройте, где он будет жить." => {
+            "Choose a pet, import a sprite sheet and pick where it lives."
+        }
+        "Голос Live" => "Live voice",
+        "Проверить голос" => "Test voice",
+        "Базовый голос" => "Default voice",
+        "Личные инструкции" => {
+            "Custom instructions"
+        }
+        "Задайте правила и стиль ответов для будущих разговоров." => {
+            "Set preferences for future conversations."
+        }
+        "Личные инструкции для модели" => {
+            "Custom instructions for the model"
+        }
+        "Сохранить инструкции" => {
+            "Save instructions"
+        }
+        "Перейти к исходному сообщению" => {
+            "Go to original message"
+        }
+        "Текст сообщения" => "Message text",
+        "Изменить сообщение" => {
+            "Edit message"
+        }
+        "Копировать" => "Copy",
+        "Действия сообщения" => {
+            "Message actions"
+        }
+        "Ответить" => "Reply",
+        "Создать ветку отсюда" => {
+            "Branch from here"
+        }
+        "Убрать закладку" => {
+            "Remove bookmark"
+        }
+        "В закладки" => "Bookmark",
+        "Изменить" => "Edit",
+        "В закладках" => "Bookmarked",
+        "Удалить сообщение?" => {
+            "Delete message?"
+        }
+        "Повторить запрос" => {
+            "Retry request"
+        }
+        "Повторить" => "Retry",
+        "Ход работы" => "Activity",
+        "Продолжить" => "Resume",
+        "Пауза" => "Pause",
+        "Готово" => "Done",
+        "Думает…" => "Thinking…",
+        "Пишет ответ" => "Writing reply",
+        "На паузе" => "Paused",
+        "Подтверждение" => "Approval",
+        "Остановка" => "Stopping",
+        "Остановлено" => "Stopped",
+        "Ошибка" => "Error",
+        "Запрос к модели" => "Model request",
+        "Результат" => "Result",
+        "Аргументы" => "Arguments",
+        "Токены" => "Tokens",
+        "Контекст модели" => "Model context",
+        "Использование лимита" => {
+            "Context usage"
+        }
+        "Последний запрос" => "Last request",
+        "Сессия чата" => "Chat session",
+        "Закрыть Live" => "Close Live",
+        "Live — голосовой разговор" => {
+            "Live voice chat"
+        }
+        "Останавливаю…" => "Stopping…",
+        "Микрофон выключен" => {
+            "Microphone off"
+        }
+        "Слушаю…" => "Listening…",
+        "Распознаю речь…" => "Transcribing…",
+        "ИИ отвечает…" => "AI is answering…",
+        "Озвучиваю ответ…" => "Speaking…",
+        "Управление Live" => "Live controls",
+        "Голосовой разговор" => {
+            "Voice chat"
+        }
+        "Закрыть панель" => "Close panel",
+        "Закрыть панель Live" => {
+            "Close Live panel"
+        }
+        "Предпросмотр захвата" => {
+            "Capture preview"
+        }
+        "Отключить захват" => "Stop capture",
+        "Субтитры" => "Captions",
+        "Здесь появятся субтитры разговора" => {
+            "Conversation captions will appear here"
+        }
+        "Вы" => "You",
+        "ИИ" => "AI",
+        "Остановить" => "Stop",
+        "Начать разговор" => {
+            "Start conversation"
+        }
+        "Звук, субтитры и захват" => {
+            "Audio, captions and capture"
+        }
+        "Голос" => "Voice",
+        "Камера" => "Camera",
+        "Экран" => "Screen",
+        "Закрыть сообщение" => {
+            "Dismiss message"
+        }
+        "Несохранённые изменения" => {
+            "Unsaved changes"
+        }
+        "Отбросить изменения?" => {
+            "Discard changes?"
+        }
+        "В форме есть несохранённые изменения." => {
+            "This form has unsaved changes."
+        }
+        "Остаться" => "Stay",
+        "Отбросить и перейти" => {
+            "Discard and continue"
+        }
+        "Уведомления приложения" => {
+            "App notifications"
+        }
+        "Открыть" => "Open",
+        "Закрыть" => "Close",
+        "Создать" => "Create",
+        "Название" => "Name",
+        "Поиск" => "Search",
+        "Скачать" => "Download",
+        "Загрузить" => "Upload",
+        "Добавить" => "Add",
+        "Выбрать" => "Select",
+        "Проверить подключение" => {
+            "Test connection"
+        }
+        "Сохранить модель" => "Save model",
+        "Ключ API" => "API key",
+        "Новый документ" => "New document",
+        "Действия Canvas" => "Canvas actions",
+        "Сохранить (Ctrl/⌘+S)" => {
+            "Save (Ctrl/⌘+S)"
+        }
+        "Документ" => "Document",
+        "Редактор Canvas" => "Canvas editor",
+        "Предпросмотр" => "Preview",
+        "Отменить правку" => "Undo",
+        "Повторить правку" => "Redo",
+        "В черновик чата" => {
+            "Add to chat draft"
+        }
+        "Жирный текст" => "Bold",
+        "Курсив" => "Italic",
+        "Моноширинный текст" => {
+            "Monospace"
+        }
+        "Копировать код" => "Copy code",
+        "Скачать код" => "Download code",
+        "В Canvas" => "Open in Canvas",
+        "Редактировать код" => "Edit code",
+        "Блок кода" => "Code block",
+        "Редактор" => "Editor",
+        "Рядом" => "Side by side",
+        "Изменения" => "Changes",
+        "Выполняется" => "Running",
+        "Не выполнено" => "Failed",
+        "Прервано" => "Interrupted",
+        "Нужно разрешение" => {
+            "Approval required"
+        }
+        "Локальный профиль" => {
+            "Local profile"
+        }
+        "Имя пользователя" => "Username",
+        "Изменить имя" => "Edit name",
+        "На этом устройстве" => {
+            "On this device"
+        }
+        "Локальная статистика" => {
+            "Local statistics"
+        }
+        "данных" => "of data",
+        "Действия питомца" => "Pet actions",
+        "Скрыть питомца" => "Hide pet",
+        "Показать питомца" => "Show pet",
+        "Включить питомца" => "Enable pet",
+        "Разбудить" => "Wake up",
+        "Уложить спать" => "Put to sleep",
+        "Настроить питомцев" => {
+            "Pet settings"
+        }
+        "Настройки питомцев" => {
+            "Pet settings"
+        }
+        "Мои питомцы" => "My pets",
+        "Выберите персонажа или загрузите свой атлас." => {
+            "Choose a pet or import your sprite sheet."
+        }
+        "Персонаж" => "Character",
+        "Выбрать питомца" => "Select pet",
+        "Показать" => "Show",
+        "Скрыть" => "Hide",
+        "Переименовать" => "Rename",
+        "Отключить" => "Disconnect",
+        "Включить" => "Enable",
+        "Добавить питомца" => "Add pet",
+        "Где живёт" => "Location",
+        "В чате Xopilot" => "In Xopilot chat",
+        "На рабочем столе" => {
+            "On the desktop"
+        }
+        "Как взаимодействовать" => {
+            "How to interact"
+        }
+        "Редактор по умолчанию" => {
+            "Default editor"
+        }
+        "Проверить наличие" => {
+            "Check availability"
+        }
+        "Проверяем…" => "Checking…",
+        "Сохраняем…" => "Saving…",
+        "Скачать и включить Piper · Руслан" => {
+            "Download and enable Piper · Ruslan"
+        }
+        "Linux: базовый eSpeak NG. Дополнительно Piper с голосом Руслан (CC BY-NC-SA 4.0, некоммерческое использование). Android и Windows: локальный системный голос." => {
+            "Linux uses eSpeak NG or the optional Piper Ruslan voice (CC BY-NC-SA 4.0, noncommercial use). Android and Windows use the local system voice."
+        }
+        "Piper: около 63 МБ для голоса, нативный движок около 26 МБ. Условия голоса: CC BY-NC-SA 4.0." => {
+            "Piper uses about 63 MB for the voice and 26 MB for the engine. Voice license CC BY-NC-SA 4.0."
+        }
+        "Сортировка моделей" => {
+            "Sort models"
+        }
+        "Готовые сначала" => "Ready first",
+        "По названию" => "By name",
+        "По размеру" => "By size",
+        "Категории моделей" => {
+            "Model categories"
+        }
+        "Все" => "All",
+        "Готовые" => "Ready",
+        "Локальные" => "Local",
+        "Список моделей" => "Model list",
+        "Показывать скрытые" => {
+            "Show hidden"
+        }
+        "Модели не найдены. Попробуйте другое название." => {
+            "No models found. Try another name."
+        }
+        "Нет сохранённых API-моделей." => {
+            "No saved API models."
+        }
+        "Здесь появятся готовые модели после импорта, загрузки или подключения API." => {
+            "Models appear here after import, download or API setup."
+        }
+        "Модели подключённых провайдеров" => {
+            "Connected providers’ models"
+        }
+        "Активна" => "Active",
+        "Активен" => "Active",
+        "Выбрана" => "Selected",
+        "Настроить" => "Configure",
+        "Скрыть модель" => "Hide model",
+        "Показать модель" => "Show model",
+        "Освободить память" => {
+            "Free memory"
+        }
+        "Загрузка моделей продолжается после закрытия окна." => {
+            "Downloads continue when you close this window."
+        }
+        "Новое подключение" => {
+            "New connection"
+        }
+        "Модели подключённого провайдера появятся в разделе «Модели» и в меню чата." => {
+            "Connected models appear in Models and in the chat menu."
+        }
+        "Подключённые провайдеры" => {
+            "Connected providers"
+        }
+        "Не удалось загрузить сохранённые подключения" => {
+            "Could not load saved connections"
+        }
+        "Провайдер" => "Provider",
+        "Параметры подключения" => {
+            "Connection settings"
+        }
+        "Адрес API" => "API address",
+        "API-ключ OneFast" => "OneFast API key",
+        "API-ключ" => "API key",
+        "Ключ сохранён · для замены введите новый" => {
+            "Key saved · enter a new one to replace it"
+        }
+        "Вставьте секретный ключ" => {
+            "Paste your secret key"
+        }
+        "Скрыть ключ" => "Hide key",
+        "Показать ключ" => "Show key",
+        "Личный кабинет OneFast" => {
+            "OneFast account"
+        }
+        "Получить API-ключ в OneFast" => {
+            "Get a OneFast API key"
+        }
+        "Доверять HTTP в частной сети" => {
+            "Trust HTTP on a private network"
+        }
+        "Разрешайте HTTP только для собственного сервера в доверенной сети. Сообщения и ключ передаются без шифрования." => {
+            "Only allow HTTP for your own server on a trusted network. Messages and keys are sent unencrypted."
+        }
+        "Идентификатор модели" => {
+            "Model ID"
+        }
+        "Загружаем каталог…" => {
+            "Loading catalog…"
+        }
+        "Добавить модель" => "Add model",
+        "Обновить каталог" => {
+            "Refresh catalog"
+        }
+        "Подключить провайдера" => {
+            "Connect provider"
+        }
+        "Открыть модели" => "Open models",
+        "Ключ будет удалён, модели станут недоступны. История чатов сохранится." => {
+            "The key will be deleted and models will become unavailable. Chat history will be kept."
+        }
+        "Отключить провайдера" => {
+            "Disconnect provider"
+        }
+        "Вид Canvas" => "Canvas type",
+        "Вид" => "Type",
+        "Новый Canvas" => "New Canvas",
+        "Новый" => "New",
+        "Текст / Markdown" => "Text / Markdown",
+        "Таблица" => "Table",
+        "Код" => "Code",
+        "Веб-сайт (HTTPS)" => "Website (HTTPS)",
+        "Рисунок" => "Drawing",
+        "Исходный код" => "Source code",
+        "Текст Markdown" => "Markdown text",
+        "Исходный HTML" => "HTML source",
+        "Начните писать…" => {
+            "Start writing…"
+        }
+        "Введите код…" => "Enter code…",
+        "Введите HTML, встроенные CSS и JavaScript…" => {
+            "Enter HTML with inline CSS and JavaScript…"
+        }
+        "Подождите…" => "Please wait…",
+        "Сохранено на устройстве" => {
+            "Saved on device"
+        }
+        "Есть несохранённые изменения" => {
+            "Unsaved changes"
+        }
+        "Есть несохранённые изменения. Переключить документ?" => {
+            "Discard unsaved changes and switch documents?"
+        }
+        "Отбросить изменения" => {
+            "Discard changes"
+        }
+        "Продолжить редактирование" => {
+            "Keep editing"
+        }
+        "Режим просмотра Canvas" => {
+            "Canvas view"
+        }
+        "Инструменты редактора" => {
+            "Editor tools"
+        }
+        "Форматирование текста" => {
+            "Text formatting"
+        }
+        "Перенос строк" => "Wrap lines",
+        "Перенос длинных строк" => {
+            "Wrap long lines"
+        }
+        "Вставить табуляцию" => {
+            "Insert tab"
+        }
+        "Добавить выделенный фрагмент в черновик чата" => {
+            "Add selection to chat draft"
+        }
+        "Содержимое Canvas" => "Canvas content",
+        "Изменения Canvas" => "Canvas changes",
+        "Сравнение с последним сохранением" => {
+            "Compared with last save"
+        }
+        "Сравнение с исходным текстом" => {
+            "Compared with original"
+        }
+        "Здесь появится предпросмотр, когда вы добавите содержимое." => {
+            "Add content to see a preview."
+        }
+        "Предпросмотр Markdown" => {
+            "Markdown preview"
+        }
+        "Закрыть сравнение" => {
+            "Close comparison"
+        }
+        "Запустить" => "Run",
+        "Нет изменений" => "No changes",
+        "Сравнение версий" => {
+            "Compare versions"
+        }
+        "Открыть копию в Canvas" => {
+            "Open a copy in Canvas"
+        }
+        "Открыть Canvas" => "Open Canvas",
+        "Жду ответ модели…" => {
+            "Waiting for model…"
+        }
+        "Получаю ответ…" => {
+            "Receiving reply…"
+        }
+        "Жду подтверждения" => {
+            "Waiting for approval"
+        }
+        "Поставить на паузу" => {
+            "Pause task"
+        }
+        "Продолжить задачу" => {
+            "Resume task"
+        }
+        _ => label,
+    }
+}

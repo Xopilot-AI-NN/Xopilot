@@ -1,4 +1,5 @@
 // Описание: Личные шаблоны вставляются в редактор с сохранением введённого текста.
+use crate::app::i18n::tr;
 use crate::app::shared::icons;
 use crate::{
     app::state::{self, AppState, Screen},
@@ -54,7 +55,7 @@ pub fn build_templates() -> Element {
             div {
                 class: "page-content",
                 h1 {
-                    "Шаблоны запросов"
+                    {tr("Шаблоны запросов")}
                 }
                 p {
                     class: "notice",
@@ -85,7 +86,7 @@ pub fn build_templates() -> Element {
                         icons::build_icon {
                             name: "add",
                         }
-                        "Создать"
+                        {tr("Создать")}
                     }
                 }
                 if *creating.read() {
@@ -93,7 +94,7 @@ pub fn build_templates() -> Element {
                         class: "section",
                         label {
                             class: "field",
-                            "Название"
+                            {tr("Название")}
                             input {
                                 value: "{title}",
                                 maxlength: 80,
@@ -160,7 +161,7 @@ pub fn build_templates() -> Element {
                                 dirty.set(false);
                                 editing.set(None);
                             },
-                            "Отмена"
+                            {tr("Отмена")}
                         }
                     }
                 }
@@ -235,7 +236,7 @@ pub fn build_templates() -> Element {
                                             state::report(state, result);
                                         });
                                     },
-                                    "Удалить"
+                                    {tr("Удалить")}
                                 }
                             }
                         }

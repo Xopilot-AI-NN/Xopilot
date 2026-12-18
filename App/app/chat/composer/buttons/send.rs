@@ -1,3 +1,4 @@
+use crate::app::i18n::tr;
 use crate::app::{
     menu::buttons::brand,
     state::{self, AppState},
@@ -18,7 +19,7 @@ pub fn build_send_button(has_draft: bool) -> Element {
         if has_draft {
             brand::build_brand_button {
                 icon: "send_rounded",
-                label: "Отправить сообщение",
+                label: tr("Отправить сообщение"),
                 role: "create",
                 disabled: preparing,
                 onclick: move |_| {
@@ -31,7 +32,7 @@ pub fn build_send_button(has_draft: bool) -> Element {
         } else if busy {
             brand::build_brand_button {
                 icon: "stop",
-                label: "Остановить ответ",
+                label: tr("Остановить ответ"),
                 role: "danger",
                 onclick: move |_| state::cancel(state),
             }

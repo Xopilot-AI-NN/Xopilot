@@ -1,5 +1,6 @@
 // Файл: App/settings/main.rs
 // Описание: Домашняя страница и разделы настроек.
+use crate::app::i18n::tr;
 use crate::{
     app::{
         chat::chats,
@@ -42,8 +43,9 @@ impl Setting {
             return true;
         }
         let text = normalize_search(&format!(
-            "{} {} {}",
-            self.label, self.description, self.keywords
+            "{} {} {} {} {}",
+            self.label, self.description, self.keywords,
+            crate::app::i18n::english(self.label), crate::app::i18n::english(self.description)
         ));
         terms.iter().all(|term| text.contains(term))
     }
@@ -242,12 +244,12 @@ pub fn build_settings_dialog() -> Element {
                 div {
                     class: "outlined-search settings-search",
                     role: "search",
-                    "aria-label": "Поиск настроек",
+                    "aria-label": tr("Поиск настроек"),
                     icons::build_icon { name: "search" }
                     input {
                         id: "settings-search-input",
-                        "aria-label": "Поиск по настройкам",
-                        placeholder: "Поиск по настройкам",
+                        "aria-label": tr("Поиск по настройкам"),
+                        placeholder: tr("Поиск по настройкам"),
                         value: "{query}",
                         oninput: move |event| query.set(event.value()),
                         onkeydown: move |event| {
@@ -261,8 +263,8 @@ pub fn build_settings_dialog() -> Element {
                     if !query.read().is_empty() {
                         button {
                             class: "plain-icon",
-                            title: "Очистить поиск настроек",
-                            "aria-label": "Очистить поиск настроек",
+                            title: tr("Очистить поиск настроек"),
+                            "aria-label": tr("Очистить поиск настроек"),
                             onclick: move |_| {
                                 query.set(String::new());
                                 document::eval("document.getElementById('settings-search-input')?.focus();");
@@ -272,16 +274,16 @@ pub fn build_settings_dialog() -> Element {
                     }
                 }
                 if groups.is_empty() {
-                    p { class: "notice settings-search-empty", role: "status", "Ничего не найдено. Попробуйте другое слово, например «модели» или «память»." }
+                    p { class: "notice settings-search-empty", role: "status", {tr("Ничего не найдено. Попробуйте другое слово, например «модели» или «память».")} }
                 }
                 nav {
                     class: "settings-navigation settings-overview",
-                    "aria-label": "Параметры приложения",
+                    "aria-label": tr("Параметры приложения"),
                     for (heading, settings) in groups {
                         div {
                             key: "{heading}",
                             class: "settings-overview-group",
-                            h2 { class: "section-title", "{heading}" }
+                            h2 { class: "section-title", {tr(heading)} }
                             div {
                                 class: "settings-overview-card",
                                 for setting in settings {
@@ -299,8 +301,8 @@ pub fn build_settings_dialog() -> Element {
                                         }
                                         span {
                                             class: "settings-row-copy",
-                                            strong { "{setting.label}" }
-                                            small { "{setting.description}" }
+                                            strong { {tr(setting.label)} }
+                                            small { {tr(setting.description)} }
                                         }
                                         icons::build_icon { name: "chevron_right" }
                                     }

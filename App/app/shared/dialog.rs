@@ -1,4 +1,5 @@
 // Описание: Настройки и инструменты открываются поверх чата, с возвратом и защитой несохранённых форм.
+use crate::app::i18n::tr;
 use crate::app::{
     shared::icons,
     state::{self, AppState},
@@ -55,7 +56,7 @@ pub fn build_dialog(
                         if let Some(back) = back {
                             button {
                                 class: "plain-icon",
-                                title: "Назад к настройкам",
+                                title: tr("Назад к настройкам"),
                                 onclick: move |event| back.call(event),
                                 icons::build_icon {
                                     name: "arrow_back",
@@ -72,13 +73,13 @@ pub fn build_dialog(
                             }
                             h1 {
                                 id: "dialog-title",
-                                "{title}"
+                                {tr(&title)}
                             }
                         }
                         button {
                             class: "plain-icon dialog-close",
-                            title: "Закрыть окно",
-                            "aria-label": "Закрыть окно",
+                            title: tr("Закрыть окно"),
+                            "aria-label": tr("Закрыть окно"),
                             onclick: move |_| state::dismiss(state),
                             icons::build_icon {
                                 name: "close",
@@ -89,9 +90,9 @@ pub fn build_dialog(
                         p {
                             class: "dialog-status",
                             if immediate {
-                                "Изменения применяются сразу"
+                                {tr("Изменения применяются сразу")}
                             } else {
-                                "Сохраните изменения перед закрытием"
+                                {tr("Сохраните изменения перед закрытием")}
                             }
                         }
                     }

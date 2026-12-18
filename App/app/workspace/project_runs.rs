@@ -1,3 +1,4 @@
+use crate::app::i18n::tr;
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use dioxus::prelude::*;
@@ -332,7 +333,7 @@ fn LaunchForm(
                     },
                     if busy { "Создание запуска…" } else { "Запустить Python" }
                 }
-                button { class: "button", disabled: busy, onclick: move |_| draft.set(None), "Отмена" }
+                button { class: "button", disabled: busy, onclick: move |_| draft.set(None), {tr("Отмена")} }
             }
         }
     }
@@ -488,7 +489,7 @@ fn RunDetails(
                                     }
                                 });
                             },
-                            if *stopping.read() || matches!(run.status, Status::Cancelling) { "Остановка…" } else { "Остановить" }
+                            if *stopping.read() || matches!(run.status, Status::Cancelling) { "Остановка…" } else { {tr("Остановить")} }
                         }
                     } else {
                         button {
@@ -570,7 +571,7 @@ fn RunChanges(id: Uuid) -> Element {
                 None => rsx! { p { role: "status", "Загрузка предложений…" } },
                 Some(Err(error)) => rsx! {
                     p { role: "status", "Не удалось загрузить предложения: {error:#}" }
-                    button { class: "button", onclick: move |_| changes.restart(), "Повторить загрузку" }
+                    button { class: "button", onclick: move |_| changes.restart(), {tr("Повторить загрузку")} }
                 },
                 Some(Ok(items)) if items.is_empty() => rsx! { p { "Предложений нет." } },
                 Some(Ok(items)) => rsx! {

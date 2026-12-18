@@ -18,6 +18,7 @@ pub struct Prepared {
     pub agent: agent::Settings,
     pub actions: HashMap<i64, Vec<task_history::Action>>,
     pub session: ui_session::Session,
+    pub english_ui: bool,
     pub notifications_muted: bool,
 }
 
@@ -56,6 +57,7 @@ fn load() -> Result<Prepared> {
     let actions =
         task_history::load(&store, &snapshot.messages)?;
     let session = ui_session::load(&store)?;
+    let english_ui = store.with(|db| Ok(db.get_setting("ui_language")?.as_deref() == Some("en")))?;
     let notifications_muted = store.with(|db| {
         Ok(db.get_setting("app_notifications")?.as_deref()
             == Some("false"))
@@ -72,6 +74,7 @@ fn load() -> Result<Prepared> {
         actions,
         session,
         notifications_muted,
+        english_ui,
     })
 }
 

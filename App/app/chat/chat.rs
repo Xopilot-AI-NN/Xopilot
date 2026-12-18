@@ -1,5 +1,6 @@
 // Файл: App/app/chat/chat.rs
 // Описание: Заголовок, лента и ввод собраны в общем окне.
+use crate::app::i18n::tr;
 use super::{composer, messages::message};
 use crate::app::{
     menu::buttons::brand,
@@ -106,10 +107,10 @@ pub fn build_chat() -> Element {
             .chats
             .iter()
             .find(|c| Some(c.id) == active)
-            .map(|c| c.title.clone())
-            .unwrap_or_else(|| "Новый чат".into());
+            .map(|c| crate::app::i18n::chat_title(&c.title).to_owned())
+            .unwrap_or_else(|| tr("Новый чат").into());
         let workspace = if value.workspace_name.is_empty() {
-            "Все чаты".to_owned()
+            tr("Все чаты").to_owned()
         } else {
             value.workspace_name.clone()
         };
@@ -232,7 +233,7 @@ pub fn build_chat() -> Element {
                 class: "mobile-header-menu",
                 brand::build_brand_button {
                     icon: "menu",
-                    label: "Открыть меню",
+                    label: tr("Открыть меню"),
                     size: 44,
                     onclick: move |_| state.write().sidebar = true,
                 }
@@ -240,7 +241,7 @@ pub fn build_chat() -> Element {
             div {
                 class: "header-title",
                 button {
-                    class: "chat-title-edit", r#type: "button", title: "Редактировать чат", "aria-haspopup": "dialog",
+                    class: "chat-title-edit", r#type: "button", title: tr("Редактировать чат"), "aria-haspopup": "dialog",
                     disabled: active.is_none(), onclick: move |_| state.write().chat_edit = active,
                     strong { "{title}" }
                 }
@@ -252,13 +253,13 @@ pub fn build_chat() -> Element {
             div {
                 class: "chat-header-actions",
                 if show_transfer {
-                    button { class: "plain-icon chat-header-action", title: "Перенести в проект", "aria-label": "Перенести в проект", "aria-haspopup": "dialog",
+                    button { class: "plain-icon chat-header-action", title: tr("Перенести в проект"), "aria-label": tr("Перенести в проект"), "aria-haspopup": "dialog",
                         onclick: move |_| state.write().chat_edit = active,
                         icons::build_icon { name: "drive_file_move" }
                     }
                 }
                 if show_workspace {
-                    button { class: "plain-icon chat-header-action", title: "Панель проекта", "aria-label": "Панель проекта", "aria-expanded": workspace_view,
+                    button { class: "plain-icon chat-header-action", title: tr("Панель проекта"), "aria-label": tr("Панель проекта"), "aria-expanded": workspace_view,
                         disabled: panel_locked, onclick: move |_| state.write().workspace_view = !workspace_view,
                         icons::build_icon { name: "view_sidebar" }
                     }
@@ -266,8 +267,8 @@ pub fn build_chat() -> Element {
                 button {
                     id: "chat-search-toggle",
                     class: "plain-icon chat-header-action",
-                    title: "Поиск в чате",
-                    "aria-label": "Поиск в чате",
+                    title: tr("Поиск в чате"),
+                    "aria-label": tr("Поиск в чате"),
                     "aria-expanded": *searching.read(),
                     "aria-controls": searching.read().then_some("chat-message-search"),
                     disabled: messages.is_empty() && !*searching.read(),
@@ -286,8 +287,8 @@ pub fn build_chat() -> Element {
                 button {
                     id: "chat-tools-toggle",
                     class: "plain-icon chat-header-action chat-tools-toggle",
-                    title: "Действия чата",
-                    "aria-label": "Действия чата",
+                    title: tr("Действия чата"),
+                    "aria-label": tr("Действия чата"),
                     "aria-haspopup": "menu",
                     "aria-expanded": *popup.read(),
                     "aria-controls": popup.read().then_some("chat-tools-menu"),
@@ -296,7 +297,7 @@ pub fn build_chat() -> Element {
                         popup.set(!open);
                     },
                     icons::build_icon { name: "more_horiz" }
-                    span { class: "chat-tools-label", "Действия" }
+                    span { class: "chat-tools-label", {tr("Действия")} }
                 }
             }
             if *popup.read() {
@@ -316,18 +317,18 @@ pub fn build_chat() -> Element {
                             });
                         },
                         icons::build_icon { name: "add_comment" }
-                        "Новый чат"
+                        {tr("Новый чат")}
                     }
                     div {
                         class: "chat-menu-group",
                         role: "group",
-                        "aria-label": "В этом чате",
-                        span { class: "chat-menu-heading", "aria-hidden": "true", "В этом чате" }
+                        "aria-label": tr("В этом чате"),
+                        span { class: "chat-menu-heading", "aria-hidden": "true", {tr("В этом чате")} }
                         if active.is_some() {
                             button { class: "popup-item", role: "menuitem", "aria-haspopup": "dialog",
                                 onclick: move |_| { popup.set(false); state.write().chat_edit = active; },
                                 icons::build_icon { name: "edit" }
-                                "Редактировать и перенести чат"
+                                {tr("Редактировать и перенести чат")}
                             }
                         }
                         button {
@@ -344,7 +345,7 @@ pub fn build_chat() -> Element {
                                 }
                             },
                             icons::build_icon { name: "bookmark_border" }
-                            "Закладки"
+                            {tr("Закладки")}
                         }
                         if !filtered.is_empty() {
                             button {
@@ -356,7 +357,7 @@ pub fn build_chat() -> Element {
                                     document::eval("const list=document.getElementById('chat-messages');if(list)list.scrollTop=0;");
                                 },
                                 icons::build_icon { name: "arrow_downward" }
-                                "К последним сообщениям"
+                                {tr("К последним сообщениям")}
                             }
                         }
                         if active.is_some() {
@@ -372,15 +373,15 @@ pub fn build_chat() -> Element {
                                     });
                                 },
                                 icons::build_icon { name: "download" }
-                                "Экспортировать чат"
+                                {tr("Экспортировать чат")}
                             }
                         }
                     }
                     div {
                         class: "chat-menu-group",
                         role: "group",
-                        "aria-label": "Инструменты",
-                        span { class: "chat-menu-heading", "aria-hidden": "true", "Инструменты" }
+                        "aria-label": tr("Инструменты"),
+                        span { class: "chat-menu-heading", "aria-hidden": "true", {tr("Инструменты")} }
                         for (icon, label, screen) in [
                             ("draw", "Canvas", Screen::Canvas),
                             ("text_snippet", "Шаблоны запросов", Screen::Templates),
@@ -393,7 +394,7 @@ pub fn build_chat() -> Element {
                                     state::navigate(state, screen);
                                 },
                                 icons::build_icon { name: icon }
-                                "{label}"
+                                {tr(label)}
                             }
                         }
                         {pet_menu}
@@ -411,7 +412,7 @@ pub fn build_chat() -> Element {
                                     deleting.set(true);
                                 },
                                 icons::build_icon { name: "delete_outline" }
-                                "Удалить чат"
+                                {tr("Удалить чат")}
                             }
                         }
                     }
@@ -439,8 +440,8 @@ pub fn build_chat() -> Element {
                     }
                     input {
                         id: "chat-search-input",
-                        "aria-label": "Поиск по сообщениям",
-                        placeholder: if *bookmarks_only.read() { "Поиск в закладках" } else { "Поиск в чате" },
+                        "aria-label": tr("Поиск по сообщениям"),
+                        placeholder: if *bookmarks_only.read() { tr("Поиск в закладках") } else { tr("Поиск в чате") },
                         value: "{query}",
                         onmounted: move |event| async move {
                             let _ = event.data().set_focus(true).await;
@@ -450,8 +451,8 @@ pub fn build_chat() -> Element {
                 }
                 button {
                     class: "plain-icon",
-                    title: "Закрыть поиск",
-                    "aria-label": "Закрыть поиск",
+                    title: tr("Закрыть поиск"),
+                    "aria-label": tr("Закрыть поиск"),
                     onclick: move |_| {
                         query.set(String::new());
                         searching.set(false);
@@ -476,16 +477,16 @@ pub fn build_chat() -> Element {
                     }
                     h2 {
                         if *bookmarks_only.read() && needle.is_empty() {
-                            "Закладок пока нет"
+                            {tr("Закладок пока нет")}
                         } else {
-                            "Ничего не найдено"
+                            {tr("Ничего не найдено")}
                         }
                     }
                     p {
                         if *bookmarks_only.read() {
-                            "Добавьте сообщение в закладки через его меню."
+                            {tr("Добавьте сообщение в закладки через его меню.")}
                         } else {
-                            "Попробуйте другой запрос."
+                            {tr("Попробуйте другой запрос.")}
                         }
                     }
                 }
@@ -496,10 +497,10 @@ pub fn build_chat() -> Element {
                         name: "auto_awesome",
                     }
                     h1 {
-                        "С чего начнём?"
+                        {tr("С чего начнём?")}
                     }
                     p {
-                        "Напишите вопрос, прикрепите файл или начните голосовой разговор."
+                        {tr("Напишите вопрос, прикрепите файл или начните голосовой разговор.")}
                     }
                 }
             } else {
@@ -507,7 +508,7 @@ pub fn build_chat() -> Element {
                     class: "messages",
                     id: "chat-messages",
                     tabindex: -1,
-                    "aria-label": "Сообщения",
+                    "aria-label": tr("Сообщения"),
                     onscroll: move |event| {
                         // Bottom is zero in the column-reverse feed.
                         let above_bottom = event.data().scroll_top() < -48.0;
@@ -535,11 +536,11 @@ pub fn build_chat() -> Element {
                                         message::RetryReply { request: item.id }
                                     }
                                 } else if clarifications.contains(&item.id) {
-                                    small { class: "chat-request-status", "Уточнение обработано" }
+                                    small { class: "chat-request-status", {tr("Уточнение обработано")} }
                                 }
                             }
                              if follow_up == Some(item.id) {
-                                 small { class: "chat-request-status", role: "status", "Готовятся дополнительные реплики…" }
+                                 small { class: "chat-request-status", role: "status", {tr("Готовятся дополнительные реплики…")} }
                              }
                              if actions.get(&item.id).is_some_and(|actions| !actions.is_empty()) || active_request == Some(item.id) {
                                 crate::app::tasks::action_card::build_action_cards {
@@ -560,7 +561,7 @@ pub fn build_chat() -> Element {
                 if *scrolled_up.read() {
                     button {
                         class: "chat-scroll-down button",
-                        title: "К последним сообщениям",
+                        title: tr("К последним сообщениям"),
                         onclick: move |_| {
                             document::eval(r#"
                                 const list = document.getElementById('chat-messages');
@@ -569,7 +570,7 @@ pub fn build_chat() -> Element {
                             "#);
                         },
                         icons::build_icon { name: "arrow_downward" }
-                        "Вниз"
+                        {tr("Вниз")}
                     }
                 }
             }
@@ -583,7 +584,7 @@ pub fn build_chat() -> Element {
                 section {
                     class: "confirmation",
                     role: "alertdialog",
-                    "aria-label": "Удалить чат?",
+                    "aria-label": tr("Удалить чат?"),
                     "aria-modal": "true",
                     tabindex: -1,
                     onmounted: move |_| {
@@ -597,10 +598,10 @@ pub fn build_chat() -> Element {
                         }
                     },
                     h2 {
-                        "Удалить чат?"
+                        {tr("Удалить чат?")}
                     }
                     p {
-                        "Чат и его сообщения будут удалены. Остальные чаты сохранятся."
+                        {tr("Чат и его сообщения будут удалены. Остальные чаты сохранятся.")}
                     }
                     div {
                         class: "row dialog-actions",
@@ -610,7 +611,7 @@ pub fn build_chat() -> Element {
                                 deleting.set(false);
                                 focus_chat_control("chat-tools-toggle");
                             },
-                            "Отмена"
+                            {tr("Отмена")}
                         }
                         button {
                             class: "button danger",
@@ -623,7 +624,7 @@ pub fn build_chat() -> Element {
                                     deleting.set(false);
                                 });
                             },
-                            "Удалить"
+                            {tr("Удалить")}
                         }
                     }
                 }
@@ -665,9 +666,9 @@ fn ApprovalCard() -> Element {
                 button { class: "button danger", onclick: move |_| {
                     state::cancel(app);
                     state::answer_action(app, false);
-                }, "Остановить задачу" }
-                button { class: "button", onclick: move |_| state::answer_action(app, false), "Отклонить" }
-                button { class: "button primary", onclick: move |_| state::answer_action(app, true), "Разрешить действие" }
+                }, {tr("Остановить задачу")} }
+                button { class: "button", onclick: move |_| state::answer_action(app, false), {tr("Отклонить")} }
+                button { class: "button primary", onclick: move |_| state::answer_action(app, true), {tr("Разрешить действие")} }
             }
         }
     }

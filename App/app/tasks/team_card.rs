@@ -1,4 +1,5 @@
 // Компактная карточка команды адаптивного агента в ленте переписки.
+use crate::app::i18n::tr;
 use crate::app::state::{
     AppState, TeamMemberState, TeamState,
 };
@@ -95,7 +96,7 @@ pub fn build_team_card(team: TeamState) -> Element {
                     span { class: "team-member-marker",
                         if team.done { "✓" } else { "◌" }
                     }
-                    strong { "Адаптивный агент" }
+                    strong { {tr("Адаптивный агент")} }
                     span { class: "team-card-subtitle", "{subtitle}" }
                     span { class: "team-card-meta", "· {counts}" }
                 }
@@ -120,7 +121,7 @@ pub fn build_team_card(team: TeamState) -> Element {
                                     token.cancel();
                                 }
                             },
-                            "Остановить"
+                            {tr("Остановить")}
                         }
                     }
                 }
@@ -151,7 +152,7 @@ pub fn build_team_card(team: TeamState) -> Element {
                                                     control.cancel_specialist(index);
                                                 }
                                             },
-                                            "Остановить"
+                                            {tr("Остановить")}
                                         }
                                     }
                                 }

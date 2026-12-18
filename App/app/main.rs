@@ -1,6 +1,7 @@
 // Файл: App/app/main.rs
 // Разработчик: DenBroLiik
 // Описание: Окно собирается из меню, чата, строки ввода и страниц настроек.
+use crate::app::i18n::tr;
 use super::{
     chat, menu,
     state::{self, AppState},
@@ -339,6 +340,7 @@ pub fn build_window() -> Element {
         }
         div {
             class: "app",
+            lang: crate::app::i18n::code(),
             "data-theme": theme,
             "data-platform": if cfg!(target_os = "android") { "android" } else { "desktop" },
             "data-ready": ready.to_string(),
@@ -363,7 +365,7 @@ pub fn build_window() -> Element {
                                 state::initialize(state).await;
                             });
                         },
-                        "Повторить"
+                        {tr("Повторить")}
                     }
                 }
             } else {
@@ -386,7 +388,7 @@ pub fn build_window() -> Element {
                 if outside_chat {
                     aside {
                         class: "activity-corner",
-                        "aria-label": "Уведомления приложения",
+                        "aria-label": tr("Уведомления приложения"),
                         super::shared::activity_dock::build_activity_dock {}
                     }
                 }
@@ -401,7 +403,7 @@ pub fn build_window() -> Element {
                         }
                         button {
                             class: "plain-icon",
-                            title: "Закрыть сообщение",
+                            title: tr("Закрыть сообщение"),
                             onclick: move |_| state.write().error = None,
                             icons::build_icon {
                                 name: "close",
@@ -417,7 +419,7 @@ pub fn build_window() -> Element {
                         }
                         button {
                             class: "plain-icon",
-                            title: "Закрыть сообщение",
+                            title: tr("Закрыть сообщение"),
                             onclick: move |_| state.write().notice = None,
                             icons::build_icon {
                                 name: "close",
@@ -433,7 +435,7 @@ pub fn build_window() -> Element {
                         class: "confirmation",
                         role: "alertdialog",
                         "aria-modal": "true",
-                        "aria-label": "Несохранённые изменения",
+                        "aria-label": tr("Несохранённые изменения"),
                         tabindex: -1,
                         onkeydown: move |event| {
                             if event.key() == Key::Escape {
@@ -443,10 +445,10 @@ pub fn build_window() -> Element {
                             }
                         },
                         h2 {
-                            "Отбросить изменения?"
+                            {tr("Отбросить изменения?")}
                         }
                         p {
-                            "В форме есть несохранённые изменения."
+                            {tr("В форме есть несохранённые изменения.")}
                         }
                         div {
                             class: "row dialog-actions",
@@ -457,12 +459,12 @@ pub fn build_window() -> Element {
                                     state.write().pending_section = None;
                                     document::eval(include_str!("shared/dialog_focus.js"));
                                 },
-                                "Остаться"
+                                {tr("Остаться")}
                             }
                             button {
                                 class: "button danger",
                                 onclick: move |_| state::discard_pending(state),
-                                "Отбросить и перейти"
+                                {tr("Отбросить и перейти")}
                             }
                         }
                     }

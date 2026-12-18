@@ -1,3 +1,4 @@
+use crate::app::i18n::tr;
 use crate::{
     app::{
         shared::icons,
@@ -33,9 +34,9 @@ pub fn build_voice_button() -> Element {
         }
     });
     let label = match *phase.read() {
-        1 => "Остановить запись",
-        2 => "Отменить распознавание",
-        _ => "Диктовка",
+        1 => tr("Остановить запись"),
+        2 => tr("Отменить распознавание"),
+        _ => tr("Диктовка"),
     };
     rsx! {
         button {

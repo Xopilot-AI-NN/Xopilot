@@ -1,3 +1,4 @@
+use crate::app::i18n::tr;
 use crate::{
     app::{
         shared::icons,
@@ -417,9 +418,9 @@ pub fn LiveButton(visible: bool) -> Element {
     let support = *capabilities.read();
     let (camera, screen) = support.unwrap_or_default();
     let label = if opened {
-        "Закрыть Live"
+        tr("Закрыть Live")
     } else {
-        "Live — голосовой разговор"
+        tr("Live — голосовой разговор")
     };
     let status = if stopping {
         "Останавливаю…"
@@ -457,19 +458,19 @@ pub fn LiveButton(visible: bool) -> Element {
         }
         }
         if opened {
-            section { class: "live-panel", id: "chat-live-panel", "aria-label": "Управление Live",
+            section { class: "live-panel", id: "chat-live-panel", "aria-label": tr("Управление Live"),
                 onmounted: move |_| { document::eval("document.querySelector('.live-start')?.focus({preventScroll: true});"); },
                 header { class: "live-header",
                     div { class: "live-identity",
                         span { class: "live-mark", icons::build_icon { name: "graphic_eq" } }
                         div { class: "live-heading",
-                            h2 { "Голосовой разговор" }
-                            span { class: "live-stage", "data-running": running, role: "status", "{status}" }
+                            h2 { {tr("Голосовой разговор")} }
+                            span { class: "live-stage", "data-running": running, role: "status", {tr(status)} }
                         }
                     }
                     div { class: "live-header-actions",
                         span { class: "live-badge", "Live" }
-                        button { class: "message-action live-close", title: "Закрыть панель", "aria-label": "Закрыть панель Live",
+                        button { class: "message-action live-close", title: tr("Закрыть панель"), "aria-label": tr("Закрыть панель Live"),
                             onclick: move |_| {
                                 close();
                                 focus_live_toggle();
@@ -479,23 +480,23 @@ pub fn LiveButton(visible: bool) -> Element {
                     }
                 }
                 div { class: "live-visual", hidden: source == Source::Off,
-                    video { class: "live-preview", autoplay: true, muted: true, playsinline: true, hidden: source == Source::Off || pending, "aria-label": "Предпросмотр захвата" }
+                    video { class: "live-preview", autoplay: true, muted: true, playsinline: true, hidden: source == Source::Off || pending, "aria-label": tr("Предпросмотр захвата") }
                     div { class: "live-visual-bar",
                         span { role: "status", if pending { "Запрашиваю доступ…" } else if source == Source::Camera { "Камера включена" } else { "Экран демонстрируется" } }
-                        button { class: "live-source-stop", "data-live-source": "off", "Отключить захват" }
+                        button { class: "live-source-stop", "data-live-source": "off", {tr("Отключить захват")} }
                     }
                 }
                 if captions_on {
-                    div { class: "live-captions", role: "region", "aria-label": "Субтитры", "aria-live": "polite",
+                    div { class: "live-captions", role: "region", "aria-label": tr("Субтитры"), "aria-live": "polite",
                         "tabindex": if caption.heard.is_empty() && caption.answer.is_empty() { "-1" } else { "0" },
                         if caption.heard.is_empty() && caption.answer.is_empty() {
-                            span { class: "live-caption-empty", LiveSymbol { screen: false }, "Здесь появятся субтитры разговора" }
+                            span { class: "live-caption-empty", LiveSymbol { screen: false }, {tr("Здесь появятся субтитры разговора")} }
                         }
                         if !caption.heard.is_empty() {
-                            p { strong { "Вы" } span { "{caption.heard}" } }
+                            p { strong { {tr("Вы")} } span { "{caption.heard}" } }
                         }
                         if !caption.answer.is_empty() {
-                            p { strong { "ИИ" } span { "{caption.answer}" } }
+                            p { strong { {tr("ИИ")} } span { "{caption.answer}" } }
                         }
                     }
                 }
@@ -538,32 +539,32 @@ pub fn LiveButton(visible: bool) -> Element {
                             });
                         },
                         icons::build_icon { name: if running { "stop" } else { "mic" } }
-                        if running { "Остановить" } else { "Начать разговор" }
+                        if running { {tr("Остановить")} } else { {tr("Начать разговор")} }
                     }
-                    div { class: "live-tools", role: "group", "aria-label": "Звук, субтитры и захват",
-                        button { class: "live-tool", "aria-pressed": voice_on, "aria-label": "Голос", title: if voice_on { "Голос включён" } else { "Голос выключен" },
+                    div { class: "live-tools", role: "group", "aria-label": tr("Звук, субтитры и захват"),
+                        button { class: "live-tool", "aria-pressed": voice_on, "aria-label": tr("Голос"), title: if voice_on { "Голос включён" } else { "Голос выключен" },
                             onclick: move |_| {
                                 let next = !*muted.peek();
                                 muted.set(next);
                                 if next && *phase.peek() == Some(Phase::Speaking) { services::speech::stop(); }
                             },
                             icons::build_icon { name: if voice_on { "volume_up" } else { "volume_off" } }
-                            span { "Голос" }
+                            span { {tr("Голос")} }
                         }
-                        button { class: "live-tool", "aria-pressed": captions_on, "aria-label": "Субтитры", title: if captions_on { "Субтитры включены" } else { "Субтитры выключены" },
+                        button { class: "live-tool", "aria-pressed": captions_on, "aria-label": tr("Субтитры"), title: if captions_on { "Субтитры включены" } else { "Субтитры выключены" },
                             onclick: move |_| show_captions.toggle(),
                             LiveSymbol { screen: false }
-                            span { "Субтитры" }
+                            span { {tr("Субтитры")} }
                         }
                         button { class: "live-tool", "data-live-source": "camera", disabled: !camera || stopping, "aria-pressed": source == Source::Camera,
-                            title: if camera { "Камера" } else { "Камера недоступна в этой версии WebView" },
+                            title: if camera { tr("Камера") } else { "Камера недоступна в этой версии WebView" },
                             icons::build_icon { name: "photo_camera" }
-                            span { "Камера" }
+                            span { {tr("Камера")} }
                         }
                         button { class: "live-tool", "data-live-source": "screen", disabled: !screen || stopping, "aria-pressed": source == Source::Screen,
                             title: if screen { "Демонстрация экрана" } else { "Захват экрана недоступен в этой версии WebView" },
                             LiveSymbol { screen: true }
-                            span { "Экран" }
+                            span { {tr("Экран")} }
                         }
                     }
                 }

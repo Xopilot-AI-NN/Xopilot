@@ -1,4 +1,5 @@
 // Описание: Единая карточка хода работы и мышления в ленте чата (в стиле Claude).
+use crate::app::i18n::tr;
 use crate::{
     app::{
         chat::messages::message::markdown_html,
@@ -154,12 +155,12 @@ pub fn build_action_cards(
 
     let mut overview = Vec::new();
     if total_seconds > 0.05 {
-        overview.push(format!("{total_seconds:.1} с"));
+        overview.push(format!("{total_seconds:.1} {}", tr("с")));
     }
     if step_count > 0 {
         overview.push(format!(
             "{step_count} {}",
-            format_step_noun(step_count)
+            tr(format_step_noun(step_count))
         ));
     }
     if let Some(team) = &team {
@@ -226,13 +227,13 @@ pub fn build_action_cards(
                         icons::build_icon { name: "psychology_outlined" }
                     }
                     span { class: "work-log-heading",
-                        strong { "Ход работы" }
+                        strong { {tr("Ход работы")} }
                         if !overview.is_empty() {
                             span { class: "work-log-meta-pill", "{overview}" }
                         }
                     }
                     if let Some((phase, label)) = status {
-                        span { class: "work-state work-log-state", "data-state": phase, "{label}" }
+                        span { class: "work-state work-log-state", "data-state": phase, {tr(label)} }
                     }
                     if let Some(control) = pause_control {
                         {
@@ -241,7 +242,7 @@ pub fn build_action_cards(
                                 button {
                                     class: "work-pause-button",
                                     r#type: "button",
-                                    title: if paused { "Продолжить задачу" } else { "Поставить на паузу" },
+                                    title: if paused { tr("Продолжить задачу") } else { tr("Поставить на паузу") },
                                     onclick: move |event| {
                                         event.stop_propagation();
                                         event.prevent_default();
@@ -256,7 +257,7 @@ pub fn build_action_cards(
                                     icons::build_icon {
                                         name: if paused { "play_arrow" } else { "pause" },
                                     }
-                                    span { if paused { "Продолжить" } else { "Пауза" } }
+                                    span { if paused { {tr("Продолжить")} } else { {tr("Пауза")} } }
                                 }
                             }
                         }
@@ -281,7 +282,7 @@ pub fn build_action_cards(
                                                 details { class: "work-services work-disclosure",
                                                     summary { class: "work-entry-header",
                                                         span { class: "work-service-title",
-                                                            if group.len() == 1 { "Запрос к модели" }
+                                                            if group.len() == 1 { {tr("Запрос к модели")} }
                                                             else { "Запросы к модели · {group.len()}" }
                                                         }
                                                         span { class: "work-caret", icons::build_icon { name: "expand_more" } }
@@ -340,14 +341,14 @@ fn ReasoningCard(
 ) -> Element {
     let thought_label = if phase == "running" {
         if seconds > 0.05 {
-            format!("Думает · {seconds:.1} с")
+            format!("{} · {seconds:.1} {}", tr("Думает"), tr("с"))
         } else {
-            "Думает…".to_owned()
+            tr("Думает…").to_owned()
         }
     } else if seconds > 0.05 {
-        format!("Думал {seconds:.1} с")
+        format!("{} {seconds:.1} {}", tr("Думал"), tr("с"))
     } else {
-        "Мышление".to_owned()
+        tr("Мышление").to_owned()
     };
     rsx! {
         details {
@@ -376,12 +377,12 @@ fn ServiceStep(action: Action) -> Element {
             class: "work-service-step",
             "data-tool": action.tool.clone(),
             "data-state": action.state.clone(),
-            span { class: "work-service-title", "{title}" }
+            span { class: "work-service-title", {tr(title)} }
             span { class: "work-service-meta",
                 if action.seconds > 0.0 {
-                    small { "{action.seconds:.1} с" }
+                    small { "{action.seconds:.1} " {tr("с")} }
                 }
-                span { class: "work-timeline-status", "data-state": action.state.clone(), {action.status_label()} }
+                span { class: "work-timeline-status", "data-state": action.state.clone(), {tr(action.status_label())} }
             }
             if let Some(text) = action.output["result"].as_str().filter(|text| !text.trim().is_empty()) {
                 p { "{text}" }
@@ -452,7 +453,7 @@ fn ToolCard(
                 summary { class: "work-entry-header",
                     span { class: "work-entry-icon", icons::build_icon { name: icon } }
                     span { class: "action-heading",
-                        strong { "{display_title}" }
+                        strong { {tr(display_title)} }
                         if can_open && let Some(path) = file.clone() {
                             button { class: "work-tool-target work-file-link", r#type: "button", title: "Открыть {path} в редакторе проекта",
                                 onclick: move |event| {
@@ -474,7 +475,7 @@ fn ToolCard(
                         }
                     }
                     if action.state != "completed" {
-                        span { class: "work-timeline-status", "data-state": action.state.clone(), {action.status_label()} }
+                        span { class: "work-timeline-status", "data-state": action.state.clone(), {tr(action.status_label())} }
                     }
                     span { class: "work-caret", icons::build_icon { name: "expand_more" } }
                 }
@@ -491,18 +492,18 @@ fn ToolCard(
                     }
                     if let Some(result) = action.output.get("result") {
                         div { class: "work-tool-result",
-                            strong { "Результат" }
+                            strong { {tr("Результат")} }
                             pre { {result.as_str().map(str::to_owned).unwrap_or_else(|| serde_json::to_string_pretty(result).unwrap_or_default())} }
                         }
                     }
                     if !action.arguments.is_null() {
                         details { class: "themed-disclosure action-technical",
-                            summary { "Аргументы" }
+                            summary { {tr("Аргументы")} }
                             pre { {serde_json::to_string_pretty(&action.arguments).unwrap_or_default()} }
                         }
                     }
                     if action.seconds > 0.0 {
-                        small { class: "work-tool-time", "{action.seconds:.1} с" }
+                        small { class: "work-tool-time", "{action.seconds:.1} " {tr("с")} }
                     }
                 }
             }
@@ -520,7 +521,7 @@ fn ToolCard(
                         }
                     },
                     icons::build_icon { name: "draw" }
-                    "Открыть Canvas"
+                    {tr("Открыть Canvas")}
                 }
             }
         }

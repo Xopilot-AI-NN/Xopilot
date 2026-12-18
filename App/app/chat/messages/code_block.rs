@@ -1,3 +1,4 @@
+use crate::app::i18n::tr;
 use crate::{
     app::{
         shared::icons,
@@ -342,13 +343,13 @@ fn CodeCard(
         _ => "Запустить сохранённую версию",
     };
     rsx! {
-        section { class: "chat-code-card", "aria-label": "Блок кода",
+        section { class: "chat-code-card", "aria-label": tr("Блок кода"),
             header { class: "chat-code-bar",
                 strong { class: "chat-code-language", "{block.language}" }
                 if current.as_ref().is_some_and(|value| value.version > 0) { small { "Версия {current.as_ref().unwrap().version}" } }
                 div { class: "chat-code-actions",
                     if *editor.read() && compare.read().is_some() && !*confirm_leave.read() {
-                        button { class: "button", onclick: move |_| compare.set(None), "Закрыть сравнение" }
+                        button { class: "button", onclick: move |_| compare.set(None), {tr("Закрыть сравнение")} }
                         if *compare.read() == Some(Compare::Proposal) && let Some(candidate) = proposal.clone() {
                             button { class: "button primary", disabled: *saving.read(), onclick: move |_| { draft.set(candidate.clone()); compare.set(None); }, "Вставить в редактор" }
                         }
@@ -356,9 +357,9 @@ fn CodeCard(
                         button { class: "button", disabled: *saving.read(), onclick: move |_| {
                             if dirty { confirm_leave.set(true); } else { editor.set(false); }
                         }, "Отменить" }
-                        button { class: "button primary", disabled: !dirty || *saving.read(), onclick: move |_| start.call((true, false)), "Сохранить" }
+                        button { class: "button primary", disabled: !dirty || *saving.read(), onclick: move |_| start.call((true, false)), {tr("Сохранить")} }
                         if dirty { button { class: "button", disabled: !eligible || running || *saving.read(), title: reason, onclick: move |_| start.call((true, true)), "Сохранить и запустить" } }
-                        else { button { class: "button", disabled: !eligible || running || *saving.read(), title: reason, onclick: move |_| start.call((false, true)), "Запустить" } }
+                        else { button { class: "button", disabled: !eligible || running || *saving.read(), title: reason, onclick: move |_| start.call((false, true)), {tr("Запустить")} } }
                         button { class: "button", disabled: *saving.read(), onclick: move |_| compare.set(Some(Compare::Original)), "Сравнить с исходным" }
                         button { class: "button", disabled: draft_text == block.original || *saving.read(), onclick: {
                             let original = block.original.clone(); move |_| { draft.set(original.clone()); compare.set(None); }
@@ -390,10 +391,10 @@ fn CodeCard(
                         button { class: "button", disabled: current.is_none(), onclick: {
                             let initial = saved_text.to_owned();
                             move |_| { draft.set(initial.clone()); compare.set(None); editor.set(true); }
-                        }, "Редактировать код" }
+                        }, {tr("Редактировать код")} }
                     }
                     button {
-                        class: "button", title: "Открыть копию в Canvas",
+                        class: "button", title: tr("Открыть копию в Canvas"),
                         disabled: current.is_none() || *saving.read() || compare.read().is_some(),
                         onclick: {
                             let language = block.language.clone();
@@ -424,9 +425,9 @@ fn CodeCard(
                                 }
                             }
                         },
-                        "В Canvas"
+                        {tr("В Canvas")}
                     }
-                    button { class: "plain-icon", title: "Скачать код", "aria-label": "Скачать код", disabled: current.is_none(),
+                    button { class: "plain-icon", title: tr("Скачать код"), "aria-label": tr("Скачать код"), disabled: current.is_none(),
                         onclick: {
                             let source = if *editor.read() { draft_text.clone() } else { saved_text.to_owned() };
                             let extension = match block.language.as_str() { "rhai" => "rhai", "rust" | "rs" => "rs", "python" | "py" => "py", "javascript" | "js" => "js", "typescript" | "ts" => "ts", "html" => "html", "css" => "css", "json" => "json", _ => "txt" };
@@ -437,7 +438,7 @@ fn CodeCard(
                         },
                         icons::build_icon { name: "download_outlined" }
                     }
-                    button { class: "plain-icon", title: "Копировать код", "aria-label": "Копировать код", onclick: copy,
+                    button { class: "plain-icon", title: tr("Копировать код"), "aria-label": tr("Копировать код"), onclick: copy,
                         icons::build_icon { name: "content_copy" }
                     }
                 }
@@ -468,7 +469,7 @@ fn CodeCard(
                     if *confirm_leave.read() {
                         div { class: "chat-code-overlay-panel", role: "alert",
                             p { "Отбросить несохранённые правки?" }
-                            button { class: "button", onclick: move |_| confirm_leave.set(false), "Продолжить редактирование" }
+                            button { class: "button", onclick: move |_| confirm_leave.set(false), {tr("Продолжить редактирование")} }
                             button { class: "button danger", onclick: move |_| { confirm_leave.set(false); editor.set(false); }, "Отбросить правки" }
                         }
                     } else if let Some(comparison) = *compare.read() {
@@ -538,7 +539,7 @@ fn CodeCard(
                 div { class: "chat-code-result", role: "status",
                     if running {
                         strong { "Выполняется…" }
-                        button { class: "button", onclick: move |_| { if let Some(token) = token.peek().as_ref() { token.cancel(); } }, "Остановить" }
+                        button { class: "button", onclick: move |_| { if let Some(token) = token.peek().as_ref() { token.cancel(); } }, {tr("Остановить")} }
                         if !live_output.read().0.is_empty() {
                             small { "stdout" }
                             pre { "{String::from_utf8_lossy(&live_output.read().0)}" }
@@ -596,8 +597,8 @@ pub(crate) fn Diff(
         .take_while(|(a, b)| a == b)
         .count();
     rsx! {
-        div { class: "chat-code-diff", "aria-label": "Сравнение версий",
-            if before == after { p { "Нет изменений" } }
+        div { class: "chat-code-diff", "aria-label": tr("Сравнение версий"),
+            if before == after { p { {tr("Нет изменений")} } }
             else {
                 p { "Изменения со строки {same_start + 1}" }
                 pre {

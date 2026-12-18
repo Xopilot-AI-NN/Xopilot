@@ -1,4 +1,5 @@
 // Описание: Рабочая область Canvas с локальным сохранением и предпросмотром.
+use crate::app::i18n::tr;
 use super::drawing::build_drawing;
 use crate::{
     app::{
@@ -270,21 +271,21 @@ pub fn build_canvas_dialog() -> Element {
             "Вставьте данные из таблицы или начните с первой ячейки…"
         }
         "web" => {
-            "Введите HTML, встроенные CSS и JavaScript…"
+            tr("Введите HTML, встроенные CSS и JavaScript…")
         }
         "site" => "https://example.org",
-        "code" => "Введите код…",
-        _ => "Начните писать…",
+        "code" => tr("Введите код…"),
+        _ => tr("Начните писать…"),
     };
     let busy = *saving.read() || *removing.read();
     let state_label = if busy {
-        "Подождите…"
+        tr("Подождите…")
     } else if *dirty.read() {
-        "Есть несохранённые изменения"
+        tr("Есть несохранённые изменения")
     } else if can_delete {
-        "Сохранено на устройстве"
+        tr("Сохранено на устройстве")
     } else {
-        "Новый документ"
+        tr("Новый документ")
     };
     rsx! {
         style { {include_str!("workbench.css")} }
@@ -297,9 +298,9 @@ pub fn build_canvas_dialog() -> Element {
                     icons::build_icon { name: "folder_open" }
                     build_select {
                         id: "canvas-document",
-                        label: "Документ",
+                        label: tr("Документ"),
                         value: document.id.clone(),
-                        options: std::iter::once((String::new(), "Новый документ".to_owned()))
+                        options: std::iter::once((String::new(), tr("Новый документ").to_owned()))
                             .chain(docs.read().iter().map(|doc| (doc.id.clone(), doc.title.clone())))
                             .collect::<Vec<_>>(),
                         onchange: move |id: String| {
@@ -314,16 +315,16 @@ pub fn build_canvas_dialog() -> Element {
                     }
                     button {
                         class: "canvas-tool canvas-new",
-                        title: "Новый Canvas",
-                        "aria-label": "Новый Canvas",
+                        title: tr("Новый Canvas"),
+                        "aria-label": tr("Новый Canvas"),
                         onclick: move |_| choose_document(new_document(state)),
                         icons::build_icon { name: "add" }
-                        span { "Новый" }
+                        span { {tr("Новый")} }
                     }
                 }
                 div { class: "canvas-titlebar",
                     label { class: "canvas-title-field",
-                        span { "Название" }
+                        span { {tr("Название")} }
                         input {
                             id: "canvas-title",
                             placeholder: "Без названия",
@@ -339,8 +340,8 @@ pub fn build_canvas_dialog() -> Element {
                             button {
                                 id: "canvas-actions-trigger",
                                 class: "canvas-tool",
-                                "aria-label": "Действия Canvas",
-                                title: "Действия Canvas",
+                                "aria-label": tr("Действия Canvas"),
+                                title: tr("Действия Canvas"),
                                 "aria-haspopup": "menu",
                                 "aria-expanded": *actions.read(),
                                 "aria-controls": "canvas-actions-menu",
@@ -397,7 +398,7 @@ pub fn build_canvas_dialog() -> Element {
                         }
                         button {
                             class: "button primary canvas-save",
-                            title: "Сохранить (Ctrl/⌘+S)",
+                            title: tr("Сохранить (Ctrl/⌘+S)"),
                             "aria-keyshortcuts": "Control+S Meta+S",
                             disabled: busy,
                             onclick: move |_| {
@@ -427,14 +428,14 @@ pub fn build_canvas_dialog() -> Element {
                                     state::report(state, result);
                                 });
                             },
-                            "Сохранить"
+                            {tr("Сохранить")}
                         }
                     }
                 }
             }
             if pending.read().is_some() {
                 div { class: "canvas-guard", role: "alert",
-                    p { "Есть несохранённые изменения. Переключить документ?" }
+                    p { {tr("Есть несохранённые изменения. Переключить документ?")} }
                     div { class: "canvas-guard-actions",
                         button {
                             class: "button danger",
@@ -442,12 +443,12 @@ pub fn build_canvas_dialog() -> Element {
                                 let next = pending.write().take();
                                 if let Some(next) = next { open_document(next); }
                             },
-                            "Отбросить изменения"
+                            {tr("Отбросить изменения")}
                         }
                         button {
                             class: "button",
                             onclick: move |_| pending.set(None),
-                            "Продолжить редактирование"
+                            {tr("Продолжить редактирование")}
                         }
                     }
                 }
@@ -456,7 +457,7 @@ pub fn build_canvas_dialog() -> Element {
                 div { class: "canvas-guard", role: "alert",
                     p { "Удалить этот Canvas вместе с несохранёнными изменениями?" }
                     div { class: "canvas-guard-actions",
-                        button { class: "button", onclick: move |_| deleting.set(false), "Отмена" }
+                        button { class: "button", onclick: move |_| deleting.set(false), {tr("Отмена")} }
                         button {
                             class: "button danger",
                             disabled: busy,
@@ -486,12 +487,12 @@ pub fn build_canvas_dialog() -> Element {
             div { class: "canvas-artifact",
                 div { class: "canvas-toolbar",
                     div { class: "canvas-format",
-                        span { "Вид" }
+                        span { {tr("Вид")} }
                         build_select {
                             id: "canvas-kind",
-                            label: "Вид Canvas",
+                            label: tr("Вид Canvas"),
                             value: kind.to_owned(),
-                            options: KINDS.iter().map(|(id, name, _)| ((*id).into(), (*name).into())).collect::<Vec<_>>(),
+                            options: KINDS.iter().map(|(id, name, _)| ((*id).into(), tr(name).into())).collect::<Vec<_>>(),
                             onchange: move |kind: String| {
                                 if canvas_kind(&current.peek()) == kind { return; }
                                 set_canvas_kind(&mut current.write(), kind);
@@ -502,7 +503,7 @@ pub fn build_canvas_dialog() -> Element {
                         }
                     }
                     if !drawing {
-                        div { class: "canvas-views", role: "group", "aria-label": "Режим просмотра Canvas",
+                        div { class: "canvas-views", role: "group", "aria-label": tr("Режим просмотра Canvas"),
                             for (choice, label) in [
                                 (View::Edit, "Редактор"), (View::Split, "Рядом"),
                                 (View::Preview, "Предпросмотр"), (View::Changes, "Изменения")
@@ -511,7 +512,7 @@ pub fn build_canvas_dialog() -> Element {
                                     class: "canvas-view",
                                     "aria-pressed": active_view == choice,
                                     onclick: move |_| view.set(choice),
-                                    "{label}"
+                                    {tr(label)}
                                 }
                             }
                         }
@@ -533,14 +534,14 @@ pub fn build_canvas_dialog() -> Element {
                     }
                 } else {
                     div { class: "canvas-panes", "data-view": active_view.name(),
-                        section { class: "canvas-pane canvas-source", "aria-label": "Редактор Canvas",
+                        section { class: "canvas-pane canvas-source", "aria-label": tr("Редактор Canvas"),
                             hidden: matches!(active_view, View::Preview | View::Changes),
                             div { class: "canvas-pane-heading",
-                                span { "{source_label}" }
+                                span { {tr(source_label)} }
                                 div { class: "canvas-source-tools",
                                     for (command, icon, label) in [("undo", "↶", "Отменить правку"), ("redo", "↷", "Повторить правку")] {
                                         button {
-                                            class: "canvas-tool", title: label, "aria-label": label,
+                                            class: "canvas-tool", title: tr(label), "aria-label": tr(label),
                                             onclick: move |_| {
                                                 document::eval(&format!("const field = document.getElementById('canvas-content'); if (field && !field.closest('[hidden], [inert]')) {{ field.focus(); document.execCommand('{command}'); }}"));
                                             },
@@ -548,7 +549,7 @@ pub fn build_canvas_dialog() -> Element {
                                         }
                                     }
                                     button {
-                                        class: "canvas-tool", title: "Добавить выделенный фрагмент в черновик чата",
+                                        class: "canvas-tool", title: tr("Добавить выделенный фрагмент в черновик чата"),
                                         onclick: move |_| {
                                             let chat = state.peek().active;
                                             let edits = save_version.peek().edits;
@@ -573,14 +574,14 @@ pub fn build_canvas_dialog() -> Element {
                                                 status.set("Фрагмент добавлен в черновик чата".into());
                                             });
                                         },
-                                        "В черновик чата"
+                                        {tr("В черновик чата")}
                                     }
                                 }
                                 if kind == "text" {
                                     div {
                                         class: "canvas-markup-tools",
                                         role: "group",
-                                        "aria-label": "Форматирование текста",
+                                        "aria-label": tr("Форматирование текста"),
                                         for (icon, label, prefix, suffix, shortcut, keys) in [
                                             ("format_bold", "Жирный текст", "**", "**", "b", "Control+B Meta+B"),
                                             ("format_italic", "Курсив", "*", "*", "i", "Control+I Meta+I"),
@@ -588,8 +589,8 @@ pub fn build_canvas_dialog() -> Element {
                                         ] {
                                             button {
                                                 class: "canvas-tool canvas-markup-tool",
-                                                title: label,
-                                                "aria-label": label,
+                                                title: tr(label),
+                                                "aria-label": tr(label),
                                                 "aria-keyshortcuts": (!keys.is_empty()).then_some(keys),
                                                 "data-canvas-shortcut": (!shortcut.is_empty()).then_some(shortcut),
                                                 onclick: move |_| insert_markup(prefix, suffix),
@@ -604,21 +605,21 @@ pub fn build_canvas_dialog() -> Element {
                                         }
                                     }
                                 } else if can_toggle_wrap {
-                                    div { class: "canvas-source-tools", role: "group", "aria-label": "Инструменты редактора",
+                                    div { class: "canvas-source-tools", role: "group", "aria-label": tr("Инструменты редактора"),
                                         if kind == "table" {
                                             button {
                                                 class: "canvas-tool canvas-tab",
                                                 onclick: move |_| insert_markup("\t", ""),
-                                                "Вставить табуляцию"
+                                                {tr("Вставить табуляцию")}
                                             }
                                         }
                                         button {
                                             class: "canvas-tool canvas-wrap",
-                                            title: "Перенос длинных строк",
+                                            title: tr("Перенос длинных строк"),
                                             "aria-pressed": wraps,
                                             "aria-controls": "canvas-content",
                                             onclick: move |_| wrap_source.toggle(),
-                                            "Перенос строк"
+                                            {tr("Перенос строк")}
                                         }
                                     }
                                 }
@@ -627,11 +628,11 @@ pub fn build_canvas_dialog() -> Element {
                                 key: "{session}",
                                 id: "canvas-content",
                                 class: "canvas-content",
-                                "aria-label": "Содержимое Canvas",
+                                "aria-label": tr("Содержимое Canvas"),
                                 "aria-describedby": if kind == "table" { Some("canvas-table-hint") } else { None },
                                 spellcheck: kind == "text",
                                 wrap: if wraps { "soft" } else { "off" },
-                                placeholder,
+                                placeholder: tr(placeholder),
                                 value: "{document.content}",
                                 oninput: move |e| {
                                     current.write().content = e.value();
@@ -645,21 +646,21 @@ pub fn build_canvas_dialog() -> Element {
                             }
                         }
                         if active_view == View::Changes {
-                            section { class: "canvas-pane canvas-changes", "aria-label": "Изменения Canvas",
+                            section { class: "canvas-pane canvas-changes", "aria-label": tr("Изменения Canvas"),
                                 div { class: "canvas-pane-heading",
-                                    if can_delete { "Сравнение с последним сохранением" } else { "Сравнение с исходным текстом" }
+                                    if can_delete { {tr("Сравнение с последним сохранением")} } else { {tr("Сравнение с исходным текстом")} }
                                 }
                                 crate::app::chat::messages::code_block::Diff {
                                     before: baseline.read().clone(), after: document.content.clone()
                                 }
                             }
                         } else if active_view != View::Edit {
-                            section { class: "canvas-pane canvas-preview", "aria-label": "Предпросмотр",
-                                div { class: "canvas-pane-heading", "Предпросмотр" }
+                            section { class: "canvas-pane canvas-preview", "aria-label": tr("Предпросмотр"),
+                                div { class: "canvas-pane-heading", {tr("Предпросмотр")} }
                                 if (kind == "table" && document.content.is_empty()) || (kind != "table" && document.content.trim().is_empty()) {
                                     div { class: "canvas-empty",
                                         icons::build_icon { name: "description" }
-                                        p { "Здесь появится предпросмотр, когда вы добавите содержимое." }
+                                        p { {tr("Здесь появится предпросмотр, когда вы добавите содержимое.")} }
                                     }
                                 } else if matches!(kind, "web" | "site") {
                                     CanvasWebPreview { key: "{session}", site: kind == "site", content: document.content.clone() }
@@ -670,7 +671,7 @@ pub fn build_canvas_dialog() -> Element {
                                         class: "canvas-markdown markdown",
                                         tabindex: 0,
                                         role: "region",
-                                        "aria-label": "Предпросмотр Markdown",
+                                        "aria-label": tr("Предпросмотр Markdown"),
                                         dangerous_inner_html: crate::app::chat::messages::message::markdown_html(&document.content),
                                     }
                                 }

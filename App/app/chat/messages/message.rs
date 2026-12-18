@@ -1,5 +1,6 @@
 // Файл: App/app/chat/messages/message.rs
 // Описание: Markdown очищается перед отображением; HTML модели не исполняется.
+use crate::app::i18n::tr;
 use crate::app::shared::icons;
 use crate::{
     app::state::{self, AppState},
@@ -94,7 +95,7 @@ fn ReplyReference(original: i64) -> Element {
     rsx! {
         button {
             class: "reply-preview",
-            "aria-label": "Перейти к исходному сообщению",
+            "aria-label": tr("Перейти к исходному сообщению"),
             disabled: !available,
             onclick: move |_| state.write().reply_jump = Some(original),
             "{preview}"
@@ -271,7 +272,7 @@ pub fn build_message(
                         span { class: "message-edit-measure", "aria-hidden": "true", "{text}\u{200b}" }
                         textarea {
                             class: "message-edit-field",
-                            "aria-label": "Текст сообщения",
+                            "aria-label": tr("Текст сообщения"),
                             rows: 1,
                             value: "{text}",
                             disabled: *saving.read(),
@@ -322,13 +323,13 @@ pub fn build_message(
                         class: "button",
                         disabled: *saving.read(),
                         onclick: move |_| cancel_edit.call(()),
-                        "Отмена"
+                        {tr("Отмена")}
                     }
                     button {
                         class: "button primary",
                         disabled: locked || *saving.read() || *text.read() == *original.read(),
                         onclick: move |_| save_edit.call(()),
-                        if *saving.read() { "Сохранение…" } else { "Сохранить" }
+                        if *saving.read() { {tr("Сохранение…")} } else { {tr("Сохранить")} }
                     }
                 }
             } else {
@@ -348,8 +349,8 @@ pub fn build_message(
                 } else {
                     button {
                         class: "message-action message-edit-trigger",
-                        title: "Изменить сообщение",
-                        "aria-label": "Изменить сообщение",
+                        title: tr("Изменить сообщение"),
+                        "aria-label": tr("Изменить сообщение"),
                         "aria-expanded": *editing.read(),
                         disabled: locked || *editing.read(),
                         onclick: move |_| begin_edit.call(()),
@@ -358,8 +359,8 @@ pub fn build_message(
                 }
                 button {
                     class: "message-action",
-                    title: "Копировать",
-                    "aria-label": "Копировать",
+                    title: tr("Копировать"),
+                    "aria-label": tr("Копировать"),
                     onclick: move |_| {
                         let text = serde_json::to_string(&copy_text).unwrap_or_default();
                         spawn(async move {
@@ -395,8 +396,8 @@ pub fn build_message(
                     button {
                         id: format!("message-action-{id}"),
                         class: "message-action",
-                        title: "Действия сообщения",
-                        "aria-label": "Действия сообщения",
+                        title: tr("Действия сообщения"),
+                        "aria-label": tr("Действия сообщения"),
                         "aria-haspopup": "menu",
                         "aria-expanded": *actions.read(),
                         onclick: move |_| {
@@ -422,7 +423,7 @@ pub fn build_message(
                                 icons::build_icon {
                                     name: "format_quote",
                                 }
-                                "Ответить"
+                                {tr("Ответить")}
                             }
                             button {
                                 class: "popup-item",
@@ -437,7 +438,7 @@ pub fn build_message(
                                     }
                                 },
                                 icons::build_icon { name: "add_comment_outlined" }
-                                "Создать ветку отсюда"
+                                {tr("Создать ветку отсюда")}
                             }
                             button {
                                 class: "popup-item",
@@ -464,9 +465,9 @@ pub fn build_message(
                                     name: "bookmark_border",
                                 }
                                 if marked {
-                                    "Убрать закладку"
+                                    {tr("Убрать закладку")}
                                 } else {
-                                    "В закладки"
+                                    {tr("В закладки")}
                                 }
                             }
                             button {
@@ -476,7 +477,7 @@ pub fn build_message(
                                 icons::build_icon {
                                     name: "edit",
                                 }
-                                "Изменить"
+                                {tr("Изменить")}
                             }
                             button {
                                 class: "popup-item danger",
@@ -488,7 +489,7 @@ pub fn build_message(
                                 icons::build_icon {
                                     name: "delete_outline",
                                 }
-                                "Удалить"
+                                {tr("Удалить")}
                             }
                         }
                     }
@@ -496,7 +497,7 @@ pub fn build_message(
                 if marked {
                     span {
                         class: "message-bookmarked",
-                        title: "В закладках",
+                        title: tr("В закладках"),
                         icons::build_icon {
                             name: "bookmark_border",
                         }
@@ -514,7 +515,7 @@ pub fn build_message(
                 div {
                     class: "row",
                     span {
-                        "Удалить сообщение?"
+                        {tr("Удалить сообщение?")}
                     }
                     button {
                         class: "button danger",
@@ -538,12 +539,12 @@ pub fn build_message(
                                 state::report(state, result);
                             });
                         },
-                        "Да"
+                        {tr("Да")}
                     }
                     button {
                         class: "button",
                         onclick: move |_| deleting.set(false),
-                        "Отмена"
+                        {tr("Отмена")}
                     }
                 }
             }
@@ -564,11 +565,11 @@ pub(crate) fn RetryReply(request: i64) -> Element {
         button {
             class: "message-action message-retry",
             r#type: "button",
-            title: "Повторить запрос",
+            title: tr("Повторить запрос"),
             disabled: disabled(),
             onclick: move |_| state::retry(app, request),
             icons::build_icon { name: "refresh" }
-            span { "Повторить" }
+            span { {tr("Повторить")} }
         }
     }
 }

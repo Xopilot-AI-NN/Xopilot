@@ -1,4 +1,5 @@
 // Описание: Настройки памяти и управление сохранёнными записями.
+use crate::app::i18n::tr;
 use crate::{
     app::{
         shared::{icons, select::build_select},
@@ -39,7 +40,7 @@ pub fn build_memory(mut dirty: Signal<bool>) -> Element {
             section { class: "memory-card", "aria-label": "Память",
                 if load.finished() {
                     p { "Не удалось загрузить память." }
-                    button { class: "button", onclick: move |_| load.restart(), "Повторить" }
+                    button { class: "button", onclick: move |_| load.restart(), {tr("Повторить")} }
                 } else {
                     p { role: "status", "Загружаем память…" }
                 }
@@ -131,7 +132,7 @@ pub fn build_memory(mut dirty: Signal<bool>) -> Element {
                                 update_dirty(dirty, selected, text, category);
                             },
                         }
-                        button { class: "button", onclick: move |_| { dirty.set(false); editing.set(false); }, "Отмена" }
+                        button { class: "button", onclick: move |_| { dirty.set(false); editing.set(false); }, {tr("Отмена")} }
                         button {
                             class: "button primary", disabled: text.read().trim().is_empty(),
                             onclick: move |_| {
@@ -315,7 +316,7 @@ fn MemoryEditor(
                         }
                     }
                     div { class: "memory-entry-actions",
-                        button { class: "button", r#type: "button", onclick: move |_| proposal.set(None), "Отмена" }
+                        button { class: "button", r#type: "button", onclick: move |_| proposal.set(None), {tr("Отмена")} }
                         button { class: "button primary", r#type: "button", disabled: !enabled,
                             onclick: move |_| {
                                 let result = state::store(state).and_then(|store| {

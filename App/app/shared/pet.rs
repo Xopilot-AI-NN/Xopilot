@@ -8,6 +8,7 @@ pub(crate) mod atlas;
 )]
 mod desktop;
 
+use crate::app::i18n::tr;
 use atlas::{
     Clip, Layout, Manifest,
     library::{self, Load, Mode, Settings},
@@ -234,30 +235,30 @@ pub(crate) fn build_pet_menu(
         button {
             class: "popup-item pet-menu-toggle",
             role: "menuitem",
-            "aria-label": "Питомцы",
+            "aria-label": tr("Питомцы"),
             "aria-expanded": *open.read(),
             onclick: move |_| open.toggle(),
             icons::build_icon { name: "pets" }
-            "Питомцы"
+            {tr("Питомцы")}
             icons::build_icon { name: if *open.read() { "expand_less" } else { "expand_more" } }
         }
         if *open.read() {
-            div { class: "pet-menu-options", role: "group", "aria-label": "Действия питомца",
+            div { class: "pet-menu-options", role: "group", "aria-label": tr("Действия питомца"),
                 button { class: "popup-item", role: "menuitem", disabled: locked,
                     onclick: move |_| context.update(|settings| {
                         settings.mode = if settings.mode == Mode::Visible { Mode::Hidden } else { Mode::Visible };
                     }),
                     match mode {
-                        Some(Mode::Visible) => "Скрыть питомца",
-                        Some(Mode::Hidden) => "Показать питомца",
-                        _ => "Включить питомца",
+                        Some(Mode::Visible) => tr("Скрыть питомца"),
+                        Some(Mode::Hidden) => tr("Показать питомца"),
+                        _ => tr("Включить питомца"),
                     }
                 }
                 if mode == Some(Mode::Visible) {
-                    button { class: "popup-item", role: "menuitem", disabled: locked, onclick: move |_| context.rest(false), "Разбудить" }
-                    button { class: "popup-item", role: "menuitem", disabled: locked, onclick: move |_| context.rest(true), "Уложить спать" }
+                    button { class: "popup-item", role: "menuitem", disabled: locked, onclick: move |_| context.rest(false), {tr("Разбудить")} }
+                    button { class: "popup-item", role: "menuitem", disabled: locked, onclick: move |_| context.rest(true), {tr("Уложить спать")} }
                 }
-                button { class: "popup-item", role: "menuitem", onclick: move |_| on_settings.call(()), "Настроить питомцев" }
+                button { class: "popup-item", role: "menuitem", onclick: move |_| on_settings.call(()), {tr("Настроить питомцев")} }
             }
         }
     }

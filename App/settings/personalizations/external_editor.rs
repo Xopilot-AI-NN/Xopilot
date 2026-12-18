@@ -1,4 +1,5 @@
 // Описание: Глобальное предпочтение внешнего редактора Linux.
+use crate::app::i18n::tr;
 use std::path::{Path, PathBuf};
 
 use crate::{
@@ -166,7 +167,7 @@ pub(super) fn build_external_editor(
                 button { class: "button", r#type: "button", onclick: move |_| {
                     load_error.set(None);
                     load.restart();
-                }, "Повторить" }
+                }, {tr("Повторить")} }
             } else {
                 p { class: "notice", role: "status", "Загружаем настройку редактора…" }
             }
@@ -252,7 +253,7 @@ pub(super) fn build_external_editor(
 
     rsx! {
         build_select {
-            id: "external-editor-choice", label: "Редактор по умолчанию", value: draft.kind,
+            id: "external-editor-choice", label: tr("Редактор по умолчанию"), value: draft.kind,
             disabled: action.is_some(),
             options: EDITORS.into_iter().map(|(kind, label)| (editor_key(&kind).into(), label.into())).collect::<Vec<_>>(),
             onchange: move |value: String| {
@@ -298,13 +299,13 @@ pub(super) fn build_external_editor(
                 button {
                     class: "button", r#type: "button", disabled: action.is_some() || validation.is_some(),
                     onclick: move |_| run(Action::Check),
-                    if action == Some(Action::Check) { "Проверяем…" } else { "Проверить наличие" }
+                    if action == Some(Action::Check) { {tr("Проверяем…")} } else { {tr("Проверить наличие")} }
                 }
             }
             button {
                 class: "button primary", r#type: "button", disabled: action.is_some() || !dirty || validation.is_some(),
                 onclick: move |_| run(Action::Save),
-                if action == Some(Action::Save) { "Сохраняем…" } else { "Сохранить" }
+                if action == Some(Action::Save) { {tr("Сохраняем…")} } else { {tr("Сохранить")} }
             }
         }
         match check.read().as_ref() {

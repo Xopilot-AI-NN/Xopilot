@@ -1,4 +1,5 @@
 // Описание: Компактная карточка модели с действием справа.
+use crate::app::i18n::tr;
 use crate::{
     app::{
         shared::icons,
@@ -189,7 +190,7 @@ pub fn build_model_row(
                             if cfg!(target_os = "android") {
                                 "Отменить"
                             } else {
-                                "Пауза"
+                                {tr("Пауза")}
                             }
                         }
                     } else if installed {
@@ -217,7 +218,7 @@ pub fn build_model_row(
                             if selected {
                                 "Выбрана"
                             } else {
-                                "Выбрать"
+                                {tr("Выбрать")}
                             }
                         }
                         if let Some(Ok(Some(revision))) = update.read().as_ref() {
@@ -251,9 +252,9 @@ pub fn build_model_row(
                             class: "button",
                             onclick: move |_| state::report(state, model_installer::start(spec.id)),
                             if progress.downloaded > 0 {
-                                "Продолжить"
+                                {tr("Продолжить")}
                             } else {
-                                "Скачать"
+                                {tr("Скачать")}
                             }
                         }
                     }
@@ -287,7 +288,7 @@ pub fn build_model_row(
                         button {
                             class: "button",
                             onclick: move |_| deleting.set(false),
-                            "Отмена"
+                            {tr("Отмена")}
                         }
                         button {
                             class: "button danger",

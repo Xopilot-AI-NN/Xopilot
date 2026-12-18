@@ -1,4 +1,5 @@
 // Описание: Выпадающее меню следует за кнопкой и остаётся внутри экрана/клавиатуры.
+use crate::app::i18n::tr;
 use dioxus::prelude::*;
 /// Размещает меню у кнопки в пределах экрана и обрабатывает клавиатуру.
 #[component]
@@ -36,7 +37,7 @@ pub fn build_popover(
         button {
             class: "floating-scrim",
             r#type: "button",
-            "aria-label": "Закрыть выпадающее меню",
+            "aria-label": tr("Закрыть выпадающее меню"),
             tabindex: -1,
             onclick: move |_| onclose.call(()),
         }

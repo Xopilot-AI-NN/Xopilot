@@ -1,3 +1,4 @@
+use crate::app::i18n::tr;
 use std::path::PathBuf;
 
 use dioxus::{core::spawn_forever, prelude::*};
@@ -96,37 +97,37 @@ pub(crate) fn build_pet_settings() -> Element {
     let mode_label = match options.mode {
         Mode::Disabled => "Отключён",
         Mode::Hidden => "Скрыт",
-        Mode::Visible => "Активен",
+        Mode::Visible => tr("Активен"),
     };
     rsx! {
-        div { class: "pet-preferences", "aria-label":"Настройки питомцев",
+        div { class: "pet-preferences", "aria-label":tr("Настройки питомцев"),
             div { class:"pet-library-head",
                 div { class:"pet-library-title",
-                    strong { "Мои питомцы" }
-                    small { "Выберите персонажа или загрузите свой атлас." }
+                    strong { {tr("Мои питомцы")} }
+                    small { {tr("Выберите персонажа или загрузите свой атлас.")} }
                 }
                 span { class:"pet-mode-badge", "data-active": options.mode == Mode::Visible, "{mode_label}" }
             }
-            label { "Персонаж"
+            label { {tr("Персонаж")}
                 crate::app::shared::select::build_select {
-                    id: "pet-choice", label: "Выбрать питомца", value: selected, disabled: busy,
+                    id: "pet-choice", label: tr("Выбрать питомца"), value: selected, disabled: busy,
                     options: std::iter::once((String::new(), "Лавандовый · встроенный".into())).chain(data.pets.iter().map(|pet| (pet.id.to_string(), pet.name.clone()))).collect::<Vec<_>>(),
                     onchange: move |value: String| { remove.set(false); rename.set(None); context.update(|settings| settings.active_pet = uuid::Uuid::parse_str(&value).ok()); },
                 }
             }
             div { class:"row pet-library-actions",
                 match options.mode {
-                    Mode::Disabled => rsx! { button { class:"button primary", disabled:busy, onclick:move |_| context.update(|s| s.mode=Mode::Visible), "Включить" } },
-                    Mode::Hidden => rsx! { button { class:"button primary", disabled:busy, onclick:move |_| context.update(|s| s.mode=Mode::Visible), "Показать" } },
-                    Mode::Visible => rsx! { button { class:"button", disabled:busy, onclick:move |_| context.update(|s| s.mode=Mode::Hidden), "Скрыть" } },
+                    Mode::Disabled => rsx! { button { class:"button primary", disabled:busy, onclick:move |_| context.update(|s| s.mode=Mode::Visible), {tr("Включить")} } },
+                    Mode::Hidden => rsx! { button { class:"button primary", disabled:busy, onclick:move |_| context.update(|s| s.mode=Mode::Visible), {tr("Показать")} } },
+                    Mode::Visible => rsx! { button { class:"button", disabled:busy, onclick:move |_| context.update(|s| s.mode=Mode::Hidden), {tr("Скрыть")} } },
                 }
-                if options.mode != Mode::Disabled { button { class:"button", disabled:busy, onclick:move |_| context.update(|s| s.mode=Mode::Disabled), "Отключить" } }
+                if options.mode != Mode::Disabled { button { class:"button", disabled:busy, onclick:move |_| context.update(|s| s.mode=Mode::Disabled), {tr("Отключить")} } }
                 button { class:"button pet-add", "aria-expanded": *editing.read(), "aria-controls":"pet-import-fields", onclick:move |_| editing.toggle(),
                     crate::app::shared::icons::build_icon { name: if *editing.read() { "close" } else { "add" } }
-                    if *editing.read() { "Закрыть импорт" } else { "Добавить питомца" }
+                    if *editing.read() { "Закрыть импорт" } else { {tr("Добавить питомца")} }
                 }
                 if let Some(pet) = custom {
-                    button { class:"button", disabled:busy, onclick:{ let current = pet.name.clone(); move |_| { rename.set(Some(current.clone())); remove.set(false); } }, "Переименовать" }
+                    button { class:"button", disabled:busy, onclick:{ let current = pet.name.clone(); move |_| { rename.set(Some(current.clone())); remove.set(false); } }, {tr("Переименовать")} }
                     button { class:"button", disabled:busy, onclick:{ let id = pet.id; move |_| {
                         if !*remove.peek() { remove.set(true); return; }
                         if *context.working.peek() { return; }
@@ -143,7 +144,7 @@ pub(crate) fn build_pet_settings() -> Element {
                 div { class:"pet-import",
                     label { "Новое имя" input { value:"{value}", maxlength:80, oninput:move |event| rename.set(Some(event.value())) } }
                     div { class:"row",
-                        button { class:"button", onclick:move |_| rename.set(None), "Отмена" }
+                        button { class:"button", onclick:move |_| rename.set(None), {tr("Отмена")} }
                         button { class:"button primary", disabled:busy || value.trim().is_empty(), onclick:move |_| {
                             let Some(value) = rename.peek().clone() else { return; };
                             if *context.working.peek() { return; }
@@ -160,10 +161,10 @@ pub(crate) fn build_pet_settings() -> Element {
             div { class:"pet-destination",
             match &monitors {
                 Ok(items) if !items.is_empty() => rsx! {
-                    label { class:"pet-placement", "Где живёт"
+                    label { class:"pet-placement", {tr("Где живёт")}
                         crate::app::shared::select::build_select { id:"pet-destination", label:"Расположение питомца", disabled:busy,
                             value: if options.desktop { "desktop" } else { "chat" },
-                            options: vec![("chat".into(), "В чате Xopilot".into()), ("desktop".into(), "На рабочем столе".into())],
+                            options: vec![("chat".into(), tr("В чате Xopilot").into()), ("desktop".into(), tr("На рабочем столе").into())],
                             onchange:move |value: String| context.update(|s| s.desktop = value=="desktop"),
                         }
                     }
@@ -180,7 +181,7 @@ pub(crate) fn build_pet_settings() -> Element {
                 _ => rsx! { p { class:"pet-hint", "Монитор не найден. Питомец доступен в чате." } },
             }
             }
-            details { class:"pet-help", summary { "Как взаимодействовать" }
+            details { class:"pet-help", summary { {tr("Как взаимодействовать")} }
                 p { "Щёлкните по питомцу, чтобы разбудить или успокоить. Чтобы переместить его, перетащите за фигурку. Спрайт — до 24 кадр/с, движение обновляется в такт экрану." }
             }
             if *editing.read() {

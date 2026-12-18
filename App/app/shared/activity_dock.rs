@@ -1,4 +1,5 @@
 // Описание: Уведомления и фактический прогресс расположены над строкой ввода.
+use crate::app::i18n::tr;
 use crate::{
     app::{shared::icons, state::AppState},
     services::{self, model_import, model_installer},
@@ -88,7 +89,7 @@ pub fn build_activity_dock() -> Element {
                     }
                     button {
                         class: "plain-icon",
-                        title: "Закрыть сообщение",
+                        title: tr("Закрыть сообщение"),
                         onclick: move |_| state.write().error = None,
                         icons::build_icon {
                             name: "close",
@@ -104,7 +105,7 @@ pub fn build_activity_dock() -> Element {
                     }
                     button {
                         class: "plain-icon",
-                        title: "Закрыть сообщение",
+                        title: tr("Закрыть сообщение"),
                         onclick: move |_| state.write().notice = None,
                         icons::build_icon {
                             name: "close",
@@ -135,9 +136,9 @@ pub fn build_activity_dock() -> Element {
                         }
                         small {
                             if progress.phase == "installed" {
-                                "Готово"
+                                {tr("Готово")}
                             } else if progress.phase == "paused" {
-                                "На паузе"
+                                {tr("На паузе")}
                             } else if progress.phase == "verifying" {
                                 "Проверка файла"
                             } else if progress.phase == "waiting" {

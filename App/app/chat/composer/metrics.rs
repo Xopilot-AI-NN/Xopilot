@@ -1,3 +1,4 @@
+use crate::app::i18n::tr;
 use crate::{
     app::{
         shared::progress,
@@ -429,6 +430,16 @@ pub(in crate::app::chat) fn ChatMetrics() -> Element {
     } else {
         "Лимит контекста"
     };
+    let compact_limit = |count| {
+        let compact = compact_limit(count);
+        if let Some((number, suffix)) = compact.split_once(' ')
+            && crate::app::i18n::code() == "en"
+        {
+            format!("{}{}", number.replace(',', "."), tr(suffix))
+        } else {
+            compact
+        }
+    };
     let compact_used = compact_limit(used);
     let compact_used =
         if exact || compact_used.starts_with('≈') {
@@ -445,12 +456,12 @@ pub(in crate::app::chat) fn ChatMetrics() -> Element {
                 compact_limit(max)
             )
         } else {
-            format!("{draft_part} + {session_part} ток.")
+            format!("{draft_part} + {session_part} {}", tr("ток."))
         }
     } else if let Some(max) = limit {
         format!("{compact_used} / {}", compact_limit(max))
     } else {
-        format!("{compact_used} ток.")
+        format!("{compact_used} {}", tr("ток."))
     };
     let occupancy = limit
         .filter(|max| *max > 0)
@@ -478,15 +489,15 @@ pub(in crate::app::chat) fn ChatMetrics() -> Element {
             summary {
                 title: "Мониторинг токенов · {label}",
                 "aria-label": "Мониторинг токенов: {label} · {context_label}",
-                span { class: "chat-metric-caption", "Токены" }
+                span { class: "chat-metric-caption", {tr("Токены")} }
                 span { class: "chat-metric-count", "{context_label}" }
                 if let Some(occupied) = occupied.as_ref() {
                     span { class: "chat-metric-percent", "{occupied}" }
                 }
             }
             div { class: "chat-metric-detail",
-                section { class: "chat-metric-section", "aria-label": "Контекст модели",
-                    strong { "Контекст модели" }
+                section { class: "chat-metric-section", "aria-label": tr("Контекст модели"),
+                    strong { {tr("Контекст модели")} }
                     p { "{label}: {room_count(used, exact)} ток." }
                     if let Some(max) = limit {
                         p { class: "chat-metric-limit",
@@ -494,7 +505,7 @@ pub(in crate::app::chat) fn ChatMetrics() -> Element {
                             if let Some(occupied) = occupied.as_ref() { span { "{occupied}" } }
                         }
                         if let Some(ratio) = occupancy {
-                            progress::build_progress_bar { value: Some(ratio), label: "Использование лимита" }
+                            progress::build_progress_bar { value: Some(ratio), label: tr("Использование лимита") }
                             if used > max { p { "Сверх лимита: {room_count(used - max, exact)} ток." } }
                         }
                     } else {
@@ -514,8 +525,8 @@ pub(in crate::app::chat) fn ChatMetrics() -> Element {
                     p { class: "chat-metric-note", "{description}" }
                     if limit.is_some() { p { class: "chat-metric-note", "Источник лимита: {limit_source}." } }
                 }
-                section { class: "chat-metric-section", "aria-label": "Последний запрос",
-                    strong { "Последний запрос" }
+                section { class: "chat-metric-section", "aria-label": tr("Последний запрос"),
+                    strong { {tr("Последний запрос")} }
                     if let Some(last) = last {
                         p { "Время запроса: {seconds_value(last.elapsed.as_secs_f64())}" }
                         {paragraph_rows(request_row_texts(last.metrics, last.totals))}
@@ -524,8 +535,8 @@ pub(in crate::app::chat) fn ChatMetrics() -> Element {
                         p { "Пока нет данных о завершённом запросе." }
                     }
                 }
-                section { class: "chat-metric-section", "aria-label": "Сессия чата",
-                    strong { "Сессия чата" }
+                section { class: "chat-metric-section", "aria-label": tr("Сессия чата"),
+                    strong { {tr("Сессия чата")} }
                     if let Some(session) = session.as_ref() {
                         {paragraph_rows(session_row_texts(
                             session, session_models,

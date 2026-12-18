@@ -1,4 +1,5 @@
 // Единый выбор режима: обычный чат или адаптивный агент с трёхуровневыми разрешениями.
+use crate::app::i18n::tr;
 use crate::{
     app::{
         shared::{icons, popover},
@@ -94,16 +95,16 @@ pub fn build_agent_controls() -> Element {
     let saving = app.saving_agent_preferences;
     let mode = settings.effective_approval_mode();
     let label = if !settings.enabled {
-        "Чат"
+        tr("Чат")
     } else {
         match mode {
-            ApprovalMode::Manual => "Агент · ручной",
-            ApprovalMode::Safe => "Агент · безопасный",
-            ApprovalMode::Autonomous => "Агент · авто",
+            ApprovalMode::Manual => tr("Агент · ручной"),
+            ApprovalMode::Safe => tr("Агент · безопасный"),
+            ApprovalMode::Autonomous => tr("Агент · авто"),
         }
     };
     let title = if !settings.enabled {
-        "Режим работы: Обычный чат".to_owned()
+        tr("Режим работы: Обычный чат").to_owned()
     } else {
         format!(
             "Режим работы: Адаптивный агент ({})",
@@ -115,7 +116,7 @@ pub fn build_agent_controls() -> Element {
             id: "agent-mode-trigger",
             class: "confirmation-button verification-control",
             title: "{title}",
-            "aria-label": "Агентность",
+            "aria-label": tr("Агентность"),
             "aria-expanded": *open.read(),
             "data-manual": settings.enabled,
             disabled: saving,
@@ -136,8 +137,8 @@ pub fn build_agent_controls() -> Element {
                     div {
                         class: "agent-mode-group",
                         role: "group",
-                        "aria-label": "Режим работы",
-                        span { class: "chat-menu-heading", "Режим работы" }
+                        "aria-label": tr("Режим работы"),
+                        span { class: "chat-menu-heading", {tr("Режим работы")} }
                         for &(option_label, description, enabled) in &[
                             (
                                 "Обычный чат",
@@ -155,8 +156,8 @@ pub fn build_agent_controls() -> Element {
                                 "aria-pressed": settings.enabled == enabled,
                                 onclick: move |_| select_mode(state, open, enabled),
                                 span { class: "agent-mode-copy",
-                                    span { "{option_label}" }
-                                    small { "{description}" }
+                                    span { {tr(option_label)} }
+                                    small { {tr(description)} }
                                 }
                                 if settings.enabled == enabled {
                                     icons::build_icon { name: "check" }
@@ -168,16 +169,16 @@ pub fn build_agent_controls() -> Element {
                         div {
                             class: "agent-mode-group",
                             role: "group",
-                            "aria-label": "Разрешения",
-                            span { class: "chat-menu-heading", "Разрешения" }
+                            "aria-label": tr("Разрешения"),
+                            span { class: "chat-menu-heading", {tr("Разрешения")} }
                             for candidate in ApprovalMode::ALL {
                                 button {
                                     class: "popup-item agent-mode-option",
                                     "aria-pressed": mode == candidate,
                                     onclick: move |_| select_approval(state, open, candidate),
                                     span { class: "agent-mode-copy",
-                                        span { "{candidate.label()}" }
-                                        small { "{candidate.description()}" }
+                                        span { {tr(candidate.label())} }
+                                        small { {tr(candidate.description())} }
                                     }
                                     if mode == candidate {
                                         icons::build_icon { name: "check" }

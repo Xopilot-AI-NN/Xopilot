@@ -1,3 +1,4 @@
+use crate::app::i18n::tr;
 use crate::{
     app::{
         shared::{
@@ -94,7 +95,7 @@ pub(super) fn build_model_picker() -> Element {
         button {
             id: TRIGGER, class: "model-button tone-ai",
             title: if model.is_empty() { "Выбор модели".to_owned() } else { format!("Выбор модели · {model}") },
-            "aria-label": "Выбор модели",
+            "aria-label": tr("Выбор модели"),
             "aria-description": if model.is_empty() { "Модель не выбрана".to_owned() } else { format!("Активная модель: {model}") },
             "aria-haspopup": "dialog", "aria-expanded": *open.read(),
             "aria-controls": open.read().then_some(if confirmation.read().is_some() { TRUST_MENU } else { MENU }),
@@ -111,8 +112,8 @@ pub(super) fn build_model_picker() -> Element {
             }
             span { class: "model-name",
                 if model.is_empty() {
-                    span { class: "desktop-model-label", "Модель не выбрана" }
-                    span { class: "mobile-model-label", "Модель" }
+                    span { class: "desktop-model-label", {tr("Модель не выбрана")} }
+                    span { class: "mobile-model-label", {tr("Модель")} }
                 } else { "{model_label}" }
             }
             icons::build_icon { name: if *open.read() { "expand_less" } else { "expand_more" } }
@@ -120,17 +121,17 @@ pub(super) fn build_model_picker() -> Element {
         if *open.read() && screen() == Screen::Chat {
             if let Some((id, url)) = confirmation.read().clone() {
                 build_popover {
-                    id: TRUST_MENU, anchor: TRIGGER, role: "dialog", label: "Доверие к локальному HTTP",
+                    id: TRUST_MENU, anchor: TRIGGER, role: "dialog", label: tr("Доверие к локальному HTTP"),
                     onclose: move |_| close(),
                     div { class: "quick-model-trust",
-                        strong { "Доверять этому HTTP-адресу?" }
+                        strong { {tr("Доверять этому HTTP-адресу?")} }
                         code { "{url}" }
-                        p { class: "notice", "Сообщения и API-ключ, если он задан, передаются без шифрования. Подтверждайте только для своего сервера в доверенной сети." }
+                        p { class: "notice", {tr("Сообщения и API-ключ, если он задан, передаются без шифрования. Подтверждайте только для своего сервера в доверенной сети.")} }
                         div { class: "row",
-                            button { class: "button", disabled: *saving.read(), onclick: move |_| confirmation.set(None), "Назад" }
+                            button { class: "button", disabled: *saving.read(), onclick: move |_| confirmation.set(None), {tr("Назад")} }
                             button { class: "button primary", disabled: locked || *saving.read(),
                                 onclick: move |_| select(Source::Api, id.clone(), Some(url.clone())),
-                                "Доверять и выбрать"
+                                {tr("Доверять и выбрать")}
                             }
                         }
                     }
@@ -396,41 +397,41 @@ fn QuickModelMenu(
 
     let visible_count = choices.len();
     rsx! {
-        build_popover { id: MENU, anchor: TRIGGER, role: "dialog", label: "Готовые модели", searchable: true, onclose: on_close,
+        build_popover { id: MENU, anchor: TRIGGER, role: "dialog", label: tr("Готовые модели"), searchable: true, onclose: on_close,
             div { class: "outlined-search quick-model-search",
                 icons::build_icon { name: "search" }
                 input {
                     id: "quick-model-search", "data-popover-search": "", r#type: "search",
-                    "aria-label": "Поиск готовых моделей", placeholder: "Поиск моделей", autocomplete: "off",
+                    "aria-label": tr("Поиск готовых моделей"), placeholder: tr("Поиск моделей"), autocomplete: "off",
                     value: "{query}", oninput: move |event| query.set(event.value()),
                 }
             }
             if !provider_choices.is_empty() {
-                select { class: "preference-select quick-model-provider", "aria-label": "Провайдер модели",
+                select { class: "preference-select quick-model-provider", "aria-label": tr("Провайдер модели"),
                     value: "{filter}", onchange: move |event| provider_filter.set(event.value()),
                     option { value: "", "Все провайдеры" }
-                    option { value: "local", "Локальные модели" }
+                    option { value: "local", {tr("Локальные модели")} }
                     for (id, name) in provider_choices {
                         option { value: "{id}", "{name}" }
                     }
                 }
             }
             if locked {
-                p { class: "quick-model-notice", "Сменить модель можно после завершения текущего действия." }
+                p { class: "quick-model-notice", {tr("Сменить модель можно после завершения текущего действия.")} }
             }
             if matches!(remote_value.as_ref(), Some(Err(_))) {
-                p { class: "quick-model-notice", role: "status", "Не удалось загрузить сохранённые API-модели." }
-                button { class: "popup-item", onclick: move |_| remote.restart(), "Повторить загрузку" }
+                p { class: "quick-model-notice", role: "status", {tr("Не удалось загрузить сохранённые API-модели.")} }
+                button { class: "popup-item", onclick: move |_| remote.restart(), {tr("Повторить загрузку")} }
             }
             if choices.is_empty() {
                 p { class: "quick-model-notice", role: "status",
-                    if remote_value.is_none() { "Загружаем модели…" }
-                    else if total == 0 { "Готовых моделей пока нет. Скачайте модель или подключите API в каталоге." }
-                    else { "Модели не найдены" }
+                    if remote_value.is_none() { {tr("Загружаем модели…")} }
+                    else if total == 0 { {tr("Готовых моделей пока нет. Скачайте модель или подключите API в каталоге.")} }
+                    else { {tr("Модели не найдены")} }
                 }
             }
             if visible_count > 0 {
-                VirtualModels { key: "{search}:{filter}", label: "Доступные модели", len: visible_count, height: 310, row_px: 62,
+                VirtualModels { key: "{search}:{filter}", label: tr("Доступные модели"), len: visible_count, height: 310, row_px: 62,
                     row: move |index: usize| {
                         let choice = choices[index].clone();
                         rsx! {
@@ -453,7 +454,7 @@ fn QuickModelMenu(
                                 span { class: "quick-model-copy",
                                     strong { "{choice.name}" }
                                     small { "{choice.details}" }
-                                    if choice.untrusted_url.is_some() { small { "Требуется доверие к HTTP" } }
+                                    if choice.untrusted_url.is_some() { small { {tr("Требуется доверие к HTTP")} } }
                                 }
                                 if choice.selected { icons::build_icon { name: "check" } }
                             }
@@ -491,7 +492,7 @@ fn QuickModelMenu(
                             id: "model-reasoning-slider",
                             class: "reasoning-slider-card",
                             div { class: "reasoning-slider-header",
-                                span { class: "reasoning-slider-title", "Уровень мышления" }
+                                span { class: "reasoning-slider-title", {tr("Уровень мышления")} }
                                 strong { class: "reasoning-slider-value", "{current.label()}" }
                             }
                             div { class: "reasoning-slider-track-wrap",
@@ -521,7 +522,7 @@ fn QuickModelMenu(
                                     max: "{max_idx}",
                                     step: "1",
                                     value: "{idx}",
-                                    "aria-label": "Уровень мышления",
+                                    "aria-label": tr("Уровень мышления"),
                                     "aria-valuetext": "{current.label()}",
                                     oninput: move |event| {
                                         if let Ok(next_idx) = event.value().parse::<usize>()
@@ -559,7 +560,7 @@ fn QuickModelMenu(
             }
             button { class: "popup-item quick-model-catalog", disabled: saving,
                 onclick: move |_| { on_close.call(()); state::navigate(state, Screen::Model); },
-                icons::build_icon { name: "settings" } "Каталог моделей"
+                icons::build_icon { name: "settings" } {tr("Каталог моделей")}
             }
         }
     }

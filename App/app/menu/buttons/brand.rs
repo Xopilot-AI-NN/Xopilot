@@ -14,11 +14,13 @@ pub fn build_brand_button(
     #[props(default)] disabled: bool,
     onclick: EventHandler<MouseEvent>,
 ) -> Element {
+    let menu_trigger = icon == "menu";
     rsx! {
         button {
             class: "brand-button tone-{role}",
             style: "--button-size:{size}px",
             r#type: "button",
+            "data-menu-trigger": menu_trigger.then_some(""),
             title: shortcut.map_or_else(|| label.clone(), |keys| format!("{label} ({keys})")),
             "aria-label": "{label}",
             "aria-keyshortcuts": shortcut.map(|keys| keys.replace("Ctrl+", "Control+")),

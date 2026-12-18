@@ -1,5 +1,6 @@
 // Файл: App/app/menu/menu.rs
 // Описание: Rail 76px и выезжающая панель 280px с общей палитрой приложения.
+use crate::app::i18n::tr;
 use crate::app::{
     chat::chats::ChatActivity,
     menu::buttons::brand,
@@ -46,19 +47,19 @@ pub fn build_menu() -> Element {
     rsx! {
         aside {
             class: if open { "navigation-rail rail-hidden" } else { "navigation-rail" },
-            "aria-label": "Главное меню",
+            "aria-label": tr("Главное меню"),
             inert: if open { Some("") } else { None },
             div {
                 class: "rail-group",
                 brand::build_brand_button {
                     icon: "menu",
-                    label: "Открыть меню",
+                    label: tr("Открыть меню"),
                     size: 50,
                     onclick: move |_| state.write().sidebar = true,
                 }
                 brand::build_brand_button {
                     icon: "add_comment",
-                    label: "Новый чат",
+                    label: tr("Новый чат"),
                     shortcut: "Ctrl+N",
                     role: "create",
                     size: 50,
@@ -73,7 +74,7 @@ pub fn build_menu() -> Element {
                 for &(icon, label, role, screen) in TOP {
                     brand::build_brand_button {
                         icon,
-                        label,
+                        label: tr(label),
                         role,
                         shortcut: (screen == Screen::Chats).then_some("Ctrl+K"),
                         size: 50,
@@ -85,13 +86,13 @@ pub fn build_menu() -> Element {
                 class: "rail-group",
                 brand::build_brand_button {
                     icon: "settings",
-                    label: "Настройки",
+                    label: tr("Настройки"),
                     size: 50,
                     onclick: move |_| state::navigate(state, Screen::Settings),
                 }
                 brand::build_brand_button {
                     icon: "person",
-                    label: "Аккаунт",
+                    label: tr("Аккаунт"),
                     size: 50,
                     onclick: move |_| state::navigate(state, Screen::Account),
                 }
@@ -200,7 +201,7 @@ pub fn build_menu_overlay() -> Element {
                 r#"
                 await new Promise(requestAnimationFrame);
                 if (!document.querySelector('[aria-modal="true"]')) {
-                    const menu = [...document.querySelectorAll('button[aria-label="Открыть меню"]')]
+                    const menu = [...document.querySelectorAll('button[data-menu-trigger]')]
                         .find(button => button.getClientRects().length);
                     menu?.focus({preventScroll:true});
                 }
@@ -225,13 +226,13 @@ pub fn build_menu_overlay() -> Element {
             inert: if open { None } else { Some("") },
             button {
                 class: "drawer-scrim",
-                "aria-label": "Закрыть меню",
+                "aria-label": tr("Закрыть меню"),
                 tabindex: -1,
                 onclick: move |_| state.write().sidebar = false,
             }
             aside {
                 class: "drawer",
-                "aria-label": "Навигация и ваши чаты",
+                "aria-label": tr("Навигация и ваши чаты"),
                 role: if open { Some("dialog") } else { None },
                 "aria-modal": if open { Some("true") } else { None },
                 tabindex: -1,
@@ -259,7 +260,7 @@ pub fn build_menu_overlay() -> Element {
                             }
                         }
                         span {
-                            "Новый чат"
+                            {tr("Новый чат")}
                         }
                     }
                     for (icon, label, screen) in [
@@ -279,7 +280,7 @@ pub fn build_menu_overlay() -> Element {
                                 }
                             }
                             span {
-                                "{label}"
+                                {tr(label)}
                             }
                         }
                     }
@@ -302,7 +303,7 @@ pub fn build_menu_overlay() -> Element {
                                 }
                             }
                             span {
-                                "{label}"
+                                {tr(label)}
                             }
                         }
                     }
@@ -338,13 +339,13 @@ fn DrawerHistory() -> Element {
         use_memo(move || state.read().changing_chat)();
     rsx! {
         div { class: "drawer-history",
-            h3 { "Ваши чаты" }
+            h3 { {tr("Ваши чаты")} }
             label { class: "outlined-search",
                 icons::build_icon { name: "search" }
                 input {
                     id: "drawer-chat-search",
-                    placeholder: "Найти чат",
-                    "aria-label": "Найти чат",
+                    placeholder: tr("Найти чат"),
+                    "aria-label": tr("Найти чат"),
                     value: "{query}",
                     oninput: move |e| query.set(e.value()),
                 }
@@ -363,8 +364,8 @@ fn DrawerHistory() -> Element {
                         },
                         icons::build_icon { name: "chat_bubble_outline" }
                         span { class: "recent-chat-copy",
-                            strong { "{chat.title}" }
-                            small { "Обычный чат · сообщений: {chat.count}" }
+                            strong { {crate::app::i18n::chat_title(&chat.title)} }
+                            small { {crate::app::i18n::message_count(chat.count)} }
                             ChatActivity { busy, unread }
                         }
                     }

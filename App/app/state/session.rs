@@ -174,7 +174,9 @@ pub async fn initialize(mut state: Signal<AppState>) {
             actions,
             session,
             notifications_muted,
+            english_ui,
         }) => {
+            crate::app::i18n::set_english(english_ui);
             // Карта прокрутки устанавливается до эффектов вновь открываемых окон.
             if let Ok(json) =
                 serde_json::to_string(&session.scrolls)

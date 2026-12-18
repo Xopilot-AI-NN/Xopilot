@@ -1,5 +1,6 @@
 // Файл: App/app/chat/composer/prompt.rs
 // Описание: Две строки: поле ввода и компактные инструменты.
+use crate::app::i18n::tr;
 use super::{
     buttons::{add_material, send},
     image_prompt, mentions,
@@ -175,7 +176,7 @@ pub fn build_prompt() -> Element {
                         }
                         button {
                             class: "message-action",
-                            "aria-label": "Убрать ответ",
+                            "aria-label": tr("Убрать ответ"),
                             onclick: move |_| state.write().draft.reply_to = None,
                             icons::build_icon { name: "close" }
                         }
@@ -188,7 +189,7 @@ pub fn build_prompt() -> Element {
                             button {
                                 key: "{index}-{name}",
                                 class: "attachment",
-                                title: "Убрать вложение",
+                                title: tr("Убрать вложение"),
                                 onclick: move |_| {
                                     let mut app = state.write();
                                     if index < app.draft.files.len() {
@@ -212,8 +213,8 @@ pub fn build_prompt() -> Element {
                 textarea {
                     id: "chat-prompt",
                     rows: 1,
-                    placeholder: if images { "Опишите изображение…" } else { "Напишите сообщение…" },
-                    "aria-label": if images { "Описание изображения" } else { "Сообщение" },
+                    placeholder: if images { tr("Опишите изображение…") } else { tr("Напишите сообщение…") },
+                    "aria-label": if images { tr("Описание изображения") } else { tr("Сообщение") },
                     value: "{draft.text}",
                     "aria-autocomplete": if images { None } else { Some("list") },
                     "aria-controls": open.then_some("prompt-mentions"),
@@ -270,7 +271,7 @@ pub fn build_prompt() -> Element {
                 }
                 if open {
                     div { class: "prompt-mentions",
-                        div { id: "prompt-mentions", role: "listbox", "aria-label": "Прикрепить файл или материал",
+                        div { id: "prompt-mentions", role: "listbox", "aria-label": tr("Прикрепить файл или материал"),
                             for (index, candidate) in choices.into_iter().enumerate() {
                                 button {
                                     id: "prompt-mention-{index}",

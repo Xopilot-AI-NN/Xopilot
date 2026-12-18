@@ -1,4 +1,5 @@
 // Описание: Настройки оформления, инструкций и моделей ИИ.
+use crate::app::i18n::tr;
 use crate::{
     app::{
         shared::icons,
@@ -21,6 +22,7 @@ pub fn build_personalizations(
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     let editor_form = use_signal(|| None);
     let mut saving = use_signal(|| false);
+    let mut saving_ui = use_signal(|| false);
     let mut language = use_signal(|| "ru".to_owned());
     let mut auto_chat_title = use_signal(|| true);
     let mut status = use_signal(String::new);
@@ -112,8 +114,8 @@ pub fn build_personalizations(
     let editor = rsx! {
         self::build_preference_card {
             icon: "code",
-            title: "Внешний редактор",
-            description: "Редактор для открытия файлов по умолчанию на Desktop.",
+            title: tr("Внешний редактор"),
+            description: tr("Редактор для открытия файлов по умолчанию на Desktop."),
             super::external_editor::build_external_editor { form: editor_form }
         }
     };
@@ -130,14 +132,14 @@ pub fn build_personalizations(
                     header { class: "memory-card-header memory-instructions-heading",
                         span { class: "memory-icon", icons::build_icon { name: "description" } }
                         div {
-                            h2 { id: "memory-instructions-title", "Личные инструкции" }
-                            p { "Задайте правила и стиль ответов для будущих разговоров." }
+                            h2 { id: "memory-instructions-title", {tr("Личные инструкции")} }
+                            p { {tr("Задайте правила и стиль ответов для будущих разговоров.")} }
                         }
                     }
                     textarea {
                         class: "memory-instructions",
-                        "aria-label": "Личные инструкции для модели",
-                        placeholder: "Например: отвечай по-русски и начинай с краткого вывода.",
+                        "aria-label": tr("Личные инструкции для модели"),
+                        placeholder: tr("Например: отвечай по-русски и начинай с краткого вывода."),
                         disabled: !*loaded.read(),
                         value: "{memory}",
                         oninput: move |e| {
@@ -170,7 +172,7 @@ pub fn build_personalizations(
                                     state::report(state, result);
                                 });
                             },
-                            "Сохранить инструкции"
+                            {tr("Сохранить инструкции")}
                         }
                     }
                 }
@@ -179,7 +181,7 @@ pub fn build_personalizations(
         } else {
             h2 {
                 class: "section-title",
-                "Внешний вид"
+                {tr("Внешний вид")}
             }
             div {
                 class: "preference-row",
@@ -194,20 +196,20 @@ pub fn build_personalizations(
                     span {
                         class: "catalog-copy",
                         strong {
-                            "Тема оформления"
+                            {tr("Тема оформления")}
                         }
                         small {
-                            "Семь палитр для чата и всех окон"
+                            {tr("Семь палитр для чата и всех окон")}
                         }
                     }
                 }
                 crate::app::shared::select::build_select {
                     id: "theme-choice",
-                    label: "Тема оформления",
+                    label: tr("Тема оформления"),
                     value: theme,
                     options: THEMES
                         .iter()
-                        .map(|(key, title)| (key.to_string(), title.to_string()))
+                        .map(|(key, title)| (key.to_string(), tr(title).to_string()))
                         .collect::<Vec<_>>(),
                     onchange: move |theme: String| {
                         state.write().theme = theme.clone();
@@ -231,6 +233,27 @@ pub fn build_personalizations(
                     },
                 }
             }
+            div { class: "preference-row",
+                div { class: "preference-heading",
+                    span { class: "preference-icon tone-navigate", icons::build_icon { name: "language" } }
+                    strong { {tr("Язык интерфейса")} }
+                }
+                crate::app::shared::select::build_select {
+                    id: "ui-language-choice", label: tr("Язык интерфейса"),
+                    value: crate::app::i18n::code().to_owned(),
+                    disabled: saving_ui(),
+                    options: vec![("ru".into(), "Русский".into()), ("en".into(), "English".into())],
+                    onchange: move |code: String| {
+                        if *saving_ui.peek() || code == crate::app::i18n::code() { return; }
+                        saving_ui.set(true);
+                        dioxus::core::spawn_forever(async move {
+                            let result = crate::app::i18n::save(state, code).await;
+                            state::report(state, result);
+                            if let Ok(mut saving) = saving_ui.try_write() { *saving = false; }
+                        });
+                    },
+                }
+            }
             div {
                 class: "preference-row",
                 div {
@@ -244,16 +267,16 @@ pub fn build_personalizations(
                     span {
                         class: "catalog-copy",
                         strong {
-                            "Язык ответов ИИ"
+                            {tr("Язык ответов ИИ")}
                         }
                         small {
-                            "Предпочтительный язык обычного чата и Live"
+                            {tr("Предпочтительный язык обычного чата и Live")}
                         }
                     }
                 }
                 crate::app::shared::select::build_select {
                     id: "language-choice",
-                    label: "Язык ответов ИИ",
+                    label: tr("Язык ответов ИИ"),
                     value: language.read().clone(),
                     options: vec![("ru".into(), "Русский".into()), ("en".into(), "English".into())],
                     onchange: move |value: String| {
@@ -284,7 +307,7 @@ pub fn build_personalizations(
                 class: "preference-row preference-switch-row",
                 role: "switch",
                 "aria-checked": if *auto_chat_title.read() { "true" } else { "false" },
-                "aria-label": "Автоназвание чата",
+                "aria-label": tr("Автоназвание чата"),
                 onclick: move |_| {
                     let enabled = !*auto_chat_title.peek();
                     auto_chat_title.set(enabled);
@@ -317,10 +340,10 @@ pub fn build_personalizations(
                     span {
                         class: "catalog-copy",
                         strong {
-                            "Автоназвание чата"
+                            {tr("Автоназвание чата")}
                         }
                         small {
-                            "Генерировать короткое название по первому сообщению в чате"
+                            {tr("Генерировать короткое название по первому сообщению в чате")}
                         }
                     }
                 }
@@ -329,7 +352,7 @@ pub fn build_personalizations(
             {editor}
             h2 {
                 class: "section-title",
-                "ИИ и Live"
+                {tr("ИИ и Live")}
             }
             button {
                 class: "settings-navigation-row",
@@ -343,10 +366,10 @@ pub fn build_personalizations(
                 span {
                     class: "catalog-copy",
                     strong {
-                        "Память обо мне"
+                        {tr("Память обо мне")}
                     }
                     small {
-                        "Сохранённые сведения, предпочтения и управление памятью"
+                        {tr("Сохранённые сведения, предпочтения и управление памятью")}
                     }
                 }
                 icons::build_icon {
@@ -355,11 +378,11 @@ pub fn build_personalizations(
             }
             self::build_preference_card {
                 icon: "memory",
-                title: "Устройство вычислений",
-                description: "Авто выбирает GPU при достаточной памяти и переходит на CPU при нехватке или ошибке. История хранится отдельно в SQLCipher.",
+                title: tr("Устройство вычислений"),
+                description: tr("Авто выбирает GPU при достаточной памяти и переходит на CPU при нехватке или ошибке. История хранится отдельно в SQLCipher."),
                 crate::app::shared::select::build_select {
                     id: "backend-choice",
-                    label: "Ускорение ИИ",
+                    label: tr("Ускорение ИИ"),
                     value: backend.read().clone(),
                     options: backends,
                     disabled: state.read().busy,
@@ -386,14 +409,14 @@ pub fn build_personalizations(
             }
             self::build_preference_card {
                 icon: "smart_toy_outlined",
-                title: "Модель чата",
-                description: "Основная модель для обычных сообщений.",
+                title: tr("Модель чата"),
+                description: tr("Основная модель для обычных сообщений."),
                 button {
                     class: "preference-select choice-trigger",
                     onclick: move |_| state::navigate(state, Screen::Model),
                     span {
                         if state.read().model.is_empty() {
-                            "Модель не выбрана"
+                            {tr("Модель не выбрана")}
                         } else if state.read().model_local {
                             "{state.read().model}"
                         } else {
@@ -407,23 +430,23 @@ pub fn build_personalizations(
             }
             self::build_preference_card {
                 icon: "graphic_eq",
-                title: "Модель Live",
-                description: "Используется выбранная модель чата. Для диктовки и Live нужна поддержка аудиовложений.",
+                title: tr("Модель Live"),
+                description: tr("Используется выбранная модель чата. Для диктовки и Live нужна поддержка аудиовложений."),
                 button {
                     class: "preference-select choice-trigger",
                     onclick: move |_| state::navigate(state, Screen::Model),
-                    if state.read().model.is_empty() {"Выберите аудиомодель"}else{"{state.read().model}"}
+                    if state.read().model.is_empty() {{tr("Выберите аудиомодель")}}else{"{state.read().model}"}
                 }
             }
             self::build_preference_card {
                 icon: "auto_awesome",
-                title: "Питомцы",
-                description: "Выберите персонажа, добавьте свой атлас и настройте, где он будет жить.",
+                title: tr("Питомцы"),
+                description: tr("Выберите персонажа, добавьте свой атлас и настройте, где он будет жить."),
                 {pets}
             }
             self::build_preference_card {
                 icon: "record_voice_over",
-                title: "Голос Live",
+                title: tr("Голос Live"),
                 description: "Linux: базовый eSpeak NG. Дополнительно Piper с голосом Руслан (CC BY-NC-SA 4.0, некоммерческое использование). Android и Windows: локальный системный голос.",
                 button {
                     class: "preference-select choice-trigger",
@@ -434,7 +457,7 @@ pub fn build_personalizations(
                             state::report(state,result);
                         });
                     },
-                    "Проверить голос"
+                    {tr("Проверить голос")}
                 }
                 if cfg!(all(target_os="linux",feature="desktop")) {
                     div {
@@ -448,14 +471,14 @@ pub fn build_personalizations(
                                     if !token.is_cancelled(){state::report(state,result);}
                                 });
                             },
-                            "Скачать и включить Piper · Руслан"
+                            {tr("Скачать и включить Piper · Руслан")}
                         }
                         button {class:"button",disabled:state.read().live_active,
                             onclick:move |_|state::report(state,services::speech::use_system_voice()),
-                            "Базовый голос"
+                            {tr("Базовый голос")}
                         }
                     }
-                    p {class:"notice","Piper: около 63 МБ для голоса, нативный движок около 26 МБ. Условия голоса: CC BY-NC-SA 4.0."}
+                    p {class:"notice",{tr("Piper: около 63 МБ для голоса, нативный движок около 26 МБ. Условия голоса: CC BY-NC-SA 4.0.")}}
                 }
             }
         }

@@ -1,4 +1,5 @@
 // Описание: Каталог проектов, обзор выбранного проекта и локальные инструменты.
+use crate::app::i18n::tr;
 use super::project_editor;
 use crate::{
     app::{
@@ -198,7 +199,7 @@ pub fn build_workspaces_dialog() -> Element {
                     if item.id.is_empty() || *edit_field.read() == ProjectField::Name {
                     label {
                         class: "field",
-                        "Название"
+                        {tr("Название")}
                         input {
                             disabled: operation_locked,
                             value: "{item.name}",
@@ -302,7 +303,7 @@ pub fn build_workspaces_dialog() -> Element {
                                 draft.set(None);
                                 state.write().unsaved = false;
                             },
-                            "Отмена"
+                            {tr("Отмена")}
                         }
                     }
                 }
@@ -382,7 +383,7 @@ pub fn build_workspaces_dialog() -> Element {
                                             confirming.set(false);
                                         }
                                     },
-                                    "Отмена"
+                                    {tr("Отмена")}
                                 }
                                 button {
                                     class: "button danger",
@@ -696,7 +697,7 @@ pub fn build_workspaces_dialog() -> Element {
                     span { class: "workspaces-mark", icons::build_icon { name: "forum_outlined" } }
                     span {
                         class: "workspaces-link-copy",
-                        strong { "Все чаты" }
+                        strong { {tr("Все чаты")} }
                         small { "Чатов: {total_chats}" }
                     }
                     icons::build_icon { name: "chevron_right" }
@@ -716,7 +717,7 @@ pub fn build_workspaces_dialog() -> Element {
                         div {
                             class: "workspaces-empty",
                             p { "Не удалось загрузить проекты." }
-                            button { class: "button", onclick: move |_| load.restart(), "Повторить" }
+                            button { class: "button", onclick: move |_| load.restart(), {tr("Повторить")} }
                         }
                     } else {
                         p { class: "workspaces-empty", "Загрузка проектов…" }

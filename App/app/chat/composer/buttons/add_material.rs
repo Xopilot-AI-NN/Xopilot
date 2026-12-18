@@ -1,4 +1,5 @@
 // Описание: Системный выбор файлов Dioxus; одинаковый поток для ПК и Android.
+use crate::app::i18n::tr;
 use crate::app::shared::icons;
 use crate::{
     app::state::{self, AppState},
@@ -19,8 +20,8 @@ pub fn build_add_material_button() -> Element {
     rsx! {
         label {
             class: "file-button brand-button tone-create",
-            title: "Добавить материал",
-            "aria-label": "Добавить материал",
+            title: tr("Добавить материал"),
+            "aria-label": tr("Добавить материал"),
             icons::build_icon {
                 name: if *loading.read() { "hourglass_empty" } else { "add" },
             }
@@ -148,8 +149,8 @@ pub fn build_android_material_button() -> Element {
     rsx! {
         label {
             class: "file-button brand-button tone-create",
-            title: "Добавить материал",
-            "aria-label": "Добавить материал",
+            title: tr("Добавить материал"),
+            "aria-label": tr("Добавить материал"),
             icons::build_icon {
                 name: if state.read().uploading { "hourglass_empty" } else { "add" },
             }

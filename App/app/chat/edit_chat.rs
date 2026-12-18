@@ -1,3 +1,4 @@
+use crate::app::i18n::tr;
 use crate::{
     app::{
         shared::select::build_select,
@@ -65,7 +66,7 @@ fn ChatEditor(chat: i64) -> Element {
         loaded.as_ref().and_then(|item| item.as_ref().ok());
     let mut choices = vec![(
         String::new(),
-        "Обычные чаты (без проекта)".into(),
+        tr("Обычные чаты (без проекта)").into(),
     )];
     let selected = catalog
         .map(|catalog| {
@@ -90,7 +91,7 @@ fn ChatEditor(chat: i64) -> Element {
         .unwrap_or_default();
     choices.push((
         "new".into(),
-        "Создать новое пространство…".into(),
+        tr("Создать новое пространство…").into(),
     ));
     let creating = selected == "new";
     let locked = *saving.read()
@@ -105,7 +106,7 @@ fn ChatEditor(chat: i64) -> Element {
                 onkeydown: move |event| {
                     if event.key() == Key::Escape { event.stop_propagation(); if !*saving.peek() { app.write().chat_edit = None; } }
                 },
-                h2 { id: "chat-edit-title", "Редактировать чат" }
+                h2 { id: "chat-edit-title", {tr("Редактировать чат")} }
                 form {
                     onsubmit: move |event| {
                         event.prevent_default();
@@ -122,16 +123,16 @@ fn ChatEditor(chat: i64) -> Element {
                             if let Err(error) = result { failure.set(Some(format!("{error:#}"))); }
                         });
                     },
-                    label { class: "field", "Название чата"
+                    label { class: "field", {tr("Название чата")}
                         input { id: "chat-edit-name", "data-dialog-focus": "", value: "{title}", maxlength: 200, required: true,
                             disabled: *saving.read(), oninput: move |event| title.set(event.value()) }
                     }
-                    div { class: "field", span { "Расположение / Перенести в" }
-                        build_select { id: "chat-edit-placement", label: "Расположение / Перенести в", value: selected.clone(), options: choices,
+                    div { class: "field", span { {tr("Расположение / Перенести в")} }
+                        build_select { id: "chat-edit-placement", label: tr("Расположение / Перенести в"), value: selected.clone(), options: choices,
                             disabled: locked, onchange: move |value| destination.set(Some(value)) }
                     }
                     if creating {
-                        label { class: "field", "Название нового пространства"
+                        label { class: "field", {tr("Название нового пространства")}
                             input { value: "{project_name}", maxlength: 120, required: true,
                                 disabled: *saving.read(), oninput: move |event| project_name.set(event.value()) }
                         }
@@ -140,8 +141,8 @@ fn ChatEditor(chat: i64) -> Element {
                     if let Some(Err(error)) = loaded.as_ref() { p { role: "alert", "Не удалось загрузить пространства: {error:#}" } }
                     if let Some(message) = failure.read().as_ref() { p { role: "alert", "{message}" } }
                     div { class: "row dialog-actions",
-                        button { class: "button", r#type: "button", disabled: *saving.read(), onclick: close, "Отмена" }
-                        button { class: "button primary", r#type: "submit", disabled: locked, "Сохранить" }
+                        button { class: "button", r#type: "button", disabled: *saving.read(), onclick: close, {tr("Отмена")} }
+                        button { class: "button primary", r#type: "submit", disabled: locked, {tr("Сохранить")} }
                     }
                 }
             }

@@ -1,4 +1,5 @@
 // Описание: Дерево файлов проекта, поиск, создание, переименование и удаление.
+use crate::app::i18n::tr;
 use super::bench::Bench;
 use super::layout_queue::{
     FILE_LIMIT, FILES_WIDTH, RECENT_LIMIT,
@@ -289,8 +290,8 @@ pub(super) fn FilePanel() -> Element {
                     if let Some(message) = error.read().as_ref() { p { role: "alert", "{message}" } }
                     if blocked { p { role: "status", "Завершите генерацию и сохраните файлы перед изменением дерева." } }
                     div { class: "row workspaces-actions",
-                        button { r#type: "submit", disabled: blocked, if matches!(edit.read().as_ref(), Some(TreeEdit::Delete(_))) { "Удалить" } else { "Сохранить" } }
-                        button { r#type: "button", disabled: bench.state.read().writing_workspace, onclick: move |_| edit.set(None), "Отмена" }
+                        button { r#type: "submit", disabled: blocked, if matches!(edit.read().as_ref(), Some(TreeEdit::Delete(_))) { {tr("Удалить")} } else { {tr("Сохранить")} } }
+                        button { r#type: "button", disabled: bench.state.read().writing_workspace, onclick: move |_| edit.set(None), {tr("Отмена")} }
                     }
                 }
             }

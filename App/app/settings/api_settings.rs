@@ -1,3 +1,4 @@
+use crate::app::i18n::tr;
 use crate::{
     app::{
         shared::icons,
@@ -191,22 +192,22 @@ pub fn build_api_settings() -> Element {
                 div { class: "api-header-row",
                     div { class: "api-title-group",
                         span { class: "api-title-badge", icons::build_icon { name: "api" } }
-                        h2 { "Подключение API" }
+                        h2 { {tr("Подключение API")} }
                     }
                     if !url.read().is_empty() {
                         button { class: "api-reset-btn", r#type: "button", disabled: locked,
                             onclick: move |_| choose(String::new(), None),
                             icons::build_icon { name: "add" }
-                            "Новое подключение"
+                            {tr("Новое подключение")}
                         }
                     }
                 }
-                p { class: "api-subtitle", "Модели подключённого провайдера появятся в разделе «Модели» и в меню чата." }
+                p { class: "api-subtitle", {tr("Модели подключённого провайдера появятся в разделе «Модели» и в меню чата.")} }
             }
 
             if let Some(connections) = connections.filter(|connections| !connections.is_empty()) {
                 div { class: "api-card",
-                    div { class: "api-section-label", "Подключённые провайдеры" }
+                    div { class: "api-section-label", {tr("Подключённые провайдеры")} }
                     div { class: "api-presets-grid",
                         for provider in connections.iter().cloned() {
                             button { key: "{provider.id}",
@@ -226,13 +227,13 @@ pub fn build_api_settings() -> Element {
                 }
             } else if matches!(catalog.as_ref(), Some(Err(_))) {
                 div { class: "api-banner error", role: "alert",
-                    "Не удалось загрузить сохранённые подключения"
-                    button { class: "button", onclick: move |_| providers.restart(), "Повторить" }
+                    {tr("Не удалось загрузить сохранённые подключения")}
+                    button { class: "button", onclick: move |_| providers.restart(), {tr("Повторить")} }
                 }
             }
 
             div { class: "api-card",
-                div { class: "api-section-label", "Провайдер" }
+                div { class: "api-section-label", {tr("Провайдер")} }
                 div { class: "api-presets-grid",
                     for (label, kind, endpoint) in PROVIDERS.iter().copied() {
                         button {
@@ -255,9 +256,9 @@ pub fn build_api_settings() -> Element {
             }
 
             div { class: "api-card api-fields-card",
-                div { class: "api-section-label", "Параметры подключения" }
+                div { class: "api-section-label", {tr("Параметры подключения")} }
                 label { class: "field api-field",
-                    span { class: "api-field-label", if is_onefast { "Base URL" } else { "Адрес API" } }
+                    span { class: "api-field-label", if is_onefast { "Base URL" } else { {tr("Адрес API")} } }
                     input { r#type: "url", value: "{url}", placeholder: "https://example.com/v1",
                         readonly: is_onefast, disabled: locked,
                         oninput: move |event| {
@@ -278,11 +279,11 @@ pub fn build_api_settings() -> Element {
                     }
                 }
                 label { class: "field api-field",
-                    span { class: "api-field-label", if is_onefast { "API-ключ OneFast" } else { "API-ключ" } }
+                    span { class: "api-field-label", if is_onefast { {tr("API-ключ OneFast")} } else { {tr("API-ключ")} } }
                     div { class: "api-key-wrap",
                         input { r#type: if show_key() { "text" } else { "password" },
                             autocomplete: "off", disabled: locked, value: "{key}",
-                            placeholder: if has_key { "Ключ сохранён · для замены введите новый" } else { "Вставьте секретный ключ" },
+                            placeholder: if has_key { tr("Ключ сохранён · для замены введите новый") } else { tr("Вставьте секретный ключ") },
                             oninput: move |event| {
                                 key.set(event.value());
                                 error.set(String::new());
@@ -291,7 +292,7 @@ pub fn build_api_settings() -> Element {
                             }
                         }
                         button { class: "api-key-toggle", r#type: "button",
-                            "aria-label": if show_key() { "Скрыть ключ" } else { "Показать ключ" },
+                            "aria-label": if show_key() { tr("Скрыть ключ") } else { tr("Показать ключ") },
                             "aria-pressed": show_key(), disabled: locked,
                             onclick: move |_| show_key.toggle(),
                             icons::build_icon { name: if show_key() { "visibility_off" } else { "visibility" } }
@@ -301,7 +302,7 @@ pub fn build_api_settings() -> Element {
                 if is_onefast {
                     button { class: "api-load-btn onefast-console-link", r#type: "button",
                         onclick: move |_| state::report(state, services::platform_links::open(onefast::CONSOLE)),
-                        if has_key { "Личный кабинет OneFast" } else { "Получить API-ключ в OneFast" }
+                        if has_key { {tr("Личный кабинет OneFast")} } else { {tr("Получить API-ключ в OneFast")} }
                         icons::build_icon { name: "open_in_new" }
                     }
                 }
@@ -310,22 +311,22 @@ pub fn build_api_settings() -> Element {
                         label { class: "api-trust-toggle",
                             input { r#type: "checkbox", checked: trust(), disabled: locked,
                                 onchange: move |event| { trust.set(event.checked()); dirty.set(true); } }
-                            "Доверять HTTP в частной сети"
+                            {tr("Доверять HTTP в частной сети")}
                         }
-                        p { class: "api-trust-note", "Разрешайте HTTP только для собственного сервера в доверенной сети. Сообщения и ключ передаются без шифрования." }
+                        p { class: "api-trust-note", {tr("Разрешайте HTTP только для собственного сервера в доверенной сети. Сообщения и ключ передаются без шифрования.")} }
                     }
                 }
                 if manual_allowed() {
                     label { class: "field api-field",
-                        span { class: "api-field-label", "Идентификатор модели" }
-                        input { value: "{manual}", placeholder: "Идентификатор модели", disabled: locked,
+                        span { class: "api-field-label", {tr("Идентификатор модели")} }
+                        input { value: "{manual}", placeholder: tr("Идентификатор модели"), disabled: locked,
                             oninput: move |event| { manual.set(event.value()); dirty.set(true); } }
                     }
                 }
             }
 
             if working() {
-                p { class: "api-banner info", role: "status", "Загружаем каталог…" }
+                p { class: "api-banner info", role: "status", {tr("Загружаем каталог…")} }
             }
             if !error.read().is_empty() {
                 p { class: "api-banner error", role: "alert", "{error}" }
@@ -337,18 +338,18 @@ pub fn build_api_settings() -> Element {
                 button { class: "button primary api-action-btn", r#type: "button",
                     disabled: locked || !ready || (manual_allowed() && selected.is_none() && manual.read().trim().is_empty()),
                     onclick: submit,
-                    if manual_allowed() && !manual.read().trim().is_empty() { "Добавить модель" }
-                    else if selected.is_some() && key.read().is_empty() { "Обновить каталог" }
-                    else { "Подключить провайдера" }
+                    if manual_allowed() && !manual.read().trim().is_empty() { {tr("Добавить модель")} }
+                    else if selected.is_some() && key.read().is_empty() { {tr("Обновить каталог")} }
+                    else { {tr("Подключить провайдера")} }
                 }
                 if let Some(provider) = selected {
-                    button { class: "button", disabled: locked, onclick: move |_| state::navigate(state, Screen::Model), "Открыть модели" }
+                    button { class: "button", disabled: locked, onclick: move |_| state::navigate(state, Screen::Model), {tr("Открыть модели")} }
                     if !confirming() {
-                        button { class: "button", disabled: locked, onclick: move |_| confirming.set(true), "Отключить" }
+                        button { class: "button", disabled: locked, onclick: move |_| confirming.set(true), {tr("Отключить")} }
                     } else {
                         div { class: "api-trust-box",
-                            p { "Ключ будет удалён, модели станут недоступны. История чатов сохранится." }
-                            button { class: "button", onclick: move |_| confirming.set(false), "Отмена" }
+                            p { {tr("Ключ будет удалён, модели станут недоступны. История чатов сохранится.")} }
+                            button { class: "button", onclick: move |_| confirming.set(false), {tr("Отмена")} }
                             button { class: "button danger", disabled: locked,
                                 onclick: {
                                     let id = provider.id.clone();
@@ -370,7 +371,7 @@ pub fn build_api_settings() -> Element {
                                         });
                                     }
                                 },
-                                "Отключить провайдера"
+                                {tr("Отключить провайдера")}
                             }
                         }
                     }

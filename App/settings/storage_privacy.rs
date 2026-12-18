@@ -1,3 +1,4 @@
+use crate::app::i18n::tr;
 use crate::{
     app::{
         shared::icons,
@@ -164,7 +165,7 @@ pub(super) fn build_privacy() -> Element {
                 div { class: "settings-panel-actions",
                     PanelAction { icon: "memory", label: "Управлять памятью", description: "Что приложение запоминает о вас", onclick: move |_| state::navigate(state, Screen::Memory) }
                     PanelAction { icon: "api", label: "Настроить API", description: "Куда отправляются запросы", onclick: move |_| state::navigate(state, Screen::Api) }
-                    PanelAction { icon: "person_outline", label: "Профиль и аккаунт", description: "Настройки профиля и входа", onclick: move |_| state::navigate(state, Screen::Account) }
+                    PanelAction { icon: "person_outline", label: tr("Профиль и аккаунт"), description: "Настройки профиля и входа", onclick: move |_| state::navigate(state, Screen::Account) }
                     PanelAction { icon: "description", label: "О приложении и диагностика", description: "Диагностический архив", onclick: move |_| state::select_settings_section(state, Some(5)) }
                 }
             }
@@ -176,7 +177,7 @@ pub(super) fn build_privacy() -> Element {
 fn Permissions() -> Element {
     rsx! {
         section { class: "storage-privacy-card", "aria-labelledby": "privacy-permissions-title",
-            h2 { id: "privacy-permissions-title", "Разрешения" }
+            h2 { id: "privacy-permissions-title", {tr("Разрешения")} }
             div { class: "settings-panel-actions", PermissionRows {} }
         }
     }
@@ -205,7 +206,7 @@ fn PermissionRows() -> Element {
         !state.read().notifications_muted,
     );
     rsx! {
-                    button { class: "settings-navigation-row", r#type: "button", role: "switch", "aria-label": "Уведомления приложения",
+                    button { class: "settings-navigation-row", r#type: "button", role: "switch", "aria-label": tr("Уведомления приложения"),
                         "aria-checked": notifications.to_string(),
                         onclick: move |_| {
                             let next = state.peek().notifications_muted;
@@ -218,7 +219,7 @@ fn PermissionRows() -> Element {
                             state::report(state, result);
                         },
                         div { class: "settings-panel-icon", icons::build_icon { name: "notifications_none" } }
-                        span { class: "settings-row-copy", strong { "Уведомления приложения" } small { "Показывать уведомления о завершённых действиях" } }
+                        span { class: "settings-row-copy", strong { {tr("Уведомления приложения")} } small { "Показывать уведомления о завершённых действиях" } }
                         span { if notifications { "Вкл" } else { "Выкл" } }
                     }
                     button { class: "settings-navigation-row", r#type: "button", role: "switch", "aria-label": "Управление устройством",
@@ -248,7 +249,7 @@ fn PermissionRows() -> Element {
 fn PermissionRows() -> Element {
     let app = use_context::<Signal<AppState>>();
     rsx! {
-            PanelAction { icon: "notifications_none", label: "Уведомления приложения", description: "Настройки уведомлений Android",
+            PanelAction { icon: "notifications_none", label: tr("Уведомления приложения"), description: "Настройки уведомлений Android",
                 onclick: move |_| state::report(app, services::android::open_permission_settings(true)) }
             PanelAction { icon: "devices", label: "Управление устройством", description: "Системные разрешения Xopilot",
                 onclick: move |_| state::report(app, services::android::open_permission_settings(false)) }

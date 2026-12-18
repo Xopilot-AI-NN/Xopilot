@@ -1,5 +1,6 @@
 // Файл: App/app/chat/chats.rs
 // Описание: Диалог списка чатов с поиском, переименованием и удалением.
+use crate::app::i18n::tr;
 use crate::app::{
     shared::icons,
     state::{self, AppState},
@@ -14,8 +15,8 @@ pub(in crate::app) fn ChatActivity(
     rsx! {
         if busy || unread {
             span { class: "chat-list-activity",
-                if busy { span { class: "chat-status-badge", "В работе" } }
-                if unread { span { class: "chat-status-badge unread", "Новый ответ" } }
+                if busy { span { class: "chat-status-badge", {tr("В работе")} } }
+                if unread { span { class: "chat-status-badge unread", {tr("Новый ответ")} } }
             }
         }
     }
@@ -55,9 +56,9 @@ pub fn build_chats_dialog() -> Element {
                 input {
                     id: "all-chats-search",
                     "data-dialog-focus": cfg!(not(target_os = "android")).then_some(""),
-                    placeholder: "Поиск по чатам",
+                    placeholder: tr("Поиск по чатам"),
                     "aria-keyshortcuts": "Control+K",
-                    "aria-label": "Поиск по чатам",
+                    "aria-label": tr("Поиск по чатам"),
                     value: "{query}",
                     oninput: move |e| query.set(e.value()),
                 }
@@ -74,7 +75,7 @@ pub fn build_chats_dialog() -> Element {
                 icons::build_icon {
                     name: "add",
                 }
-                "Новый чат"
+                {tr("Новый чат")}
             }
         }
         div {
@@ -101,17 +102,17 @@ pub fn build_chats_dialog() -> Element {
                         span {
                             class: "catalog-copy",
                             strong {
-                                "{item.title}"
+                                {crate::app::i18n::chat_title(&item.title)}
                             }
                             small {
-                                "Обычный чат · сообщений: {item.count}"
+                                {crate::app::i18n::message_count(item.count)}
                             }
                             ChatActivity { busy, unread }
                         }
                     }
                     button {
                         class: "plain-icon",
-                        title: "Редактировать чат",
+                        title: tr("Редактировать чат"),
                         "aria-haspopup": "dialog",
                         disabled: changing_chat,
                         onclick: move |_| state.write().chat_edit = Some(item.id),
@@ -121,7 +122,7 @@ pub fn build_chats_dialog() -> Element {
                     }
                     button {
                         class: "plain-icon danger",
-                        title: "Удалить чат",
+                        title: tr("Удалить чат"),
                         disabled: changing_chat || busy,
                         onclick: move |_| deleting.set(Some(item.id)),
                         icons::build_icon {
@@ -137,17 +138,17 @@ pub fn build_chats_dialog() -> Element {
                 class: "section",
                 role: "alert",
                 h2 {
-                    "Удалить чат?"
+                    {tr("Удалить чат?")}
                 }
                 p {
-                    "Чат и его сообщения будут удалены. Остальные чаты сохранятся."
+                    {tr("Чат и его сообщения будут удалены. Остальные чаты сохранятся.")}
                 }
                 div {
                     class: "row dialog-actions",
                     button {
                         class: "button",
                         onclick: move |_| deleting.set(None),
-                        "Отмена"
+                        {tr("Отмена")}
                     }
                     button {
                         class: "button danger",
@@ -158,7 +159,7 @@ pub fn build_chats_dialog() -> Element {
                                 state::report(state, result);
                             });
                         },
-                        "Удалить"
+                        {tr("Удалить")}
                     }
                 }
             }
