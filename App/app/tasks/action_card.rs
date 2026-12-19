@@ -383,10 +383,12 @@ fn ReasoningCard(
 
 #[component]
 fn ServiceStep(action: Action) -> Element {
-    let title =
-        action.arguments["title"].as_str().unwrap_or_else(
-            || task_history::title(&action.tool),
-        );
+    let title = action.arguments["title"]
+        .as_str()
+        .or_else(|| action.arguments["label"].as_str())
+        .unwrap_or_else(|| {
+            task_history::title(&action.tool)
+        });
     rsx! {
         div {
             class: "work-service-step",
@@ -461,7 +463,11 @@ fn ToolCard(
         }
         "search_chats" => "Поиск по чатам",
         "list_recent_chats" => "Список прошлых чатов",
-        _ => task_history::title(&action.tool),
+        _ => action.arguments["label"]
+            .as_str()
+            .unwrap_or_else(|| {
+                task_history::title(&action.tool)
+            }),
     };
     rsx! {
         div { class: "agent-action-row",

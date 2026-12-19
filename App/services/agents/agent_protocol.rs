@@ -374,11 +374,11 @@ fn parse_gemma_function_call(text: &str) -> Result<Reply> {
         text.len() <= 64 * 1024,
         "Вызов инструмента превышает лимит 64 КБ"
     );
-    let body = text
-        .trim()
-        .strip_prefix("<|tool_call>")
-        .context("Нет маркера Gemma tool call")?
-        .trim();
+    let trimmed = text.trim();
+    let pos = trimmed
+        .find("<|tool_call>")
+        .context("Нет маркера Gemma tool call")?;
+    let body = trimmed[pos + "<|tool_call>".len()..].trim();
     let mut body = body;
     for suffix in [
         "<|tool_response>",
@@ -401,7 +401,7 @@ fn parse_gemma_function_call(text: &str) -> Result<Reply> {
 /// Разбирает ответы с пояснением перед JSON; смешанный или оборванный пакет отклоняется целиком.
 pub fn parse(text: &str) -> Result<Reply> {
     let text = text.trim();
-    if text.starts_with("<|tool_call>") {
+    if text.contains("<|tool_call>") {
         return parse_gemma_function_call(text);
     }
     let text = text
@@ -409,6 +409,15 @@ pub fn parse(text: &str) -> Result<Reply> {
         .or_else(|| text.strip_prefix("```xopilot"))
         .or_else(|| text.strip_prefix("```"))
         .and_then(|s| s.trim().strip_suffix("```"))
+        .or_else(|| {
+            let start = text
+                .find("```json\n")
+                .or_else(|| text.find("```xopilot\n"))?;
+            let after_open = text[start..].find('\n')?;
+            let inner = &text[start + after_open + 1..];
+            let end = inner.find("```")?;
+            Some(inner[..end].trim())
+        })
         .unwrap_or(text)
         .trim();
     let values = if text.starts_with('{') {

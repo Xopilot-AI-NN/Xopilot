@@ -526,8 +526,25 @@ async fn send_one(
                             });
                         }
                         Some(services::agent::Event::ModelStarted { id }) => {
-                            state.write().action_history.entry(request_id).or_default().push(Action {
-                                id, tool: task_history::MODEL_STEP.into(), state: "running".into(),
+                            let mut value = state.write();
+                            let actions = value.action_history.entry(request_id).or_default();
+                            let label = match actions.iter().rev().find(|a| a.tool != task_history::MODEL_STEP).map(|a| a.tool.as_str()) {
+                                None => "Анализирую запрос",
+                                Some("tool" | "discover_tools") => "Изучаю доступные инструменты",
+                                Some("search_web" | "search_web_advanced") => "Изучаю результаты поиска",
+                                Some("read_website") => "Анализирую страницу",
+                                Some("search_memory" | "read_user_memory") => "Учитываю контекст памяти",
+                                Some("save_memory" | "save_memory_batch") => "Проверяю обновление памяти",
+                                Some("run_code") => "Проверяю результат кода",
+                                Some("read_project_file" | "search_project" | "list_project_files") => "Анализирую файлы проекта",
+                                Some("Формат ответа") => "Исправляю вызов инструмента",
+                                _ => "Формулирую ответ",
+                            };
+                            actions.push(Action {
+                                id,
+                                tool: task_history::MODEL_STEP.into(),
+                                state: "running".into(),
+                                arguments: serde_json::json!({"label": label}),
                                 output: serde_json::json!({"result": ""}),
                                 ..Default::default()
                             });

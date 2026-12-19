@@ -45,6 +45,7 @@ pub async fn run(
     }
 
     let mut revisions = HashMap::new();
+    let mut format_errors: u8 = 0;
     let mut loaded_discovery =
         std::collections::HashSet::<String>::new();
     let mut repeated = HashMap::<String, usize>::new();
@@ -303,6 +304,7 @@ pub async fn run(
             Ok(Reply::Calls(calls)) => {
                 messages.push(json!({"role":"assistant","content":answer}));
                 let mut stuck = false;
+                format_errors = 0;
                 for mut call in calls {
                     // Auto-unwrap if the model mistakenly wrapped a real tool call inside tool/discover_tools.
                     if matches!(
@@ -535,20 +537,40 @@ pub async fn run(
                 }
             }
             Err(error) => {
+                format_errors =
+                    format_errors.saturating_add(1);
+                action_id += 1;
+                let err_text = format!("{error:#}");
                 let _ = context.events.send(
-                    Event::ToolResult {
+                    Event::ToolStarted {
+                        id: action_id,
                         tool: "Формат ответа".into(),
-                        output: format!(
-                            "{error:#}\n{}",
-                            answer
-                                .chars()
-                                .take(4000)
-                                .collect::<String>()
-                        ),
+                        arguments: json!({}),
                     },
                 );
+                let _ = context.events.send(Event::ToolFinished {
+                    id: action_id,
+                    output: json!({ "ok": false, "error": err_text }),
+                    seconds: 0.0,
+                    interrupted: false,
+                });
+                if format_errors >= 2 {
+                    return summarize(
+                        config,
+                        SummaryRequest {
+                            goal: &goal,
+                            receipts: &receipts,
+                            reason: "Не удалось распознать вызов инструмента.",
+                            verify_canvas_count,
+                        },
+                        &context,
+                        token,
+                        updates,
+                    )
+                    .await;
+                }
                 messages.push(json!({"role":"assistant","content":answer}));
-                messages.push(json!({"role":"user","content":format!("Исправь формат, не повторяя успешные действия: {error}. Верни один JSON с tool/arguments или final.")}));
+                messages.push(json!({"role":"user","content":format!("Исправь формат, не повторяя успешные действия: {error}. Верни ровно один JSON: {{\"tool\":\"...\",\"arguments\":{{...}}}} или {{\"final\":\"...\"}}.")}));
             }
         }
     }

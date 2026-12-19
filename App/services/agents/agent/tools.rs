@@ -268,7 +268,7 @@ const TOOL_CATALOG: &[(&str, &str, ToolScope, &str)] = {
             "run_code",
             "{language?:rhai|rust|python|javascript|typescript,code}",
             Read,
-            "Execute sandboxed code (default rhai; also Rust, Python, JS and TS on Linux and restricted subsets on Android) for exact math, date/time, logic, and data calculations instead of guessing. Rhai provides now_local(), now_utc(), unix_timestamp(), and print().",
+            "Execute sandboxed code (default rhai; also Rust, Python, JS and TS on Linux and restricted subsets on Android) for exact math, date/time, logic, and data calculations instead of guessing. Rhai provides now_local(), now_utc(), unix_timestamp(), print(), and persistent per-chat sandbox file helpers (128 MB max in chat, unlimited in workspaces): read_file(path), write_file(path, text), list_files(), remove_file(path).",
         ),
         (
             "tool",

@@ -102,6 +102,89 @@ fn canvas_fingerprint(doc: &canvases::Document) -> String {
     project_tools::fingerprint(&doc.content)
 }
 
+const CHAT_SANDBOX_LIMIT_BYTES: u64 = 128 * 1024 * 1024;
+
+fn sandbox_root(chat: i64) -> Result<std::path::PathBuf> {
+    let dir = crate::services::paths::app_data_dir()?
+        .join("chat_sandbox")
+        .join(chat.to_string());
+    std::fs::create_dir_all(&dir)?;
+    Ok(dir)
+}
+
+fn sandbox_safe_path(
+    root: &std::path::Path,
+    rel: &str,
+) -> Result<std::path::PathBuf> {
+    let trimmed = rel.trim();
+    ensure!(
+        !trimmed.is_empty()
+            && !trimmed.contains('\0')
+            && !trimmed.starts_with('/')
+            && !trimmed.starts_with('\\'),
+        "Ожидается относительный путь внутри песочницы чата"
+    );
+    let candidate = std::path::Path::new(trimmed);
+    for component in candidate.components() {
+        ensure!(
+            matches!(
+                component,
+                std::path::Component::Normal(_)
+                    | std::path::Component::CurDir
+            ),
+            "Выход за пределы песочницы чата запрещён"
+        );
+    }
+    Ok(root.join(candidate))
+}
+
+fn sandbox_dir_size(root: &std::path::Path) -> u64 {
+    let mut total = 0u64;
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let Ok(meta) = entry.metadata() else {
+                continue;
+            };
+            if meta.is_dir() {
+                stack.push(entry.path());
+            } else if meta.is_file() {
+                total = total.saturating_add(meta.len());
+            }
+        }
+    }
+    total
+}
+
+fn sandbox_list_files(
+    root: &std::path::Path,
+) -> Vec<String> {
+    let mut files = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if let Ok(rel) = path.strip_prefix(root)
+            {
+                files.push(
+                    rel.to_string_lossy()
+                        .replace('\\', "/"),
+                );
+            }
+        }
+    }
+    files.sort();
+    files
+}
+
 /// Проверяет область доступа, единую политику разрешений и выполняет объявленный инструмент.
 pub(super) async fn execute(
     call: &Call,
@@ -706,6 +789,43 @@ pub(super) async fn execute(
                                 .duration_since(std::time::UNIX_EPOCH)
                                 .map(|d| d.as_secs() as i64)
                                 .unwrap_or(0)
+                        });
+                    let root_dir =
+                        sandbox_root(context.chat)?;
+                    let limited =
+                        context.workspace.folder.is_empty();
+                    let r_read = root_dir.clone();
+                    let r_write = root_dir.clone();
+                    let r_list = root_dir.clone();
+                    let r_rm = root_dir.clone();
+                    engine
+                        .register_fn("read_file", move |path: &str| -> std::result::Result<String, Box<rhai::EvalAltResult>> {
+                            let target = sandbox_safe_path(&r_read, path).map_err(|e| e.to_string())?;
+                            std::fs::read_to_string(&target).map_err(|e| format!("read_file: {e}").into())
+                        })
+                        .register_fn("write_file", move |path: &str, content: &str| -> std::result::Result<(), Box<rhai::EvalAltResult>> {
+                            let target = sandbox_safe_path(&r_write, path).map_err(|e| e.to_string())?;
+                            let old_size = std::fs::metadata(&target).map(|m| m.len()).unwrap_or(0);
+                            if limited {
+                                let used = sandbox_dir_size(&r_write).saturating_sub(old_size);
+                                if used.saturating_add(content.len() as u64) > CHAT_SANDBOX_LIMIT_BYTES {
+                                    return Err("Превышен лимит песочницы чата (128 МБ)".into());
+                                }
+                            }
+                            if let Some(parent) = target.parent() {
+                                std::fs::create_dir_all(parent).map_err(|e| format!("write_file: {e}"))?;
+                            }
+                            std::fs::write(&target, content).map_err(|e| format!("write_file: {e}").into())
+                        })
+                        .register_fn("list_files", move || -> rhai::Array {
+                            sandbox_list_files(&r_list)
+                                .into_iter()
+                                .map(rhai::Dynamic::from)
+                                .collect()
+                        })
+                        .register_fn("remove_file", move |path: &str| -> std::result::Result<(), Box<rhai::EvalAltResult>> {
+                            let target = sandbox_safe_path(&r_rm, path).map_err(|e| e.to_string())?;
+                            std::fs::remove_file(&target).map_err(|e| format!("remove_file: {e}").into())
                         });
                     let value = engine
                         .eval::<rhai::Dynamic>(&code)
