@@ -149,7 +149,87 @@
 .quick-model-search:focus-within { border-color: var(--accent); }
 .quick-model-notice { margin: 0; padding: 8px; color: var(--muted); font-size: 12px; line-height: 1.4; }
 .quick-model-option { min-height: 44px; gap: 8px; padding: 6px 8px; }
-.quick-model-provider { width: 100%; min-height: 36px; }
+.quick-model-provider-wrap {
+    position: relative;
+    margin-bottom: 4px;
+}
+
+.quick-model-provider {
+    width: 100%;
+    min-height: 36px;
+    padding: 0 10px 0 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--surface);
+    color: var(--text);
+    font: inherit;
+    font-size: 13px;
+    text-align: left;
+    cursor: pointer;
+    transition: border-color 140ms ease, background 140ms ease;
+}
+
+.quick-model-provider:hover {
+    background: var(--hover);
+    border-color: var(--line-strong, var(--accent));
+}
+
+.quick-model-provider[aria-expanded=true],
+.quick-model-provider:focus-visible {
+    border-color: var(--accent);
+}
+
+.quick-model-provider-label {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.quick-model-provider-menu {
+    position: absolute;
+    top: calc(100% + 4px);
+    left: 0;
+    right: 0;
+    z-index: 20;
+    max-height: 220px;
+    overflow-y: auto;
+    display: grid;
+    gap: 2px;
+    padding: 4px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--raised);
+    box-shadow: var(--shadow, 0 12px 28px rgba(0, 0, 0, 0.35));
+}
+
+.quick-model-provider-option {
+    width: 100%;
+    min-height: 34px;
+    padding: 6px 8px;
+    border-radius: 8px;
+    font-size: 13px;
+    justify-content: space-between;
+}
+
+.quick-model-provider-option[aria-selected=true] {
+    background: var(--selection);
+    color: var(--text);
+}
+
+.quick-model-provider-option-label {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    text-align: left;
+}
 .virtual-model-row > .quick-model-option { height: 100%; width: 100%; }
 .quick-model-option[aria-pressed=true] { background: var(--selection); }
 .quick-model-option:focus-visible, .quick-model-catalog:focus-visible { outline-offset: -2px; }

@@ -191,6 +191,7 @@ fn QuickModelMenu(
     let state = use_context::<Signal<AppState>>();
     let mut query = use_signal(String::new);
     let mut provider_filter = use_signal(String::new);
+    let mut provider_menu_open = use_signal(|| false);
     state::use_migrated_model_discovery();
     let revision = use_memo(move || {
         state.read().model_metadata_revision
@@ -407,12 +408,73 @@ fn QuickModelMenu(
                 }
             }
             if !provider_choices.is_empty() {
-                select { class: "preference-select quick-model-provider", "aria-label": tr("Провайдер модели"),
-                    value: "{filter}", onchange: move |event| provider_filter.set(event.value()),
-                    option { value: "", "Все провайдеры" }
-                    option { value: "local", {tr("Локальные модели")} }
-                    for (id, name) in provider_choices {
-                        option { value: "{id}", "{name}" }
+                {
+                    let menu_open = *provider_menu_open.read();
+                    let active_label = match filter.as_str() {
+                        "" => tr("Все провайдеры").to_owned(),
+                        "local" => tr("Локальные модели").to_owned(),
+                        id => provider_choices
+                            .get(id)
+                            .cloned()
+                            .unwrap_or_else(|| tr("Все провайдеры").to_owned()),
+                    };
+                    let options = std::iter::once((
+                        String::new(),
+                        tr("Все провайдеры").to_owned(),
+                    ))
+                    .chain(std::iter::once((
+                        "local".to_owned(),
+                        tr("Локальные модели").to_owned(),
+                    )))
+                    .chain(
+                        provider_choices
+                            .iter()
+                            .map(|(id, name)| ((*id).to_owned(), name.clone())),
+                    )
+                    .collect::<Vec<_>>();
+                    rsx! {
+                        div { class: "quick-model-provider-wrap",
+                            button {
+                                r#type: "button",
+                                class: "quick-model-provider",
+                                "aria-label": tr("Провайдер модели"),
+                                "aria-haspopup": "listbox",
+                                "aria-expanded": menu_open,
+                                onclick: move |_| provider_menu_open.set(!menu_open),
+                                span { class: "quick-model-provider-label", "{active_label}" }
+                                icons::build_icon { name: if menu_open { "expand_less" } else { "expand_more" } }
+                            }
+                            if menu_open {
+                                div {
+                                    class: "quick-model-provider-menu",
+                                    role: "listbox",
+                                    "aria-label": tr("Провайдер модели"),
+                                    for (id, name) in options {
+                                        {
+                                            let selected = filter == id;
+                                            let next = id.clone();
+                                            rsx! {
+                                                button {
+                                                    key: "{id}",
+                                                    r#type: "button",
+                                                    role: "option",
+                                                    class: "popup-item quick-model-provider-option",
+                                                    "aria-selected": selected,
+                                                    onclick: move |_| {
+                                                        provider_filter.set(next.clone());
+                                                        provider_menu_open.set(false);
+                                                    },
+                                                    span { class: "quick-model-provider-option-label", "{name}" }
+                                                    if selected {
+                                                        icons::build_icon { name: "check" }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
