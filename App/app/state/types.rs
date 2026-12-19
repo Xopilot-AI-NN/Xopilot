@@ -141,6 +141,7 @@ pub struct SessionUsage {
     pub requests: u64,
     pub calls: u32,
     pub input: u64,
+    pub cached_input: u64,
     pub output: u64,
     pub seconds: f64,
     pub exact: bool,
@@ -167,6 +168,9 @@ impl SessionUsage {
             self.calls.saturating_add(totals.calls);
         self.input =
             self.input.saturating_add(totals.input);
+        self.cached_input = self
+            .cached_input
+            .saturating_add(totals.cached_input);
         self.output =
             self.output.saturating_add(totals.output);
         self.seconds += totals.seconds;

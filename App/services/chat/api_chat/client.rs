@@ -425,6 +425,19 @@ pub(super) async fn receive_chat_reply(
         body["stream_options"] =
             json!({"include_usage": true});
     }
+    if url.host_str().is_some_and(|h| h == "api.openai.com")
+        && let Some(prefix) = body["messages"]
+            .get(0)
+            .and_then(|m| m["content"].as_str())
+    {
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        for byte in prefix.bytes().take(512) {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x0100_0000_01b3);
+        }
+        body["prompt_cache_key"] =
+            Value::String(format!("xopilot-{hash:016x}"));
+    }
     let gemini = if !follow_ups
         && generation::ReasoningSummary::enabled()
     {
@@ -534,6 +547,7 @@ pub(super) async fn receive_chat_reply(
             output,
             elapsed: Some(started.elapsed()),
             input_rate: usage.prompt_per_second,
+            cached_input: usage.cached_prompt,
         });
     }
     Ok(ChatReply {

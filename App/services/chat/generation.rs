@@ -320,6 +320,7 @@ async fn attempt(
                 ),
                 elapsed: Some(elapsed),
                 input_rate: None,
+                cached_input: None,
             });
         }
         answer

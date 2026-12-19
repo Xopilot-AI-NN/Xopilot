@@ -50,6 +50,8 @@ pub fn glyph(name: &str) -> &'static str {
         "hourglass_empty" => "\u{e325}",
         "info_outline" => "\u{e33d}",
         "language" => "\u{e366}",
+        "public" => "\u{e894}",
+        "table_chart" => "\u{e265}",
         "library_books" => "\u{e377}",
         "library_books_outlined" => "\u{f160}",
         "lock_outline" => "\u{e3b1}",

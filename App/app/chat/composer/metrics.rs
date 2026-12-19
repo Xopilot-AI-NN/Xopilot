@@ -116,6 +116,18 @@ fn request_row_texts(
         tr("Вход"),
         tokens_value(totals.input, totals.exact_input)
     ));
+    if totals.cached_input > 0 {
+        let pct = (totals.cached_input * 100)
+            .checked_div(totals.input)
+            .map_or_else(String::new, |p| {
+                format!(" ({p}%)")
+            });
+        rows.push(format!(
+            "{}: {} {unit}{pct}",
+            tr("Из кэша"),
+            tokens_value(totals.cached_input, true)
+        ));
+    }
     let output_known =
         totals.output > 0 || metrics.output.is_some();
     if output_known {
@@ -228,6 +240,18 @@ fn session_row_texts(
         tr("Всего"),
         tokens_value(session.total(), session.exact)
     ));
+    if session.cached_input > 0 {
+        let pct = (session.cached_input * 100)
+            .checked_div(session.input)
+            .map_or_else(String::new, |p| {
+                format!(" ({p}%)")
+            });
+        rows.push(format!(
+            "{}: {} {unit}{pct}",
+            tr("Из кэша за сессию"),
+            tokens_value(session.cached_input, true)
+        ));
+    }
     if session.seconds > 0.0 {
         rows.push(format!(
             "{}: {}",

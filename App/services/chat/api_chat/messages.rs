@@ -149,6 +149,7 @@ impl EventDecoder {
 pub(super) struct Usage {
     pub(super) finished: bool,
     pub(super) prompt: Option<u64>,
+    pub(super) cached_prompt: Option<u64>,
     pub(super) completion: Option<u64>,
     pub(super) context_length: Option<u64>,
     pub(super) tokens_per_second: Option<f64>,
@@ -164,6 +165,19 @@ impl Usage {
         let usage = &value["usage"];
         self.prompt =
             usage["prompt_tokens"].as_u64().or(self.prompt);
+        self.cached_prompt = usage["prompt_tokens_details"]
+            ["cached_tokens"]
+            .as_u64()
+            .or_else(|| {
+                usage["prompt_cache_hit_tokens"].as_u64()
+            })
+            .or_else(|| {
+                usage["cache_read_input_tokens"].as_u64()
+            })
+            .or_else(|| {
+                value["timings"]["cache_n"].as_u64()
+            })
+            .or(self.cached_prompt);
         self.completion = usage["completion_tokens"]
             .as_u64()
             .or(self.completion);

@@ -51,6 +51,8 @@ pub struct Metrics {
     pub elapsed: Option<Duration>,
     /// Скорость обработки входа (prefill), если провайдер её сообщает.
     pub input_rate: Option<f64>,
+    /// Число входных токенов, взятых из кэша промпта провайдера.
+    pub cached_input: Option<u64>,
 }
 
 /// Суммарный расход одного пользовательского запроса по всем вызовам модели
@@ -58,6 +60,7 @@ pub struct Metrics {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Totals {
     pub input: u64,
+    pub cached_input: u64,
     pub output: u64,
     pub seconds: f64,
     pub calls: u32,
@@ -86,6 +89,10 @@ impl Totals {
                 (output.tokens, output.exact)
             });
         self.input = self.input.saturating_add(input);
+        self.cached_input =
+            self.cached_input.saturating_add(
+                metrics.cached_input.unwrap_or(0),
+            );
         self.output = self.output.saturating_add(output);
         self.seconds += metrics
             .elapsed
@@ -110,6 +117,9 @@ impl Totals {
             return;
         }
         self.input = self.input.saturating_add(other.input);
+        self.cached_input = self
+            .cached_input
+            .saturating_add(other.cached_input);
         self.output =
             self.output.saturating_add(other.output);
         self.calls = self.calls.saturating_add(other.calls);

@@ -374,28 +374,133 @@ fn parse_gemma_function_call(text: &str) -> Result<Reply> {
         text.len() <= 64 * 1024,
         "Вызов инструмента превышает лимит 64 КБ"
     );
-    let trimmed = text.trim();
-    let pos = trimmed
-        .find("<|tool_call>")
-        .context("Нет маркера Gemma tool call")?;
-    let body = trimmed[pos + "<|tool_call>".len()..].trim();
-    let mut body = body;
-    for suffix in [
-        "<|tool_response>",
+    let mut rest = text.trim();
+    let mut calls = Vec::new();
+    let open = "<|tool_call>";
+    let closers = [
         "<tool_call|>",
         "</|tool_call>",
         "<|tool_call_end|>",
+        "<|tool_response>",
         "<|im_end|>",
         "<|end_of_task|>",
-    ] {
-        if let Some(prefix) = body.strip_suffix(suffix) {
-            body = prefix;
+    ];
+    while let Some(pos) = rest.find(open) {
+        ensure!(
+            pos == 0
+                || rest[..pos].trim().is_empty()
+                || calls.is_empty(),
+            "Лишний текст между вызовами инструментов"
+        );
+        let after_open =
+            rest[pos + open.len()..].trim_start();
+        let next_open = after_open.find(open);
+        let close_match = closers
+            .iter()
+            .filter_map(|marker| {
+                after_open
+                    .find(marker)
+                    .map(|idx| (idx, marker.len()))
+            })
+            .filter(|(idx, _)| {
+                next_open.is_none_or(|no| *idx < no)
+            })
+            .min_by_key(|(idx, _)| *idx);
+        let (body, trailing) =
+            if let Some((idx, len)) = close_match {
+                (
+                    &after_open[..idx],
+                    after_open[idx + len..].trim(),
+                )
+            } else if let Some(no) = next_open {
+                (&after_open[..no], after_open[no..].trim())
+            } else {
+                (after_open, "")
+            };
+        calls.push(
+            FunctionCallParser::new(body.trim()).call()?,
+        );
+        ensure!(
+            calls.len() <= 4,
+            "В пакете должно быть от 1 до 4 действий"
+        );
+        if trailing.is_empty() {
+            break;
+        }
+        let mut cleaned = trailing;
+        for marker in [
+            "<|tool_response>",
+            "<|im_end|>",
+            "<|end_of_task|>",
+        ] {
+            if let Some(after) =
+                cleaned.strip_prefix(marker)
+            {
+                cleaned = after.trim();
+            }
+        }
+        if cleaned.is_empty() {
+            break;
+        }
+        ensure!(
+            cleaned.starts_with(open),
+            "Лишний текст после вызова инструмента"
+        );
+        rest = cleaned;
+    }
+    ensure!(
+        !calls.is_empty(),
+        "Нет маркера Gemma tool call"
+    );
+    Ok(Reply::Calls(calls))
+}
+
+/// Нормализует OpenAI-совместимые форматы вызова ({name, arguments}, {function:{name,arguments}}).
+fn parse_call_value(mut value: Value) -> Result<Call> {
+    if value.get("tool").is_none()
+        && value.get("tool_name").is_none()
+    {
+        if let Some(function) =
+            value.get("function").cloned()
+        {
+            let name = function["name"]
+                .as_str()
+                .context(
+                    "function.name должен быть строкой",
+                )?
+                .to_owned();
+            let args = match &function["arguments"] {
+                Value::String(s) => {
+                    serde_json::from_str::<Value>(s)
+                        .unwrap_or_else(|_| {
+                            serde_json::json!({})
+                        })
+                }
+                Value::Null => serde_json::json!({}),
+                other => other.clone(),
+            };
+            return Ok(Call {
+                tool: name,
+                arguments: args,
+            });
+        }
+        if let Some(name) = value
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            && let Some(obj) = value.as_object_mut()
+        {
+            obj.insert("tool".into(), Value::String(name));
+            if let Some(Value::String(s)) =
+                obj.get("arguments").cloned()
+                && let Ok(parsed) =
+                    serde_json::from_str::<Value>(&s)
+            {
+                obj.insert("arguments".into(), parsed);
+            }
         }
     }
-    let body = body.trim();
-    Ok(Reply::Calls(vec![
-        FunctionCallParser::new(body).call()?,
-    ]))
+    Ok(serde_json::from_value::<Call>(value)?)
 }
 
 /// Разбирает ответы с пояснением перед JSON; смешанный или оборванный пакет отклоняется целиком.
@@ -412,7 +517,9 @@ pub fn parse(text: &str) -> Result<Reply> {
         .or_else(|| {
             let start = text
                 .find("```json\n")
-                .or_else(|| text.find("```xopilot\n"))?;
+                .or_else(|| text.find("```json\r\n"))
+                .or_else(|| text.find("```xopilot\n"))
+                .or_else(|| text.find("```xopilot\r\n"))?;
             let after_open = text[start..].find('\n')?;
             let inner = &text[start + after_open + 1..];
             let end = inner.find("```")?;
@@ -460,17 +567,17 @@ pub fn parse(text: &str) -> Result<Reply> {
             "Нельзя смешивать final с действиями"
         );
         if let Some(actions) = value.get("actions") {
-            let packet: Vec<Call> =
+            let packet: Vec<Value> =
                 serde_json::from_value(actions.clone())?;
             ensure!(
                 !packet.is_empty(),
                 "Пакет действий пуст"
             );
-            calls.extend(packet);
+            for item in packet {
+                calls.push(parse_call_value(item)?);
+            }
         } else {
-            calls.push(serde_json::from_value::<Call>(
-                value,
-            )?);
+            calls.push(parse_call_value(value)?);
         }
     }
     ensure!(
