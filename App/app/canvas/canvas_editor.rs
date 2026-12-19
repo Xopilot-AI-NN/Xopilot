@@ -41,6 +41,17 @@ fn canvas_kind(document: &Document) -> &str {
     }
 }
 
+fn canvas_kind_icon(kind: &str) -> &'static str {
+    match kind {
+        "table" => "table_chart",
+        "code" => "code",
+        "web" => "language",
+        "site" => "public",
+        "drawing" => "draw",
+        _ => "description",
+    }
+}
+
 fn set_canvas_kind(document: &mut Document, kind: String) {
     if kind == "table" {
         document.kind = "text".into();
@@ -295,36 +306,73 @@ pub fn build_canvas_dialog() -> Element {
             class: "canvas-workbench",
             onmounted: move |_| { document::eval(include_str!("shortcuts.js")); },
             inert: if *removing.read() { Some("") } else { None },
-            header { class: "canvas-header",
-                div { class: "canvas-library",
-                    icons::build_icon { name: "folder_open" }
-                    build_select {
-                        id: "canvas-document",
-                        label: tr("Документ"),
-                        value: document.id.clone(),
-                        options: std::iter::once((String::new(), tr("Новый документ").to_owned()))
-                            .chain(docs.read().iter().map(|doc| (doc.id.clone(), doc.title.clone())))
-                            .collect::<Vec<_>>(),
-                        onchange: move |id: String| {
-                            if !id.is_empty() && id == current.peek().id { return; }
-                            let selected = if id.is_empty() {
-                                Some(new_document(state))
-                            } else {
-                                docs.peek().iter().find(|doc| doc.id == id).cloned()
-                            };
-                            if let Some(selected) = selected { choose_document(selected); }
-                        },
-                    }
+            aside { class: "canvas-sidebar", "aria-label": tr("Список Canvas"),
+                div { class: "canvas-sidebar-head",
                     button {
                         class: "canvas-tool canvas-new",
                         title: tr("Новый Canvas"),
                         "aria-label": tr("Новый Canvas"),
                         onclick: move |_| choose_document(new_document(state)),
                         icons::build_icon { name: "add" }
-                        span { {tr("Новый")} }
+                        span { {tr("Новый Canvas")} }
                     }
                 }
-                div { class: "canvas-titlebar",
+                div { class: "canvas-sidebar-label",
+                    span { {tr("Все Canvas")} }
+                    span { class: "canvas-sidebar-count", "{docs.read().len()}" }
+                }
+                nav { class: "canvas-list", "aria-label": tr("Документы Canvas"),
+                    if document.id.is_empty() {
+                        button {
+                            class: "canvas-item",
+                            "data-active": "true",
+                            "aria-current": "true",
+                            onclick: move |_| {},
+                            icons::build_icon { name: canvas_kind_icon(kind) }
+                            span { class: "canvas-item-title",
+                                if document.title.trim().is_empty() {
+                                    {tr("Новый документ")}
+                                } else {
+                                    "{document.title}"
+                                }
+                            }
+                        }
+                    }
+                    for doc in docs.read().iter().cloned() {
+                        {
+                            let doc_id = doc.id.clone();
+                            let active = !document.id.is_empty() && doc_id == document.id;
+                            let item_title = if doc.title.trim().is_empty() {
+                                tr("Без названия").to_owned()
+                            } else {
+                                doc.title.clone()
+                            };
+                            let item_icon = canvas_kind_icon(canvas_kind(&doc));
+                            rsx! {
+                                button {
+                                    key: "{doc_id}",
+                                    class: "canvas-item",
+                                    "data-active": active,
+                                    "aria-current": if active { Some("true") } else { None },
+                                    title: "{item_title}",
+                                    onclick: move |_| {
+                                        if doc.id == current.peek().id { return; }
+                                        choose_document(doc.clone());
+                                    },
+                                    icons::build_icon { name: item_icon }
+                                    span { class: "canvas-item-title", "{item_title}" }
+                                }
+                            }
+                        }
+                    }
+                    if docs.read().is_empty() && !document.id.is_empty() {
+                        p { class: "canvas-list-empty", {tr("Сохранённых Canvas пока нет")} }
+                    }
+                }
+            }
+            div { class: "canvas-main",
+                header { class: "canvas-header",
+                    div { class: "canvas-titlebar",
                     label { class: "canvas-title-field",
                         span { {tr("Название")} }
                         input {
@@ -703,6 +751,7 @@ pub fn build_canvas_dialog() -> Element {
             footer { class: "canvas-footer",
                 span { class: "canvas-save-state", "data-dirty": dirty(), "{state_label}" }
                 span { class: "canvas-feedback", role: "status", "{status}" }
+            }
             }
         }
     }
