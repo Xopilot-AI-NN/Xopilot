@@ -88,6 +88,18 @@ pub fn build_dialog(
                                 {tr(&title)}
                             }
                         }
+                        if dockable && state.read().live_active {
+                            button {
+                                class: "dialog-live-pill",
+                                title: tr("Перейти к активному звонку Live"),
+                                "aria-label": tr("Перейти к активному звонку Live"),
+                                onclick: move |_| {
+                                    document::eval("document.getElementById('chat-live-panel')?.scrollIntoView({behavior:'smooth',block:'nearest'});document.querySelector('.live-toggle')?.focus({preventScroll:true});");
+                                },
+                                icons::build_icon { name: "graphic_eq" }
+                                span { "Live" }
+                            }
+                        }
                         if dockable {
                             button {
                                 class: "plain-icon dialog-dock",

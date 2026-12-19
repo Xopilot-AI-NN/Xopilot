@@ -467,6 +467,18 @@ pub fn LiveButton(visible: bool) -> Element {
                     }
                     div { class: "live-header-actions",
                         span { class: "live-badge", "Live" }
+                        button {
+                            class: "message-action",
+                            title: tr("Открыть Canvas рядом"),
+                            "aria-label": tr("Открыть Canvas рядом"),
+                            onclick: move |_| {
+                                let mut app = state.write();
+                                app.panel_docked = true;
+                                drop(app);
+                                state::navigate(state, crate::app::state::Screen::Canvas);
+                            },
+                            icons::build_icon { name: "draw" }
+                        }
                         button { class: "message-action live-close", title: tr("Закрыть панель"), "aria-label": tr("Закрыть панель Live"),
                             onclick: move |_| {
                                 close();

@@ -684,6 +684,22 @@ pub fn build_canvas_dialog() -> Element {
                                         }
                                     }
                                     button {
+                                        class: "canvas-tool",
+                                        title: tr("Копировать содержимое Canvas"),
+                                        "aria-label": tr("Копировать содержимое Canvas"),
+                                        onclick: move |_| {
+                                            let text = current.peek().content.clone();
+                                            let encoded = serde_json::to_string(&text).unwrap_or_else(|_| "\"\"".into());
+                                            spawn(async move {
+                                                let ok = document::eval(&format!(
+                                                    r#"const text={encoded};try{{if(navigator.clipboard){{await navigator.clipboard.writeText(text);return true;}}}}catch(_){{}}const item=document.createElement('textarea');item.value=text;item.style.position='fixed';item.style.left='-10000px';document.body.appendChild(item);const from=document.activeElement;item.select();const ok=document.execCommand('copy');item.remove();from?.focus();return ok;"#
+                                                )).await.and_then(|v| v.as_bool().ok_or_else(|| dioxus::document::EvalError::Communication("copy".into()))).unwrap_or(false);
+                                                status.set(if ok { "Скопировано в буфер обмена" } else { "Не удалось скопировать" }.into());
+                                            });
+                                        },
+                                        icons::build_icon { name: "content_copy" }
+                                    }
+                                    button {
                                         class: "canvas-tool", title: tr("Добавить выделенный фрагмент в черновик чата"),
                                         onclick: move |_| {
                                             let chat = state.peek().active;

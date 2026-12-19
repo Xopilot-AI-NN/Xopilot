@@ -470,12 +470,10 @@ fn parse_call_value(mut value: Value) -> Result<Call> {
                 )?
                 .to_owned();
             let args = match &function["arguments"] {
-                Value::String(s) => {
-                    serde_json::from_str::<Value>(s)
-                        .unwrap_or_else(|_| {
-                            serde_json::json!({})
-                        })
-                }
+                Value::String(s) => serde_json::from_str::<
+                    Value,
+                >(s)
+                .unwrap_or_else(|_| serde_json::json!({})),
                 Value::Null => serde_json::json!({}),
                 other => other.clone(),
             };

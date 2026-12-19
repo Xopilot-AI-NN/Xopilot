@@ -56,6 +56,25 @@
     overflow: hidden;
 }
 
+.dialog-live-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 10px;
+    border: 1px solid var(--accent);
+    border-radius: 999px;
+    background: var(--accent-soft, var(--selection));
+    color: var(--accent, var(--text));
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    flex-shrink: 0;
+}
+
+.dialog-live-pill .material-icons {
+    font-size: 16px;
+}
+
 .dialog-dock,
 .dialog-close {
     background: var(--selection);
