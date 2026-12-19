@@ -428,18 +428,33 @@ pub(in crate::app::chat) fn ChatMetrics() -> Element {
                 },
                 "Оценка текста на входе модели, без медиатокенов.",
             ),
-            None => (
-                app.messages
+            None => {
+                let workspace_instructions = app
+                    .workspace
+                    .as_ref()
+                    .map(|w| w.instructions.as_str())
+                    .unwrap_or_default();
+                let system_tokens = crate::services::api_chat::build_messages(&[], workspace_instructions)
+                    .first()
+                    .and_then(|message| message["content"].as_str())
+                    .map(estimate_text)
+                    .unwrap_or(0);
+                let message_tokens = app
+                    .messages
                     .iter()
                     .map(|message| {
                         estimate_text(&message.content)
                     })
-                    .sum::<u64>(),
-                false,
-                false,
-                "Чат и черновик",
-                "Оценка текста до подготовки запроса: без вложений, инструкций и сжатия истории.",
-            ),
+                    .sum::<u64>();
+                (
+                    system_tokens
+                        .saturating_add(message_tokens),
+                    false,
+                    false,
+                    "Чат и черновик",
+                    "Оценка с учётом базового системного промпта (без вложений, памяти и сжатия истории).",
+                )
+            }
         };
     let used = session_used.saturating_add(draft_tokens);
     let input_only = matches!(

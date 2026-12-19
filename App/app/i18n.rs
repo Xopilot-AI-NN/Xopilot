@@ -259,8 +259,8 @@ pub fn english(label: &str) -> &str {
             "Last API response"
         }
         "Настройка LiteRT" => "LiteRT settings",
-        "Оценка текста до подготовки запроса: без вложений, инструкций и сжатия истории." => {
-            "Estimated text before attachments, instructions and history compression."
+        "Оценка с учётом базового системного промпта (без вложений, памяти и сжатия истории)." => {
+            "Estimate including the base system prompt (before attachments, memory and history compression)."
         }
         "Чат и черновик" => "Chat and draft",
         "Оценка текста на входе модели, без медиатокенов." => {
