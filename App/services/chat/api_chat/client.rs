@@ -566,7 +566,7 @@ pub(super) async fn read_chat_response(
     let tail = 'stream: loop {
         let chunk = tokio::select! {
             _ = cancelled.cancelled() => bail!("Запрос отменён"),
-            result = tokio::time::timeout(Duration::from_secs(120), stream.next()) => result.context("API не ответил за 120 секунд")?,
+            result = tokio::time::timeout(Duration::from_secs(300), stream.next()) => result.context("API не ответил за 300 секунд")?,
         };
         let Some(chunk) = chunk else {
             break decoder.finish()?;
