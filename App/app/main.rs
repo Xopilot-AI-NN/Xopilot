@@ -379,10 +379,10 @@ pub fn build_window() -> Element {
                         class: "main",
                         {main_content}
                     }
+                    dialogs::build_overlay {
+                    }
                     menu::menu::build_menu_overlay {
                     }
-                }
-                dialogs::build_overlay {
                 }
                 chat::edit_chat::ChatEditOverlay {}
                 if outside_chat {

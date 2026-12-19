@@ -533,6 +533,44 @@
 .canvas-feedback { overflow-wrap: anywhere; min-width: 0; }
 .canvas-feedback:empty { display: none; }
 
+@media (min-width: 901px) {
+    .modal-backdrop[data-docked="true"] .canvas-workbench {
+        flex-direction: column;
+    }
+    .modal-backdrop[data-docked="true"] .canvas-sidebar {
+        flex: none;
+        width: 100%;
+        flex-direction: row;
+        align-items: center;
+        padding: 8px 12px;
+        gap: 8px;
+        border-inline-end: 0;
+        border-bottom: 1px solid var(--canvas-border);
+    }
+    .modal-backdrop[data-docked="true"] .canvas-sidebar-head .canvas-new {
+        width: auto;
+        white-space: nowrap;
+        padding: 6px 10px;
+    }
+    .modal-backdrop[data-docked="true"] .canvas-sidebar-label {
+        display: none;
+    }
+    .modal-backdrop[data-docked="true"] .canvas-list {
+        flex-direction: row;
+        overflow-x: auto;
+        overflow-y: hidden;
+        padding-bottom: 2px;
+    }
+    .modal-backdrop[data-docked="true"] .canvas-item {
+        width: auto;
+        max-width: 200px;
+        padding: 6px 10px;
+    }
+    .modal-backdrop[data-docked="true"] .canvas-main {
+        padding: 10px 12px;
+    }
+}
+
 @media (max-width: 760px) {
     .canvas-workbench {
         flex-direction: column;

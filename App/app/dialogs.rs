@@ -63,6 +63,7 @@ pub fn build_overlay() -> Element {
                 dialog::build_dialog {
                     title: "Рабочие пространства",
                     variant: "workspaces",
+                    dockable: true,
                     workspace::workspace_browser::build_workspaces_dialog {
                     }
                 }
@@ -73,6 +74,7 @@ pub fn build_overlay() -> Element {
                 dialog::build_dialog {
                     title: "Canvas",
                     variant: "canvas",
+                    dockable: true,
                     canvas::canvas_editor::build_canvas_dialog {
                     }
                 }

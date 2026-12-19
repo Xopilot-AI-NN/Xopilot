@@ -34,6 +34,7 @@ pub struct AppState {
     pub changing_chat: bool,
     pub writing_workspace: bool,
     pub screen: Screen,
+    pub panel_docked: bool,
     pub sidebar: bool,
     pub pc_panel_chat: Option<i64>,
     pub canvas_target: Option<String>,
