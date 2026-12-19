@@ -97,6 +97,7 @@ fn CodeCard(
     let mut compare = use_signal(|| None::<Compare>);
     let inputs = use_signal(Inputs::default);
     let mut expanded = use_signal(|| false);
+    let mut collapsed = use_signal(|| false);
     let mut reviewing = use_signal(String::new);
     let mut undo = use_signal(|| None::<String>);
     let apply = use_callback(move |text: String| {
@@ -490,7 +491,16 @@ fn CodeCard(
                     onclick:move |_| expanded.toggle(),
                     icons::build_icon {name:if expanded() {"expand_less"} else {"more_horiz"}}
                 }
+                button {
+                    class:"plain-icon code-collapse-toggle",
+                    title:if collapsed() {tr("Развернуть код")} else {tr("Свернуть код")},
+                    "aria-label":if collapsed() {tr("Развернуть код")} else {tr("Свернуть код")},
+                    "aria-expanded":!collapsed(),
+                    onclick:move |_| collapsed.toggle(),
+                    icons::build_icon {name:if collapsed() {"expand_more"} else {"expand_less"}}
+                }
             }
+            if !collapsed() {
             if let Some(Err(error)) = availability.as_ref() {
                 p { class: "chat-code-hint", {tr(error)} }
             } else if eligible && let Some(lang) = language {
@@ -610,6 +620,7 @@ fn CodeCard(
                         if !run.output.text.is_empty() { pre { "{run.output.text}" } }
                     }
                 }
+            }
             }
         }
     }
