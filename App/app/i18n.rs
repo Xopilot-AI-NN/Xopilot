@@ -479,6 +479,10 @@ pub fn english(label: &str) -> &str {
             "Model provider"
         }
         "Все провайдеры" => "All providers",
+        "Цитировать" => "Quote",
+        "Цитировать выделенный текст" => {
+            "Quote selected text"
+        }
         "Локальные модели" => "Local models",
         "Сменить модель можно после завершения текущего действия." => {
             "You can change models when the current action finishes."

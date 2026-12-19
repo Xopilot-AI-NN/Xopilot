@@ -578,6 +578,7 @@ pub fn build_chat() -> Element {
                 }
             }
         }
+        SelectionQuoteButton {}
         ApprovalCard {}
         composer::prompt::build_prompt {
         }
@@ -682,6 +683,167 @@ fn ApprovalCard() -> Element {
                 button { class: "button", onclick: move |_| state::answer_action(app, false), {tr("Отклонить")} }
                 button { class: "button primary", onclick: move |_| state::answer_action(app, true), {tr("Разрешить действие")} }
             }
+        }
+    }
+}
+
+#[derive(Clone, PartialEq)]
+struct SelectionQuote {
+    id: i64,
+    text: String,
+    left: f64,
+    top: f64,
+}
+
+fn format_quote_block(text: &str) -> String {
+    text.lines()
+        .map(|line| {
+            if line.trim().is_empty() {
+                ">".to_owned()
+            } else {
+                format!("> {}", line.trim_end())
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[component]
+fn SelectionQuoteButton() -> Element {
+    let mut state = use_context::<Signal<AppState>>();
+    let mut quote = use_signal(|| None::<SelectionQuote>);
+
+    use_effect(move || {
+        let mut eval = document::eval(
+            r#"
+            window.__xopilotSelectionQuoteSend = (payload) => dioxus.send(payload);
+            if (!window.__xopilotSelectionQuoteInit) {
+                window.__xopilotSelectionQuoteInit = true;
+                let timer = null;
+                const clear = () => {
+                    window.__xopilotSelectionQuoteSend?.(null);
+                };
+                const readSelection = () => {
+                    const sel = window.getSelection();
+                    if (!sel || sel.isCollapsed || sel.rangeCount === 0) {
+                        clear();
+                        return;
+                    }
+                    const range = sel.getRangeAt(0);
+                    const anchorNode = sel.anchorNode;
+                    const el = anchorNode?.nodeType === 1 ? anchorNode : anchorNode?.parentElement;
+                    if (!el || el.closest('input, textarea, [contenteditable="true"], #selection-quote-btn')) {
+                        clear();
+                        return;
+                    }
+                    const bubble = el.closest('.message-bubble');
+                    const wrapper = bubble?.closest('[id^="chat-message-"]');
+                    if (!bubble || !wrapper || !wrapper.contains(range.commonAncestorContainer)) {
+                        clear();
+                        return;
+                    }
+                    const id = Number(wrapper.id.slice('chat-message-'.length));
+                    if (!Number.isSafeInteger(id)) {
+                        clear();
+                        return;
+                    }
+                    const text = sel.toString().replace(/\r\n/g, '\n').trim().slice(0, 2000);
+                    if (!text) {
+                        clear();
+                        return;
+                    }
+                    const rect = range.getBoundingClientRect();
+                    if (rect.width === 0 && rect.height === 0) {
+                        clear();
+                        return;
+                    }
+                    const btnWidth = 132;
+                    const left = Math.max(12, Math.min(window.innerWidth - btnWidth - 12, rect.left + rect.width / 2 - btnWidth / 2));
+                    const top = rect.top > 52 ? rect.top - 42 : Math.min(window.innerHeight - 108, rect.bottom + 8);
+                    window.__xopilotSelectionQuoteSend?.({ id, text, left, top });
+                };
+                const schedule = () => {
+                    clearTimeout(timer);
+                    timer = setTimeout(readSelection, 60);
+                };
+                document.addEventListener('selectionchange', schedule);
+                document.addEventListener('pointerup', schedule);
+                document.addEventListener('keyup', schedule);
+                window.addEventListener('resize', schedule);
+                document.addEventListener('scroll', schedule, true);
+            }
+            "#,
+        );
+        spawn(async move {
+            while let Ok(value) =
+                eval.recv::<serde_json::Value>().await
+            {
+                if value.is_null() {
+                    quote.set(None);
+                    continue;
+                }
+                let id = value["id"].as_i64();
+                let text = value["text"]
+                    .as_str()
+                    .map(str::to_owned);
+                let left = value["left"].as_f64();
+                let top = value["top"].as_f64();
+                if let (
+                    Some(id),
+                    Some(text),
+                    Some(left),
+                    Some(top),
+                ) = (id, text, left, top)
+                    && !text.trim().is_empty()
+                {
+                    quote.set(Some(SelectionQuote {
+                        id,
+                        text,
+                        left,
+                        top,
+                    }));
+                }
+            }
+        });
+    });
+
+    let Some(current) = quote.read().clone() else {
+        return rsx! {};
+    };
+    rsx! {
+        button {
+            id: "selection-quote-btn",
+            r#type: "button",
+            class: "selection-quote-btn",
+            style: "left: {current.left:.1}px; top: {current.top:.1}px;",
+            "aria-label": tr("Цитировать выделенный текст"),
+            onmousedown: move |event| event.prevent_default(),
+            onclick: move |_| {
+                let block = format_quote_block(&current.text);
+                let mut app = state.write();
+                app.draft.reply_to = Some(current.id);
+                let existing = app.draft.text.trim_start();
+                if existing.is_empty() {
+                    app.draft.text = format!("{block}\n\n");
+                } else if !existing.starts_with(&block) {
+                    app.draft.text = format!("{block}\n\n{existing}");
+                }
+                drop(app);
+                quote.set(None);
+                document::eval(
+                    r#"
+                    window.getSelection()?.removeAllRanges();
+                    const el = document.getElementById('chat-prompt');
+                    if (el) {
+                        el.focus({ preventScroll: true });
+                        const len = el.value.length;
+                        el.setSelectionRange?.(len, len);
+                    }
+                    "#,
+                );
+            },
+            icons::build_icon { name: "format_quote" }
+            {tr("Цитировать")}
         }
     }
 }

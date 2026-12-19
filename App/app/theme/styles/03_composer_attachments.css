@@ -804,3 +804,35 @@
         overflow: visible;
     }
 }
+
+.selection-quote-btn {
+    position: fixed;
+    z-index: 60;
+    min-height: 34px;
+    padding: 0 12px;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    border: 1px solid var(--accent);
+    border-radius: 999px;
+    background: var(--raised);
+    color: var(--text);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 500;
+    box-shadow: var(--shadow, 0 8px 24px rgba(0, 0, 0, 0.35));
+    cursor: pointer;
+    transition: background 120ms ease, transform 120ms ease;
+}
+
+.selection-quote-btn:hover {
+    background: var(--selection);
+}
+
+.selection-quote-btn .material-icons-round,
+.selection-quote-btn svg {
+    width: 16px;
+    height: 16px;
+    font-size: 16px;
+    color: var(--accent);
+}
