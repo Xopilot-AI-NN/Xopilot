@@ -100,7 +100,7 @@ fn ReplyClock(started: std::time::Instant) -> Element {
     use_future(move || async move {
         loop {
             tokio::time::sleep(
-                std::time::Duration::from_millis(100),
+                std::time::Duration::from_millis(1000),
             )
             .await;
             tick.set(std::time::Instant::now());
@@ -110,5 +110,5 @@ fn ReplyClock(started: std::time::Instant) -> Element {
         .read()
         .saturating_duration_since(started)
         .as_secs_f64();
-    rsx! { small { class: "message-duration", "Время ответа · {seconds:.1} с" } }
+    rsx! { small { class: "message-duration", "Время ответа · {seconds:.0} с" } }
 }

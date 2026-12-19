@@ -16,7 +16,6 @@ let target = null;
 let tailChanged = false;
 let frame = 0;
 let previous = null;
-let movement = null;
 let stream = null;
 
 function queue(changed = false) {
@@ -68,13 +67,11 @@ function caretRect(element) {
 function hideFlare() {
     previous = null;
     host.removeAttribute('data-live');
-    movement?.cancel();
 }
 
 function update() {
     frame = 0;
     if (!host.isConnected) { dispose(); return; }
-    const changed = tailChanged;
     tailChanged = false;
     const next = target?.isConnected && target.matches(selector) ? target : scope.querySelector(selector);
     if (next !== target) {
@@ -102,23 +99,36 @@ function update() {
     const x = point.x - bounds.left + direction * 6;
     const y = point.y - bounds.top;
     const position = `translate3d(${x}px, ${y}px, 0)`;
-    // Interpolate short advances only. Wraps, scrolls and new replies snap to the caret.
-    const follow = changed && previous && Math.abs(y - previous.y) < 3
-        && Math.abs(x - previous.x) <= 64 && x !== previous.x;
-    const start = follow ? getComputedStyle(flare).transform : null;
-    movement?.cancel();
-    flare.style.transform = position;
-    if (start && start !== 'none') {
-        movement = flare.animate([{ transform: start }, { transform: position }],
-            { duration: 70, easing: 'ease-out' });
+    if (!previous || Math.abs(x - previous.x) > 0.5 || Math.abs(y - previous.y) > 0.5) {
+        flare.style.transform = position;
+        previous = { x, y };
     }
-    previous = { x, y };
     host.setAttribute('data-live', '');
 }
 
 const observer = new MutationObserver(records => {
-    const outside = records.filter(record => !host.contains(record.target));
-    if (outside.length) queue(!target?.isConnected || outside.some(record => target.contains(record.target)));
+    let relevant = false;
+    let inTarget = false;
+    for (const record of records) {
+        const node = record.target;
+        if (host.contains(node)) continue;
+        const el = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
+        if (el?.closest?.('.message-duration')) continue;
+        if (!target?.isConnected) {
+            relevant = true;
+            inTarget = true;
+            break;
+        }
+        if (target.contains(node)) {
+            relevant = true;
+            inTarget = true;
+            break;
+        }
+        if (record.type === 'attributes' || (record.type === 'childList' && (record.addedNodes.length || record.removedNodes.length))) {
+            relevant = true;
+        }
+    }
+    if (relevant) queue(inTarget);
 });
 const resize = typeof ResizeObserver === 'function' ? new ResizeObserver(() => { if (target) queue(); }) : null;
 

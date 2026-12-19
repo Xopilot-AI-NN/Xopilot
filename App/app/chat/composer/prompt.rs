@@ -71,15 +71,16 @@ pub fn build_prompt() -> Element {
             None
         }
     });
-    let draft_empty = draft.text.is_empty();
+    let draft_text = draft.text.clone();
     use_effect(use_reactive(
-        (&draft_empty,),
-        move |(empty,)| {
-            if empty {
-                document::eval(
-                    "const field=document.getElementById('chat-prompt'); if(field) field.style.height='';",
-                );
-            }
+        (&draft_text,),
+        move |(text,)| {
+            let empty = text.is_empty();
+            document::eval(if empty {
+                "const field=document.getElementById('chat-prompt'); if(field){field.value='';field.style.height='';field.scrollTop=0;}"
+            } else {
+                "requestAnimationFrame(()=>{const field=document.getElementById('chat-prompt'); if(field){field.style.height='auto';const cs=getComputedStyle(field);const minH=parseFloat(cs.minHeight)||52;const maxH=parseFloat(cs.maxHeight)||148;field.style.height=Math.max(minH,Math.min(field.scrollHeight,maxH))+'px';}});"
+            });
         },
     ));
     use_effect(use_reactive((&images,), move |_| {
@@ -231,7 +232,7 @@ pub fn build_prompt() -> Element {
                         state.write().draft.text = event.value();
                         if !images { spawn(mentions::refresh(state, mention)); }
                         document::eval(
-                            "const field=document.getElementById('chat-prompt'); if(field){field.style.height='auto';const cs=getComputedStyle(field);const minH=parseFloat(cs.minHeight)||52;const maxH=parseFloat(cs.maxHeight)||138;field.style.height=Math.max(minH,Math.min(field.scrollHeight,maxH))+'px';}",
+                            "const field=document.getElementById('chat-prompt'); if(field){field.style.height='auto';const cs=getComputedStyle(field);const minH=parseFloat(cs.minHeight)||52;const maxH=parseFloat(cs.maxHeight)||148;field.style.height=Math.max(minH,Math.min(field.scrollHeight,maxH))+'px';}",
                         );
                     },
                     onkeydown: move |event| {
