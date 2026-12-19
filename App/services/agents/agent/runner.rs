@@ -681,15 +681,31 @@ fn latest_user_text(messages: &[Value]) -> String {
         .unwrap_or_default()
 }
 
-fn previous_user_text(
-    messages: &[Value],
-) -> Option<String> {
+fn is_meta_search_request(text: &str) -> bool {
+    let lower = text.trim().to_lowercase();
+    if lower.is_empty() || lower.chars().count() > 100 {
+        return false;
+    }
+    const STEMS: &[&str] = &[
+        "поиск",
+        "погугл",
+        "загугл",
+        "поищ",
+        "use search",
+        "try search",
+        "search again",
+        "search tool",
+    ];
+    STEMS.iter().any(|stem| lower.contains(stem))
+}
+
+fn topic_user_text(messages: &[Value]) -> Option<String> {
     messages
         .iter()
         .rev()
         .filter(|m| m["role"] == "user")
-        .nth(1)
-        .and_then(|m| {
+        .skip(1)
+        .filter_map(|m| {
             m["content"]
                 .as_str()
                 .map(str::to_owned)
@@ -706,12 +722,67 @@ fn previous_user_text(
                 })
         })
         .map(|s| s.trim().to_owned())
-        .filter(|s| !s.is_empty())
+        .find(|s| {
+            !s.is_empty() && !is_meta_search_request(s)
+        })
+}
+
+fn clean_search_query(text: &str) -> String {
+    let trimmed = text.trim();
+    let lower = trimmed.to_lowercase();
+    for prefix in [
+        "найди в интернете",
+        "найди в сети",
+        "найди в вебе",
+        "поищи в интернете",
+        "поищи в сети",
+        "погугли",
+        "загугли",
+        "поиск в интернете",
+        "поиск в сети",
+        "найди",
+        "поищи",
+        "search the web for",
+        "search the web",
+        "search online for",
+        "search online",
+        "web search",
+        "look up",
+        "google",
+        "find",
+    ] {
+        if let Some(rest) = lower.strip_prefix(prefix) {
+            let skip = lower.chars().count()
+                - rest.chars().count();
+            let clean: String = trimmed
+                .chars()
+                .skip(skip)
+                .collect::<String>()
+                .trim_matches(|c: char| {
+                    c.is_whitespace()
+                        || matches!(
+                            c,
+                            ':' | ','
+                                | '-'
+                                | '—'
+                                | '?'
+                                | '.'
+                        )
+                })
+                .chars()
+                .take(400)
+                .collect();
+            if clean.chars().count() >= 3 {
+                return clean;
+            }
+        }
+    }
+    trimmed.chars().take(400).collect()
 }
 
 fn chat_web_search_query(
     text: &str,
-    previous_user: Option<&str>,
+    topic_user: Option<&str>,
 ) -> Option<String> {
     let trimmed = text.trim();
     if trimmed.is_empty() {
@@ -736,97 +807,47 @@ fn chat_web_search_query(
     {
         return None;
     }
-    const FOLLOWUP_HINTS: &[&str] = &[
-        "воспользуешься поиском",
-        "воспользуйся поиском",
-        "используй поиск",
-        "с помощью поиска",
-        "через поиск",
-        "проверь в поиске",
-        "проверь поиском",
-        "поищи ещё",
-        "поищи еще",
-        "use search",
-        "try searching",
-        "search for it",
-    ];
-    if FOLLOWUP_HINTS.iter().any(|h| lower.contains(h))
-        && trimmed.chars().count() < 80
-        && let Some(prev) = previous_user
+    if is_meta_search_request(trimmed)
+        && let Some(prev) = topic_user
     {
-        let cleaned = prev
-            .trim()
-            .chars()
-            .take(400)
-            .collect::<String>();
-        if cleaned.chars().count() >= 3 {
-            return Some(cleaned);
+        let query = clean_search_query(prev);
+        if query.chars().count() >= 3 {
+            return Some(query);
         }
     }
-    const EXPLICIT_PREFIXES: &[&str] = &[
-        "найди в интернете",
-        "найди в сети",
-        "найди в вебе",
-        "поищи в интернете",
-        "поищи в сети",
-        "погугли",
-        "загугли",
-        "поиск в интернете",
-        "поиск в сети",
-        "search the web",
-        "search online",
-        "web search",
-        "google ",
+    const SEARCH_STEMS: &[&str] = &[
+        "поиск",
+        "погугл",
+        "загугл",
+        "поищ",
         "найди ",
-        "поищи ",
-        "look up ",
-    ];
-    for prefix in EXPLICIT_PREFIXES {
-        if let Some(pos) = lower.find(prefix) {
-            let offset = lower[..pos].chars().count()
-                + prefix.chars().count();
-            let rest: String =
-                trimmed.chars().skip(offset).collect();
-            let clean = rest
-                .trim_matches(|c: char| {
-                    c.is_whitespace()
-                        || matches!(
-                            c,
-                            ':' | ','
-                                | '-'
-                                | '—'
-                                | '?'
-                                | '.'
-                        )
-                })
-                .chars()
-                .take(400)
-                .collect::<String>();
-            return Some(if clean.chars().count() >= 3 {
-                clean
-            } else {
-                trimmed.chars().take(400).collect()
-            });
-        }
-    }
-    const LIVE_HINTS: &[&str] = &[
-        "свежие новости",
-        "последние новости",
-        "курс доллара",
+        "найдите ",
+        "свежие новост",
+        "последние новост",
+        "курс доллар",
         "курс евро",
         "курс валют",
         "погода в ",
         "погода на ",
         "какая погода",
+        "документац",
+        "официальн",
+        "search the web",
+        "search online",
+        "web search",
+        "google ",
+        "look up ",
         "latest news",
         "current weather",
         "weather in ",
         "exchange rate",
-        "официальн",
-        "документаци",
     ];
-    if LIVE_HINTS.iter().any(|hint| lower.contains(hint)) {
-        return Some(trimmed.chars().take(400).collect());
+    if SEARCH_STEMS.iter().any(|stem| lower.contains(stem))
+    {
+        let cleaned = clean_search_query(trimmed);
+        if cleaned.chars().count() >= 3 {
+            return Some(cleaned);
+        }
     }
     None
 }
@@ -837,7 +858,7 @@ async fn attach_chat_web_search(
     context: &ContextData,
 ) {
     let user_text = latest_user_text(messages);
-    let prev = previous_user_text(messages);
+    let prev = topic_user_text(messages);
     let Some(query) =
         chat_web_search_query(&user_text, prev.as_deref())
     else {
@@ -872,12 +893,10 @@ async fn attach_chat_web_search(
             let _ =
                 context.events.send(Event::ToolFinished {
                     id: search_id,
-                    output: json!(
-                        output
-                            .chars()
-                            .take(2000)
-                            .collect::<String>()
-                    ),
+                    output: json!({
+                        "ok": true,
+                        "result": output.chars().take(2000).collect::<String>(),
+                    }),
                     seconds,
                     interrupted: false,
                 });
@@ -889,8 +908,10 @@ async fn attach_chat_web_search(
             let _ =
                 context.events.send(Event::ToolFinished {
                     id: search_id,
-                    output: "Поиск не вернул результатов."
-                        .into(),
+                    output: json!({
+                        "ok": true,
+                        "result": "Поиск не вернул результатов.",
+                    }),
                     seconds,
                     interrupted: false,
                 });
@@ -903,7 +924,10 @@ async fn attach_chat_web_search(
             let _ =
                 context.events.send(Event::ToolFinished {
                     id: search_id,
-                    output: json!(msg),
+                    output: json!({
+                        "ok": false,
+                        "error": msg,
+                    }),
                     seconds,
                     interrupted: token.is_cancelled(),
                 });
