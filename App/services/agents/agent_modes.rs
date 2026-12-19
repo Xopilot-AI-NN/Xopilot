@@ -610,6 +610,32 @@ async fn run_wave(
     outcomes
 }
 
+/// Проверяет исходное последнее сообщение до ограничения контекста координатора.
+fn latest_user_requests_memory_update(
+    messages: &[Value],
+) -> bool {
+    let Some(content) = messages
+        .iter()
+        .rev()
+        .find(|message| message["role"] == "user")
+        .map(|message| &message["content"])
+    else {
+        return false;
+    };
+
+    if let Some(text) = content.as_str() {
+        return is_memory_update_request(text);
+    }
+
+    content.as_array().is_some_and(|parts| {
+        parts.iter().any(|part| {
+            part["text"]
+                .as_str()
+                .is_some_and(is_memory_update_request)
+        })
+    })
+}
+
 pub(crate) fn is_memory_update_request(text: &str) -> bool {
     let lower = text.to_lowercase();
     [
@@ -638,7 +664,9 @@ async fn specialists(
     context: &ContextData,
 ) -> Result<TeamOutcome> {
     let task = task_text(messages);
-    if is_memory_update_request(&task) {
+    if latest_user_requests_memory_update(messages)
+        || is_memory_update_request(&task)
+    {
         trace(
             context,
             0,
@@ -1066,6 +1094,8 @@ fn add_material(messages: &mut Vec<Value>, note: String) {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::{
         Depth, MAX_SPECIALISTS, TeamPlan, execution_waves,
         parse_plan, sanitize_plan,
@@ -1081,6 +1111,38 @@ mod tests {
         ));
         assert!(!super::is_memory_update_request(
             "найди документацию Rust"
+        ));
+    }
+
+    #[test]
+    fn memory_import_intent_survives_large_attached_dump() {
+        let messages = vec![json!({
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "обнови память обо мне"},
+                {"type": "text", "text": "x".repeat(20_000)}
+            ]
+        })];
+        assert!(super::latest_user_requests_memory_update(
+            &messages
+        ));
+    }
+
+    #[test]
+    fn memory_import_intent_is_detected_in_last_user_text_part()
+     {
+        let messages = vec![
+            json!({"role": "user", "content": "привет"}),
+            json!({
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "обнови память обо мне"},
+                    {"type": "image"}
+                ]
+            }),
+        ];
+        assert!(super::latest_user_requests_memory_update(
+            &messages
         ));
     }
 
