@@ -307,6 +307,7 @@ mod research_tests {
                 "create_canvas",
                 "update_canvas",
                 "save_memory",
+                "save_memory_batch",
             ] {
                 assert_eq!(
                     names.contains(&name),
@@ -724,6 +725,14 @@ mod research_tests {
             permissions::evaluate(
                 "save_memory",
                 &json!({"text": "fact"}),
+                &ctx
+            ),
+            PermissionDecision::Confirm { .. }
+        ));
+        assert!(matches!(
+            permissions::evaluate(
+                "save_memory_batch",
+                &json!({"items": [{"text": "fact", "category": "fact"}]}),
                 &ctx
             ),
             PermissionDecision::Confirm { .. }

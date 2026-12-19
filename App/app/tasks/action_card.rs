@@ -100,9 +100,8 @@ fn work_group(action: &Action) -> WorkGroup {
         | "search_chats"
         | "read_website" => WorkGroup::Search,
         "read_user_memory" | "search_memory"
-        | "save_memory" | "list_recent_chats" => {
-            WorkGroup::Memory
-        }
+        | "save_memory" | "save_memory_batch"
+        | "list_recent_chats" => WorkGroup::Memory,
         _ => WorkGroup::Other,
     }
 }
@@ -155,7 +154,10 @@ pub fn build_action_cards(
     // Соседние обращения без публичной сводки и повторные записи в память сворачиваются.
     let entries = timeline.chunk_by(|a, b| {
         compact_step(a) && compact_step(b)
-            || a.tool == "save_memory" && b.tool == a.tool
+            || matches!(
+                a.tool.as_str(),
+                "save_memory" | "save_memory_batch"
+            ) && b.tool == a.tool
     });
 
     let mut overview = Vec::new();
@@ -302,7 +304,7 @@ pub fn build_action_cards(
                                                         }
                                                     }
                                                 }
-                                            } else if action.tool == "save_memory" && group.len() > 1 {
+                                            } else if matches!(action.tool.as_str(), "save_memory" | "save_memory_batch") && group.len() > 1 {
                                                 details { class: "work-services work-disclosure",
                                                     summary { class: "work-entry-header",
                                                         span { class: "work-service-title", {tr("Обновления памяти")} " · {group.len()}" }
@@ -446,13 +448,17 @@ fn ToolCard(
         | "search_chats"
         | "search_memory" => "search",
         "read_user_memory" => "bookmarks",
-        "save_memory" => "bookmark_add",
+        "save_memory" | "save_memory_batch" => {
+            "bookmark_add"
+        }
         _ => "construction",
     };
     let display_title = match action.tool.as_str() {
         "search_memory" => "Память извлечена",
         "read_user_memory" => "Чтение памяти",
-        "save_memory" => "Память обновлена",
+        "save_memory" | "save_memory_batch" => {
+            "Память обновлена"
+        }
         "search_chats" => "Поиск по чатам",
         "list_recent_chats" => "Список прошлых чатов",
         _ => task_history::title(&action.tool),

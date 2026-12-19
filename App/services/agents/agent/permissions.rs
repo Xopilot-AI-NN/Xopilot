@@ -153,7 +153,8 @@ pub(crate) fn classify(
             OperationKind::ReversibleWrite,
             RiskLevel::Medium,
         )),
-        "save_memory" | "list_recent_chats" => Some((
+        "save_memory" | "save_memory_batch"
+        | "list_recent_chats" => Some((
             OperationKind::SensitivePrivacy,
             RiskLevel::High,
         )),
@@ -231,6 +232,7 @@ pub(crate) fn evaluate(
         OperationKind::ComputerControl
             | OperationKind::SensitivePrivacy
     ) && tool != "save_memory"
+        && tool != "save_memory_batch"
         && !context.settings.enabled
     {
         return PermissionDecision::Deny(
@@ -324,8 +326,8 @@ pub(crate) fn evaluate(
         OperationKind::SensitivePrivacy => {
             PermissionDecision::Confirm {
                 title: match tool {
-                    "save_memory" => {
-                        "Запомнить сведения о вас"
+                    "save_memory" | "save_memory_batch" => {
+                        "Обновить память о вас"
                     }
                     "list_recent_chats" => {
                         "Доступ к списку других чатов"
@@ -444,6 +446,10 @@ fn format_details(
         ),
         "save_memory" => {
             arguments["text"].as_str().unwrap_or("").to_owned()
+        }
+        "save_memory_batch" => {
+            serde_json::to_string_pretty(&arguments["items"])
+                .unwrap_or_else(|_| "Некорректный список записей".to_owned())
         }
         "list_recent_chats" => {
             "Агент запрашивает названия и сводки других чатов. При использовании внешнего API эти данные могут быть переданы провайдеру.".to_owned()

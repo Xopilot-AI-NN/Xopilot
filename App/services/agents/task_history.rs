@@ -235,7 +235,9 @@ pub fn title(tool: &str) -> &str {
         "phone_control" => "Управление телефоном",
         "open_app" => "Запуск приложения",
         "run_command" => "Выполнение команды",
-        "save_memory" => "Сохранение в память",
+        "save_memory" | "save_memory_batch" => {
+            "Сохранение в память"
+        }
         "search_web" => "Поиск DuckDuckGo",
         "read_website" => "Чтение сайта",
         "search_chats" => "Поиск в истории",

@@ -247,6 +247,7 @@ pub async fn run(
                                     | "update_canvas"
                                     | "write_project_file"
                                     | "save_memory"
+                                    | "save_memory_batch"
                                     | "open_app"
                                     | "run_command"
                             )
@@ -334,8 +335,18 @@ pub async fn run(
                     );
                     let began = std::time::Instant::now();
                     // Не записываем пустой или изменённый текст вместо явно указанной цитаты.
-                    let result = if call.tool
-                        == "create_canvas"
+                    let result = if crate::services::agent_modes::is_memory_update_request(
+                        &goal,
+                    ) && matches!(
+                        call.tool.as_str(),
+                        "search_web"
+                            | "search_web_advanced"
+                            | "read_website"
+                    ) {
+                        Err(anyhow::anyhow!(
+                            "Это локальная операция с памятью, а не веб-поиск. Прочитай приложенный дамп и вызови save_memory_batch."
+                        ))
+                    } else if call.tool == "create_canvas"
                         && requested_canvas_content
                             .as_ref()
                             .is_some_and(|content| {
@@ -344,7 +355,8 @@ pub async fn run(
                                     != Some(
                                         content.as_str(),
                                     )
-                            }) {
+                            })
+                    {
                         Err(anyhow::anyhow!(
                             "Содержимое не соответствует просьбе пользователя. Вызови create_canvas с content: {}",
                             serde_json::to_string(
@@ -389,6 +401,7 @@ pub async fn run(
                                 | "create_canvas"
                                 | "update_canvas"
                                 | "save_memory"
+                                | "save_memory_batch"
                         )
                     {
                         repeated.clear();
@@ -1020,4 +1033,25 @@ pub(crate) async fn chat_reply(
         }
     }
     bail!("Достигнут предел уточнений одной задачи")
+}
+
+#[cfg(test)]
+mod memory_intent_tests {
+    use crate::services::agent_modes::is_memory_update_request;
+
+    #[test]
+    fn memory_import_is_not_misrouted_to_web_search() {
+        assert!(is_memory_update_request(
+            "обнови память обо мне"
+        ));
+        assert!(is_memory_update_request(
+            "Импортируй память из memory dump"
+        ));
+        assert!(is_memory_update_request(
+            "Please update memory from this file"
+        ));
+        assert!(!is_memory_update_request(
+            "найди в интернете документацию Rust"
+        ));
+    }
 }
