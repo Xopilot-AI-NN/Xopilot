@@ -244,7 +244,7 @@ pub fn title(tool: &str) -> &str {
         "run_code" => "Выполнение кода",
         "list_recent_chats" => "Последние чаты",
         "rename_chat" => "Переименование чата",
-        "discover_tools" => "Доступные действия",
+        "tool" | "discover_tools" => "Доступные действия",
         MODEL_STEP => "Запрос к модели",
         _ => "Действие агента",
     }

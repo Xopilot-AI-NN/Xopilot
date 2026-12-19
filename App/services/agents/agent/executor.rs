@@ -3,7 +3,7 @@ use super::events::{Approval, ContextData, Event};
 #[cfg(target_os = "linux")]
 use super::managed_tools;
 use super::permissions::{self, PermissionDecision};
-use super::tools::{Call, available_tools, tool_scope};
+use super::tools::{Call, tool_scope};
 use crate::services::{
     canvases, pc_session, platform_capabilities, profile,
     project_inspection as project, project_tools, runtime,
@@ -115,7 +115,7 @@ pub(super) async fn execute(
     );
     let scope = tool_scope(&call.tool).with_context(|| {
         format!(
-            "Неизвестный инструмент {}. Используйте discover_tools",
+            "Неизвестный инструмент {}. Используйте tool (или discover_tools)",
             call.tool
         )
     })?;
@@ -211,11 +211,16 @@ pub(super) async fn execute(
             )
             .await
         }
-        "discover_tools" => Ok(json!(available_tools(
-            &context.workspace,
-            &context.settings,
-            computer_granted(context),
-        ))),
+        "tool" | "discover_tools" => {
+            Ok(json!(super::tools::filtered_tools(
+                &context.workspace,
+                &context.settings,
+                computer_granted(context),
+                arguments
+                    .get("query")
+                    .and_then(Value::as_str),
+            )))
+        }
         #[cfg(target_os = "android")]
         "phone_control" => {
             ensure!(

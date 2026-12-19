@@ -793,12 +793,30 @@ fn clean_search_query(text: &str) -> String {
     trimmed.chars().take(400).collect()
 }
 
+fn strip_attached_files(text: &str) -> &str {
+    text.split("\n--- Файл «")
+        .next()
+        .unwrap_or(text)
+        .split("\n\n--- Файл ")
+        .next()
+        .unwrap_or(text)
+        .split("--- Файл «")
+        .next()
+        .unwrap_or(text)
+        .trim()
+}
+
 fn chat_web_search_query(
     text: &str,
     topic_user: Option<&str>,
 ) -> Option<String> {
-    let trimmed = text.trim();
+    let trimmed = strip_attached_files(text);
     if trimmed.is_empty() {
+        return None;
+    }
+    if crate::services::agent_modes::is_memory_update_request(
+        trimmed,
+    ) {
         return None;
     }
     let lower = trimmed.to_lowercase();
@@ -823,6 +841,10 @@ fn chat_web_search_query(
     if is_meta_search_request(trimmed)
         && let Some(prev) = topic_user
     {
+        let prev = strip_attached_files(prev);
+        if crate::services::agent_modes::is_memory_update_request(prev) {
+            return None;
+        }
         let query = clean_search_query(prev);
         if query.chars().count() >= 3 {
             return Some(query);

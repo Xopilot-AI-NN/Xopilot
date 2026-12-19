@@ -110,6 +110,7 @@ pub(crate) fn classify(
         "list_canvases"
         | "read_canvas"
         | "search_memory"
+        | "tool"
         | "discover_tools"
         | "rename_chat"
         | "inspect_workspace"
@@ -184,7 +185,7 @@ pub(crate) fn evaluate(
     let Some((kind, _risk)) = classify(tool, arguments)
     else {
         return PermissionDecision::Deny(format!(
-            "Неизвестный инструмент {tool}. Используйте discover_tools"
+            "Неизвестный инструмент {tool}. Используйте tool (или discover_tools)"
         ));
     };
 

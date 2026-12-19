@@ -329,7 +329,24 @@ mod research_tests {
             )
             .await?;
             let listing = discovery.as_str().unwrap();
-            assert!(prompt.contains(listing));
+            assert!(prompt.contains("tool"));
+            assert!(prompt.contains("discover_tools"));
+            let via_tool = execute(
+                &Call {
+                    tool: "tool".into(),
+                    arguments: json!({"query": "memory"}),
+                },
+                &context,
+                &token,
+                &mut HashMap::new(),
+            )
+            .await?;
+            assert!(
+                via_tool
+                    .as_str()
+                    .unwrap()
+                    .contains("search_memory")
+            );
             let names = listing
                 .lines()
                 .map(|line| {
