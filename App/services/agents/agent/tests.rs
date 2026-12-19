@@ -25,13 +25,80 @@ mod protocol_tests {
 
 #[cfg(test)]
 mod research_tests {
-    use super::super::events::ContextData;
+    use super::super::events::{ContextData, Event};
     use super::super::executor::execute;
+    use super::super::tools::Call;
     use super::super::tools::{
         add_instructions, instructions,
     };
     use super::super::*;
     use super::*;
+
+    #[tokio::test]
+    async fn gemma_memory_tool_call_executes_and_persists_after_approval()
+    -> Result<()> {
+        let store = Store::new(
+            advanced_xopilot::db::Database::open(
+                ":memory:",
+                &"a".repeat(64),
+            )?,
+        );
+        store.write(
+            "profile_v1",
+            &json!({"memory":{"enabled":true,"automatic":false,"items":[]}}),
+        )?;
+        let chat = store.with(|db| {
+            Ok(db.create_chat("Memory import")?)
+        })?;
+        let (events, mut receiver) =
+            mpsc::unbounded_channel();
+        let context = ContextData {
+            store: store.clone(),
+            chat,
+            workspace: Workspace::default(),
+            settings: Settings {
+                enabled: true,
+                approval_mode: ApprovalMode::Safe,
+                ..Default::default()
+            },
+            control: Default::default(),
+            events,
+        };
+        let call = Call {
+            tool: "save_memory_batch".into(),
+            arguments: json!({"items":[
+                {"category":"preferences","text":"Предпочитает русский язык."},
+                {"category":"work","text":"Разрабатывает Xopilot."}
+            ]}),
+        };
+        let token = CancellationToken::new();
+        let mut revisions = HashMap::new();
+        let pending = execute(
+            &call,
+            &context,
+            &token,
+            &mut revisions,
+        );
+        let approval = async {
+            let Some(Event::Approval(approval)) =
+                receiver.recv().await
+            else {
+                panic!(
+                    "Ожидалось подтверждение обновления памяти"
+                );
+            };
+            approval.answer(true);
+        };
+        let (result, ()) = tokio::join!(pending, approval);
+        let result = result?;
+        assert_eq!(result["saved"], 2);
+        assert_eq!(
+            crate::services::user_memory::read(&store)?["items"]
+                .as_array().unwrap().len(),
+            2
+        );
+        Ok(())
+    }
 
     #[tokio::test]
     async fn agent_canvas_updates_require_current_text_and_scope()

@@ -167,9 +167,243 @@ fn clean_final(
     );
     Ok(text.into())
 }
+
+/// Ограниченный разбор Gemma function-call синтаксиса.
+struct FunctionCallParser<'a> {
+    input: &'a str,
+    offset: usize,
+}
+
+impl<'a> FunctionCallParser<'a> {
+    fn new(input: &'a str) -> Self {
+        Self { input, offset: 0 }
+    }
+    fn rest(&self) -> &'a str {
+        &self.input[self.offset..]
+    }
+
+    fn whitespace(&mut self) {
+        while let Some(ch) = self.rest().chars().next() {
+            if !ch.is_whitespace() {
+                break;
+            }
+            self.offset += ch.len_utf8();
+        }
+    }
+
+    fn consume(&mut self, expected: char) -> Result<()> {
+        self.whitespace();
+        ensure!(
+            self.rest().starts_with(expected),
+            "Ожидался символ {expected}"
+        );
+        self.offset += expected.len_utf8();
+        Ok(())
+    }
+
+    fn consume_word(
+        &mut self,
+        expected: &str,
+    ) -> Result<()> {
+        self.whitespace();
+        ensure!(
+            self.rest().starts_with(expected),
+            "Ожидался маркер {expected}"
+        );
+        self.offset += expected.len();
+        Ok(())
+    }
+
+    fn identifier(&mut self) -> Result<String> {
+        self.whitespace();
+        let start = self.offset;
+        while let Some(ch) = self.rest().chars().next() {
+            if !(ch.is_ascii_alphanumeric() || ch == '_') {
+                break;
+            }
+            self.offset += ch.len_utf8();
+        }
+        ensure!(
+            self.offset > start,
+            "Ожидалось имя поля или инструмента"
+        );
+        Ok(self.input[start..self.offset].to_owned())
+    }
+
+    fn string(&mut self) -> Result<String> {
+        self.whitespace();
+        const GEMMA_STRING: &str = r#"<|"|>"#;
+        if self.rest().starts_with(GEMMA_STRING) {
+            self.offset += GEMMA_STRING.len();
+            let end = self.rest().find(GEMMA_STRING)
+                .context("Оборванная строка Gemma в вызове инструмента")?;
+            let value = self.rest()[..end].to_owned();
+            self.offset += end + GEMMA_STRING.len();
+            return Ok(value);
+        }
+        ensure!(
+            self.rest().starts_with('"'),
+            "Ожидалась строка"
+        );
+        let mut stream =
+            serde_json::Deserializer::from_str(self.rest())
+                .into_iter::<String>();
+        let value = stream.next().context(
+            "Оборванная строка в вызове инструмента",
+        )??;
+        self.offset += stream.byte_offset();
+        Ok(value)
+    }
+
+    fn value(&mut self, depth: usize) -> Result<Value> {
+        ensure!(
+            depth <= 16,
+            "Слишком глубокие аргументы инструмента"
+        );
+        self.whitespace();
+        if self.rest().starts_with('"')
+            || self.rest().starts_with(r#"<|"|>"#)
+        {
+            return Ok(Value::String(self.string()?));
+        }
+        if self.rest().starts_with('{') {
+            self.offset += 1;
+            let mut object = serde_json::Map::new();
+            self.whitespace();
+            if self.rest().starts_with('}') {
+                self.offset += 1;
+                return Ok(Value::Object(object));
+            }
+            loop {
+                self.whitespace();
+                let key = if self.rest().starts_with('"') {
+                    self.string()?
+                } else {
+                    self.identifier()?
+                };
+                ensure!(
+                    !object.contains_key(&key),
+                    "Повторяющийся ключ {key}"
+                );
+                self.consume(':')?;
+                object.insert(key, self.value(depth + 1)?);
+                self.whitespace();
+                if self.rest().starts_with('}') {
+                    self.offset += 1;
+                    break;
+                }
+                self.consume(',')?;
+            }
+            return Ok(Value::Object(object));
+        }
+        if self.rest().starts_with('[') {
+            self.offset += 1;
+            let mut values = Vec::new();
+            self.whitespace();
+            if self.rest().starts_with(']') {
+                self.offset += 1;
+                return Ok(Value::Array(values));
+            }
+            loop {
+                ensure!(
+                    values.len() < 50,
+                    "Слишком много элементов массива"
+                );
+                values.push(self.value(depth + 1)?);
+                self.whitespace();
+                if self.rest().starts_with(']') {
+                    self.offset += 1;
+                    break;
+                }
+                self.consume(',')?;
+            }
+            return Ok(Value::Array(values));
+        }
+        for (literal, value) in [
+            ("true", Value::Bool(true)),
+            ("false", Value::Bool(false)),
+            ("null", Value::Null),
+        ] {
+            if self.rest().starts_with(literal) {
+                self.offset += literal.len();
+                return Ok(value);
+            }
+        }
+        let start = self.offset;
+        while let Some(ch) = self.rest().chars().next() {
+            if !(ch.is_ascii_digit()
+                || matches!(
+                    ch,
+                    '-' | '+' | '.' | 'e' | 'E'
+                ))
+            {
+                break;
+            }
+            self.offset += ch.len_utf8();
+        }
+        ensure!(
+            self.offset > start,
+            "Недопустимое значение аргумента"
+        );
+        let number: serde_json::Number = self.input
+            [start..self.offset]
+            .parse()
+            .context("Некорректное числовое значение")?;
+        Ok(Value::Number(number))
+    }
+
+    fn call(mut self) -> Result<Call> {
+        self.consume_word("call:")?;
+        let tool = self.identifier()?;
+        let arguments = self.value(0)?;
+        ensure!(
+            arguments.is_object(),
+            "Аргументы Gemma должны быть объектом"
+        );
+        self.whitespace();
+        ensure!(
+            self.rest().is_empty(),
+            "Лишний текст после вызова инструмента"
+        );
+        Ok(Call { tool, arguments })
+    }
+}
+
+fn parse_gemma_function_call(text: &str) -> Result<Reply> {
+    ensure!(
+        text.len() <= 64 * 1024,
+        "Вызов инструмента превышает лимит 64 КБ"
+    );
+    let body = text
+        .trim()
+        .strip_prefix("<|tool_call>")
+        .context("Нет маркера Gemma tool call")?
+        .trim();
+    let mut body = body;
+    for suffix in [
+        "<|tool_response>",
+        "<tool_call|>",
+        "</|tool_call>",
+        "<|tool_call_end|>",
+        "<|im_end|>",
+        "<|end_of_task|>",
+    ] {
+        if let Some(prefix) = body.strip_suffix(suffix) {
+            body = prefix;
+        }
+    }
+    let body = body.trim();
+    Ok(Reply::Calls(vec![
+        FunctionCallParser::new(body).call()?,
+    ]))
+}
+
 /// Разбирает ответы с пояснением перед JSON; смешанный или оборванный пакет отклоняется целиком.
 pub fn parse(text: &str) -> Result<Reply> {
     let text = text.trim();
+    if text.starts_with("<|tool_call>") {
+        return parse_gemma_function_call(text);
+    }
     let text = text
         .strip_prefix("```json")
         .or_else(|| text.strip_prefix("```xopilot"))
@@ -251,6 +485,54 @@ mod tests {
         assert!(
             super::parse("Ответ. {\"tool_name\":").is_err()
         );
+    }
+
+    #[test]
+    fn parses_gemma_native_function_call_with_nested_memory_items()
+     {
+        let reply = super::parse(
+            r#"<|tool_call>call:save_memory_batch{items:[{category:<|"|>preferences<|"|>,text:<|"|>Предпочитает русский язык общения, краткие ответы.<|"|>},{category:<|"|>work<|"|>,text:<|"|>Разрабатывает Xopilot на Rust.<|"|>}] }<tool_call|>"#,
+        ).unwrap();
+        assert!(matches!(
+            reply,
+            super::Reply::Calls(calls)
+                if calls.len() == 1
+                    && calls[0].tool == "save_memory_batch"
+                    && calls[0].arguments["items"][0]["category"] == "preferences"
+                    && calls[0].arguments["items"][1]["text"] == "Разрабатывает Xopilot на Rust."
+        ));
+    }
+
+    #[test]
+    fn parses_gemma_documented_tool_call_with_response_stop_token()
+     {
+        let reply = super::parse(
+            r#"<|tool_call>call:get_current_temperature{location:<|"|>Tokyo, JP<|"|>}<tool_call|><|tool_response>"#,
+        ).unwrap();
+        assert!(matches!(
+            reply,
+            super::Reply::Calls(calls)
+                if calls.len() == 1
+                    && calls[0].tool == "get_current_temperature"
+                    && calls[0].arguments["location"] == "Tokyo, JP"
+        ));
+    }
+
+    #[test]
+    fn gemma_function_call_rejects_malformed_or_ambiguous_arguments()
+     {
+        assert!(super::parse(
+            r#"<|tool_call>call:save_memory_batch{items:[{text:<|"|>missing category<|"|>}] }<tool_call|>"#
+        ).is_ok());
+        assert!(super::parse(
+            r#"<|tool_call>call:save_memory_batch{items:[{text:<|"|>x<|"|>,text:<|"|>y<|"|>}] }<tool_call|>"#
+        ).is_err());
+        assert!(super::parse(
+            r#"<|tool_call>call:save_memory_batch{items:[{text:<|"|>unterminated}] }<tool_call|>"#
+        ).is_err());
+        assert!(super::parse(
+            r#"<|tool_call>call:save_memory_batch{items:[{text:<|"|>x<|"|>}] }<tool_call|> extra"#
+        ).is_err());
     }
 
     /// Отличает обещание выполнить действие от описания отсутствующих документов.
