@@ -2,7 +2,6 @@
 // Описание: Rail 76px и выезжающая панель 280px с общей палитрой приложения.
 use crate::app::i18n::tr;
 use crate::app::{
-    chat::chats::ChatActivity,
     menu::buttons::brand,
     shared::{icons, popover},
     state::{self, AppState, Screen},
@@ -441,6 +440,7 @@ fn DrawerHistory(
                         id: "drawer-chat-{chat.id}",
                         "aria-haspopup": "dialog",
                         "aria-expanded": selected() == Some(chat.id),
+                        "data-status": busy.then_some("busy").or_else(|| unread.then_some("unread")),
                         onpointerdown: move |event| {
                             if changing_chat || event.pointer_type() != "touch" {
                                 return;
@@ -490,15 +490,30 @@ fn DrawerHistory(
                         span { class: "recent-chat-copy",
                             strong { {crate::app::i18n::chat_title(&chat.title)} }
                             small { {crate::app::i18n::message_count(chat.count)} }
-                            ChatActivity { busy, unread }
                         }
-                        span {
-                            title: tr("Действия чата"),
-                            onclick: move |event| {
-                                event.stop_propagation();
-                                if !changing_chat { selected.set(Some(chat.id)); }
-                            },
-                            icons::build_icon { name: "more_horiz" }
+                        span { class: "recent-chat-tail",
+                            if busy {
+                                span {
+                                    class: "recent-chat-spinner",
+                                    title: tr("В работе"),
+                                    "aria-hidden": "true",
+                                }
+                            } else if unread {
+                                span {
+                                    class: "recent-chat-dot",
+                                    title: tr("Новый ответ"),
+                                    "aria-hidden": "true",
+                                }
+                            }
+                            span {
+                                class: "recent-chat-more",
+                                title: tr("Действия чата"),
+                                onclick: move |event| {
+                                    event.stop_propagation();
+                                    if !changing_chat { selected.set(Some(chat.id)); }
+                                },
+                                icons::build_icon { name: "more_horiz" }
+                            }
                         }
                     }
                 }

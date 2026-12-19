@@ -665,6 +665,61 @@
     font-weight: 600;
 }
 
+.recent-chat-tail {
+    position: relative;
+    width: 24px;
+    height: 24px;
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.recent-chat-more {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    border-radius: 999px;
+}
+
+.recent-chat-more:hover {
+    background: var(--selection);
+}
+
+.recent-chat-spinner {
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    border: 2px solid color-mix(in srgb, var(--accent) 28%, transparent);
+    border-top-color: var(--accent);
+    animation: recent-chat-spin 900ms linear infinite;
+}
+
+@keyframes recent-chat-spin {
+    to { transform: rotate(360deg); }
+}
+
+.recent-chat-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--accent);
+}
+
+.recent-chat[data-status] .recent-chat-more {
+    display: none;
+}
+
+.recent-chat[data-status]:is(:hover, :focus-within, [aria-expanded="true"]) .recent-chat-more {
+    display: inline-flex;
+}
+
+.recent-chat[data-status]:is(:hover, :focus-within, [aria-expanded="true"]) :is(.recent-chat-spinner, .recent-chat-dot) {
+    display: none;
+}
+
 .recent-chat small {
     color: var(--muted);
     font-size: 10px;
