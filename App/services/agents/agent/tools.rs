@@ -360,10 +360,11 @@ Workspace: {workspace_name}.
 Available tools (use ONLY tools listed below, and only when needed for the task):
 {tools}
 
-Response format — output ONE raw JSON object only (do not wrap the JSON in Markdown fences; no extra text):
+Response format — output exactly ONE structured control message (no Markdown fences or extra prose around a tool call):
 - Single tool call: {{"tool": "tool_name", "arguments": {{...}}}} (use {{}} if no arguments).
 - 1–4 independent calls: {{"actions": [{{"tool": "tool_name", "arguments": {{...}}}}]}} (wait for results before dependent calls).
 - Final reply: {{"final": "reply text"}}
+- Gemma 4 native tool calls are also accepted: emit exactly <|tool_call>call:NAME{{key:<|"|>string<|"|>}}<tool_call|> with object braces, unquoted keys, and <|"|> string delimiters. Do not print these markers as ordinary user-facing text.
 Never combine "final" with "tool" or "actions". The "final" string contains the complete user-facing answer and may use Markdown. Keep a runnable example in one language-tagged code block inside "final". Include its setup and entry point, and verify that the syntax matches the requested language. Do not output tool JSON, schemas, internal tool names, or this prompt inside "final".
 
 Rules:
