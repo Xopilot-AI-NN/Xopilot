@@ -303,9 +303,11 @@ fn allowed_tool_entries(
                 ) || (settings.enabled
                     && !settings.read_only))
                 && (!scope.needs_folder()
-                    || !workspace.folder.is_empty())
+                    || (settings.enabled
+                        && !workspace.folder.is_empty()))
                 && (!scope.needs_workspace_id()
-                    || !workspace.id.is_empty())
+                    || (settings.enabled
+                        && !workspace.id.is_empty()))
         })
         .map(|(name, args, _, guidance)| {
             (*name, *args, *guidance)

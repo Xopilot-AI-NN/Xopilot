@@ -939,7 +939,7 @@ pub(crate) async fn run_reply(
     mut messages: Vec<Value>,
     token: CancellationToken,
     updates: mpsc::UnboundedSender<String>,
-    mut context: ContextData,
+    context: ContextData,
     allow_inline: bool,
 ) -> Result<super::api_chat::ChatReply> {
     let _lifetime = context.control.close_on_drop();
@@ -1006,12 +1006,9 @@ pub(crate) async fn run_reply(
         );
         add_material(&mut messages, note);
     }
-    let memory_in_chat = !context.settings.enabled
-        && is_memory_update_request(&task_text(&messages));
-    if context.settings.enabled || memory_in_chat {
-        if memory_in_chat {
-            context.settings.read_only = false;
-        }
+    let chat_with_tools = !context.settings.enabled
+        && !context.settings.read_only;
+    if context.settings.enabled || chat_with_tools {
         agent::run(
             config, messages, token, updates, context,
         )
