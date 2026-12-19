@@ -501,6 +501,15 @@ impl AppState {
         chat_id: i64,
         message: StoredMessage,
     ) {
+        if let Some(pos) = self
+            .chats
+            .iter()
+            .position(|item| item.id == chat_id)
+            && pos > 0
+        {
+            let item = self.chats.remove(pos);
+            self.chats.insert(0, item);
+        }
         if let Some(chat) = self
             .chats
             .iter_mut()

@@ -28,6 +28,90 @@ pub fn save_canvas_png(bytes: &[u8]) -> Result<PathBuf> {
     Ok(path)
 }
 
+/// Преобразует TSV (таблицу Canvas) в корректный RFC 4180 CSV.
+fn tsv_to_csv(tsv: &str) -> String {
+    let mut out = String::new();
+    for (idx, line) in tsv.lines().enumerate() {
+        if idx > 0 {
+            out.push('\n');
+        }
+        for (c, cell) in line.split('\t').enumerate() {
+            if c > 0 {
+                out.push(',');
+            }
+            if cell.contains([',', '"', '\n', '\r']) {
+                out.push('"');
+                out.push_str(&cell.replace('"', "\"\""));
+                out.push('"');
+            } else {
+                out.push_str(cell);
+            }
+        }
+    }
+    out
+}
+
+/// Безопасное имя файла из заголовка Canvas.
+fn safe_export_stem(title: &str) -> String {
+    let cleaned: String = title
+        .trim()
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || matches!(c, '-' | '_')
+            {
+                c
+            } else if c.is_whitespace() {
+                '-'
+            } else {
+                '_'
+            }
+        })
+        .take(48)
+        .collect();
+    let trimmed = cleaned.trim_matches(['-', '_']);
+    if trimmed.is_empty() {
+        "canvas".to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+/// Сохраняет Canvas в произвольном текстовом расширении (md, txt, html, csv, tsv, json, code).
+pub fn save_canvas_file(
+    title: &str,
+    content: &str,
+    ext: &str,
+) -> Result<PathBuf> {
+    let ext = ext
+        .trim()
+        .trim_start_matches('.')
+        .to_ascii_lowercase();
+    anyhow::ensure!(
+        !ext.is_empty()
+            && ext.len() <= 10
+            && ext
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric()),
+        "Неподдерживаемое расширение файла"
+    );
+    let body = if ext == "csv" {
+        tsv_to_csv(content)
+    } else {
+        content.to_owned()
+    };
+    let root =
+        super::paths::app_data_dir()?.join("exports");
+    std::fs::create_dir_all(&root)?;
+    let stem = safe_export_stem(title);
+    let short_id = &uuid::Uuid::new_v4().to_string()[..8];
+    let path =
+        root.join(format!("{stem}-{short_id}.{ext}"));
+    let mut file = tempfile::NamedTempFile::new_in(&root)?;
+    file.write_all(body.as_bytes())?;
+    file.persist_noclobber(&path)?;
+    Ok(path)
+}
+
 /// Формирует переносимую Markdown-переписку с ролями и вложениями.
 pub fn markdown(
     title: &str,

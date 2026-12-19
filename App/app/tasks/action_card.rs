@@ -539,6 +539,7 @@ fn ToolCard(
                 button {
                     class: "button action-canvas-link",
                     onclick: move |_| {
+                        state.write().panel_docked = true;
                         state::navigate(state, Screen::Canvas);
                         let mut value = state.write();
                         if value.screen == Screen::Canvas {

@@ -717,7 +717,7 @@ impl Database {
         let mut stmt = self.conn.prepare(
             "SELECT c.id, COALESCE(c.title, ''), COUNT(m.id) FROM chats c
              LEFT JOIN messages m ON m.chat_id = c.id
-             GROUP BY c.id ORDER BY c.created_at DESC, c.id DESC",
+             GROUP BY c.id ORDER BY COALESCE(MAX(m.created_at), c.created_at) DESC, c.id DESC",
         )?;
         stmt.query_map([], |row| {
             Ok((row.get(0)?, row.get(1)?, row.get(2)?))
