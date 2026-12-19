@@ -14,6 +14,7 @@ use tokio_util::sync::CancellationToken;
 pub struct Approval {
     pub title: String,
     pub details: String,
+    pub comparison: Option<Arc<(String, String)>>,
     pub response: Arc<Mutex<Option<oneshot::Sender<bool>>>>,
 }
 impl Approval {

@@ -645,9 +645,11 @@ fn ApprovalCard() -> Element {
         Some((
             approval.title.clone(),
             approval.details.clone(),
+            approval.comparison.clone(),
         ))
     });
-    let Some((title, details)) = approval() else {
+    let Some((title, details, comparison)) = approval()
+    else {
         return rsx! {};
     };
     rsx! {
@@ -664,7 +666,14 @@ fn ApprovalCard() -> Element {
                 icons::build_icon { name: "verified_user" }
                 h2 { id: "chat-approval-title", "{title}" }
             }
-            pre { class: "approval-details", "{details}" }
+            if let Some(change)=comparison {
+                div {class:"approval-review",
+                    pre {class:"approval-details", "{details}"}
+                    super::messages::code_block::Diff {before:change.0.clone(),after:change.1.clone()}
+                }
+            } else {
+                pre { class: "approval-details", "{details}" }
+            }
             div { class: "row chat-approval-buttons",
                 button { class: "button danger", onclick: move |_| {
                     state::cancel(app);

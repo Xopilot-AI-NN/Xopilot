@@ -31,11 +31,22 @@ pub(super) fn string<'a>(
 }
 
 /// Запрашивает явное подтверждение пользователя; смена режима позже не одобряет текущий запрос.
+#[cfg(target_os = "linux")]
 pub(super) async fn approve(
     context: &ContextData,
     token: &CancellationToken,
     title: &str,
     details: String,
+) -> Result<()> {
+    confirm(context, token, title, details, None).await
+}
+
+async fn confirm(
+    context: &ContextData,
+    token: &CancellationToken,
+    title: &str,
+    details: String,
+    comparison: Option<Arc<(String, String)>>,
 ) -> Result<()> {
     ensure!(!token.is_cancelled(), "Задача остановлена");
     let (tx, rx) = oneshot::channel();
@@ -44,6 +55,7 @@ pub(super) async fn approve(
         .send(Event::Approval(Approval {
             title: title.into(),
             details,
+            comparison,
             response: Arc::new(Mutex::new(Some(tx))),
         }))
         .context("Окно задачи закрыто")?;
@@ -130,13 +142,23 @@ pub(super) async fn execute(
     }
 
     ensure!(!token.is_cancelled(), "Задача остановлена");
+    let mut previous = None;
     if call.tool == "update_canvas" {
+        let id = string(arguments, "id")?;
+        let expected=revisions.get(&canvas_key(id)).context("Сначала прочитайте Canvas через read_canvas")?;
+        let doc = canvases::list_documents(&context.store)?
+            .into_iter()
+            .find(|doc| {
+                doc.id == id && visible_canvas(context, doc)
+            })
+            .context(
+                "Canvas не найден в этом чате/проекте",
+            )?;
         ensure!(
-            revisions.contains_key(&canvas_key(string(
-                arguments, "id"
-            )?)),
-            "Сначала прочитайте Canvas через read_canvas"
+            &canvas_fingerprint(&doc) == expected,
+            "Canvas изменён после чтения. Повторите read_canvas и проверьте изменения."
         );
+        previous = Some(doc.content);
     }
 
     // Предварительная проверка целостности write_project_file до запроса подтверждения.
@@ -151,22 +173,33 @@ pub(super) async fn execute(
         let expected = revisions.get(&path).cloned();
         let check_root = root.clone();
         let check_path = path.clone();
-        let exists = runtime::blocking(move || {
-            Ok(project::resolve(&check_root, &check_path)
-                .is_ok())
-        })
-        .await?;
-        ensure!(
-            !exists || expected.is_some(),
-            "Сначала прочитайте существующий файл"
-        );
+        previous = runtime::blocking(move || {
+            if let Some(expected)=expected {
+                let text=project::read_text(&check_root,&check_path)?;
+                ensure!(project_tools::fingerprint(&text)==expected,
+                    "Файл изменён извне. Откройте его заново перед сохранением");
+                return Ok(Some(text));
+            }
+            ensure!(project::resolve(&check_root,&check_path).is_err(),
+                "Сначала прочитайте существующий файл");
+            Ok(None)
+        }).await?;
     }
 
     if let PermissionDecision::Confirm { title, details } =
         decision
         && !scope.needs_workspace_id()
     {
-        approve(context, token, title, details).await?;
+        let comparison = if let Some(before) = previous {
+            Some(Arc::new((
+                before,
+                string(arguments, "content")?.to_owned(),
+            )))
+        } else {
+            None
+        };
+        confirm(context, token, title, details, comparison)
+            .await?;
         context.control.checkpoint(token).await?;
     }
 
@@ -650,7 +683,7 @@ pub(super) async fn execute(
                     }))
                 }
                 label => {
-                    let lang=Language::from_label(label).context(
+                    let lang = Language::from_label(label).context(
                         "Используйте rhai, rust, python, javascript или typescript"
                     )?;
                     let output = snippet_runner::run(

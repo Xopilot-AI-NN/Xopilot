@@ -45,7 +45,9 @@ mod research_tests {
         );
         let chat =
             store.with(|db| Ok(db.create_chat("Test")?))?;
-        let context = ContextData {
+        let (events, mut receiver) =
+            mpsc::unbounded_channel();
+        let mut context = ContextData {
             store: store.clone(),
             chat,
             workspace: Workspace::default(),
@@ -54,7 +56,7 @@ mod research_tests {
                 ..Default::default()
             },
             control: Default::default(),
-            events: mpsc::unbounded_channel().0,
+            events,
         };
         let token = CancellationToken::new();
         let mut revisions = HashMap::new();
@@ -157,6 +159,40 @@ mod research_tests {
             .await?["content"],
             "agent"
         );
+        context.settings.approval_mode = ApprovalMode::Safe;
+        let edit = Call {
+            tool: "update_canvas".into(),
+            arguments: json!({"id":saved.id,"content":"revised"}),
+        };
+        let pending = execute(
+            &edit,
+            &context,
+            &token,
+            &mut revisions,
+        );
+        let review = async {
+            let Some(Event::Approval(approval)) =
+                receiver.recv().await
+            else {
+                panic!("missing review")
+            };
+            let (before, after) =
+                approval.comparison.as_deref().unwrap();
+            assert_eq!(before, "agent");
+            assert_eq!(after, "revised");
+            let mut changed =
+                canvases::list_documents(&store)
+                    .unwrap()
+                    .into_iter()
+                    .find(|doc| doc.id == saved.id)
+                    .unwrap();
+            changed.content = "concurrent".into();
+            canvases::save_document(&store, changed)
+                .unwrap();
+            approval.answer(true);
+        };
+        let (result, ()) = tokio::join!(pending, review);
+        assert!(result.is_err());
         token.cancel();
         let run = Call {
             tool: "run_code".into(),

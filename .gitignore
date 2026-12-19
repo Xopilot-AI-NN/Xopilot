@@ -42,3 +42,6 @@ App/advanced_xopilot*.pyd
 
 # Нативный SDK скачивает scripts/prepare_runtime.sh; в релиз входит нужная библиотека.
 /App/native/
+
+# Локальный отчёт паритета не публикуется.
+previews/FLET_PARITY.md

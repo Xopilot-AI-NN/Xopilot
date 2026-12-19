@@ -679,27 +679,51 @@ pub(crate) fn Diff(
     before: String,
     after: String,
 ) -> Element {
-    let old = before.split('\n').collect::<Vec<_>>();
-    let new = after.split('\n').collect::<Vec<_>>();
-    let same_start = old
-        .iter()
-        .zip(&new)
-        .take_while(|(a, b)| a == b)
-        .count();
-    let same_end = old[same_start..]
-        .iter()
-        .rev()
-        .zip(new[same_start..].iter().rev())
-        .take_while(|(a, b)| a == b)
-        .count();
+    // A changed region needs only two DOM text nodes, even in a newline-heavy file.
+    let mut old = before.split('\n');
+    let mut new = after.split('\n');
+    let mut first = 1;
+    while let (Some(a), Some(b)) =
+        (old.clone().next(), new.clone().next())
+    {
+        if a != b {
+            break;
+        }
+        first += 1;
+        old.next();
+        new.next();
+    }
+    while let (Some(a), Some(b)) =
+        (old.clone().next_back(), new.clone().next_back())
+    {
+        if a != b {
+            break;
+        }
+        old.next_back();
+        new.next_back();
+    }
+    let removed =
+        old.fold(String::new(), |mut output, line| {
+            output.push_str("− ");
+            output.push_str(line);
+            output.push('\n');
+            output
+        });
+    let added =
+        new.fold(String::new(), |mut output, line| {
+            output.push_str("+ ");
+            output.push_str(line);
+            output.push('\n');
+            output
+        });
     rsx! {
         div { class: "chat-code-diff", "aria-label": tr("Сравнение версий"),
             if before == after { p { {tr("Нет изменений")} } }
             else {
-                p { {tr("Изменения со строки")} " {same_start + 1}" }
+                p { {tr("Изменения со строки")} " {first}" }
                 pre {
-                    for row in &old[same_start..old.len()-same_end] { span { class: "code-diff-del", "− {row}\n" } }
-                    for row in &new[same_start..new.len()-same_end] { span { class: "code-diff-add", "+ {row}\n" } }
+                    if !removed.is_empty() {span { class: "code-diff-del", "{removed}" }}
+                    if !added.is_empty() {span { class: "code-diff-add", "{added}" }}
                 }
             }
         }

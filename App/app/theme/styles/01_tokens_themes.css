@@ -116,6 +116,10 @@
     .chat-approval-buttons .button { padding-inline: 8px; }
 }
 
+.approval-review { max-height: 34dvh; overflow: auto; }
+.approval-review .approval-details { max-height: 10dvh; }
+.approval-review .chat-code-diff pre { max-height: none; }
+
 .approval-details {
     max-height: 24dvh;
     overflow: auto;
