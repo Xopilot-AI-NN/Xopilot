@@ -37,11 +37,35 @@ function main() {
         text = text.replace(/compileSdk(?:Preview)?\s*=\s*(?:\d+|"[^"]+")/, `compileSdk = ${apiLevel}`)
             .replace(/targetSdk(?:Preview)?\s*=\s*(?:\d+|"[^"]+")/, `targetSdk = ${apiLevel}`);
     }
+    if (!text.includes('useLegacyPackaging')) {
+        text = text.replace(
+            /(\n\s*buildFeatures\s*\{)/,
+            '\n    packaging {\n        jniLibs {\n            useLegacyPackaging = true\n        }\n    }$1'
+        );
+    }
+    if (text.includes('kotlinOptions')) {
+        text = text.replace(/\n\s*kotlinOptions\s*\{\s*jvmTarget\s*=\s*"17"\s*\}/, '');
+    }
+    if (!text.includes('compilerOptions')) {
+        text += '\nkotlin {\n    compilerOptions {\n        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)\n    }\n}\n';
+    }
     fs.writeFileSync(gradle, text);
+    const propsPath = path.join(project, 'gradle.properties');
+    if (fs.existsSync(propsPath)) {
+        const props = fs.readFileSync(propsPath, 'utf8')
+            .replace(/^android\.defaults\.buildfeatures\.buildconfig=true\r?\n?/m, '');
+        fs.writeFileSync(propsPath, props);
+    }
     const kotlinDir = path.join(project, 'app/src/main/kotlin/dev/dioxus/main');
     fs.copyFileSync('App/android/MainActivity.kt', path.join(kotlinDir, 'MainActivity.kt'));
     fs.copyFileSync('App/android/DeviceNotifications.kt', path.join(kotlinDir, 'DeviceNotifications.kt'));
     fs.copyFileSync('App/android/SnippetService.kt', path.join(kotlinDir, 'SnippetService.kt'));
+    const webViewPath = path.join(kotlinDir, 'RustWebView.kt');
+    if (fs.existsSync(webViewPath)) {
+        const webViewKt = fs.readFileSync(webViewPath, 'utf8')
+            .replace(/^\s*settings\.databaseEnabled\s*=\s*true\r?\n?/m, '');
+        fs.writeFileSync(webViewPath, webViewKt);
+    }
     const clientPath = path.join(kotlinDir, 'RustWebViewClient.kt');
     let clientKt = fs.readFileSync(clientPath, 'utf8');
     if (!clientKt.includes('onRenderProcessGone')) {
