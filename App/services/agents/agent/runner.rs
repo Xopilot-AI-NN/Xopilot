@@ -681,12 +681,88 @@ fn latest_user_text(messages: &[Value]) -> String {
         .unwrap_or_default()
 }
 
-fn chat_web_search_query(text: &str) -> Option<String> {
+fn previous_user_text(
+    messages: &[Value],
+) -> Option<String> {
+    messages
+        .iter()
+        .rev()
+        .filter(|m| m["role"] == "user")
+        .nth(1)
+        .and_then(|m| {
+            m["content"]
+                .as_str()
+                .map(str::to_owned)
+                .or_else(|| {
+                    m["content"].as_array().map(|parts| {
+                        parts
+                            .iter()
+                            .filter_map(|p| {
+                                p["text"].as_str()
+                            })
+                            .collect::<Vec<_>>()
+                            .join("\n")
+                    })
+                })
+        })
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+}
+
+fn chat_web_search_query(
+    text: &str,
+    previous_user: Option<&str>,
+) -> Option<String> {
     let trimmed = text.trim();
     if trimmed.is_empty() {
         return None;
     }
     let lower = trimmed.to_lowercase();
+    if lower.contains("у тебя есть поиск")
+        || lower.contains("есть ли у тебя поиск")
+        || lower.contains("do you have search")
+    {
+        return None;
+    }
+    if [
+        "найди ошибку",
+        "найди баг",
+        "найди проблем",
+        "find the bug",
+        "find error",
+    ]
+    .iter()
+    .any(|h| lower.contains(h))
+    {
+        return None;
+    }
+    const FOLLOWUP_HINTS: &[&str] = &[
+        "воспользуешься поиском",
+        "воспользуйся поиском",
+        "используй поиск",
+        "с помощью поиска",
+        "через поиск",
+        "проверь в поиске",
+        "проверь поиском",
+        "поищи ещё",
+        "поищи еще",
+        "use search",
+        "try searching",
+        "search for it",
+    ];
+    if FOLLOWUP_HINTS.iter().any(|h| lower.contains(h))
+        && trimmed.chars().count() < 80
+        && let Some(prev) = previous_user
+    {
+        let cleaned = prev
+            .trim()
+            .chars()
+            .take(400)
+            .collect::<String>();
+        if cleaned.chars().count() >= 3 {
+            return Some(cleaned);
+        }
+    }
     const EXPLICIT_PREFIXES: &[&str] = &[
         "найди в интернете",
         "найди в сети",
@@ -701,6 +777,9 @@ fn chat_web_search_query(text: &str) -> Option<String> {
         "search online",
         "web search",
         "google ",
+        "найди ",
+        "поищи ",
+        "look up ",
     ];
     for prefix in EXPLICIT_PREFIXES {
         if let Some(pos) = lower.find(prefix) {
@@ -743,6 +822,8 @@ fn chat_web_search_query(text: &str) -> Option<String> {
         "current weather",
         "weather in ",
         "exchange rate",
+        "официальн",
+        "документаци",
     ];
     if LIVE_HINTS.iter().any(|hint| lower.contains(hint)) {
         return Some(trimmed.chars().take(400).collect());
@@ -756,7 +837,9 @@ async fn attach_chat_web_search(
     context: &ContextData,
 ) {
     let user_text = latest_user_text(messages);
-    let Some(query) = chat_web_search_query(&user_text)
+    let prev = previous_user_text(messages);
+    let Some(query) =
+        chat_web_search_query(&user_text, prev.as_deref())
     else {
         return;
     };
