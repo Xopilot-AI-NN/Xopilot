@@ -51,12 +51,6 @@
 .code-diff-add { background: var(--selection); }
 @media (pointer: coarse) { .chat-code-card .button, .chat-code-card .plain-icon { min-height: 44px; } }
 
-/* Keep the primary action visible even in narrow message bubbles. */
-.chat-code-actions[data-expanded=true] { flex-wrap: wrap; }
-.chat-code-actions[data-expanded=true] > button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
-.chat-code-bar:has([data-expanded=true]) { align-items: flex-start; }
-.chat-code-bar:has([data-expanded=true]) .chat-code-language { padding-top: 9px; }
-.chat-code-card .snippet-expand { flex-shrink: 0; }
 .snippet-history { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 8px; }
 .snippet-history [aria-pressed=true], .snippet-set { background: var(--selection); color: var(--accent); }
 .snippet-set { font-size: 11px; border-radius: 12px; padding: 2px 7px; margin-inline-start: 8px; }
@@ -74,7 +68,7 @@
     .chat-code-bar { flex-wrap: wrap; gap: 4px 8px; }
     .chat-code-bar > :is(strong, small) { max-width: 40%; }
     .chat-code-actions { order: 1; flex-basis: 100%; }
-    .chat-code-card .snippet-expand { margin-inline-start: auto; }
+    .chat-code-card .code-collapse-toggle { margin-inline-start: auto; }
 }
 @media (pointer: coarse) {
     .chat-code-card .plain-icon { width: 44px; }
