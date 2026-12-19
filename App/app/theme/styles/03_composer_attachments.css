@@ -149,7 +149,87 @@
 .quick-model-search:focus-within { border-color: var(--accent); }
 .quick-model-notice { margin: 0; padding: 8px; color: var(--muted); font-size: 12px; line-height: 1.4; }
 .quick-model-option { min-height: 44px; gap: 8px; padding: 6px 8px; }
-.quick-model-provider { width: 100%; min-height: 36px; }
+.quick-model-provider-wrap {
+    position: relative;
+    margin-bottom: 4px;
+}
+
+.quick-model-provider {
+    width: 100%;
+    min-height: 36px;
+    padding: 0 10px 0 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--surface);
+    color: var(--text);
+    font: inherit;
+    font-size: 13px;
+    text-align: left;
+    cursor: pointer;
+    transition: border-color 140ms ease, background 140ms ease;
+}
+
+.quick-model-provider:hover {
+    background: var(--hover);
+    border-color: var(--line-strong, var(--accent));
+}
+
+.quick-model-provider[aria-expanded=true],
+.quick-model-provider:focus-visible {
+    border-color: var(--accent);
+}
+
+.quick-model-provider-label {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.quick-model-provider-menu {
+    position: absolute;
+    top: calc(100% + 4px);
+    left: 0;
+    right: 0;
+    z-index: 20;
+    max-height: 220px;
+    overflow-y: auto;
+    display: grid;
+    gap: 2px;
+    padding: 4px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--raised);
+    box-shadow: var(--shadow, 0 12px 28px rgba(0, 0, 0, 0.35));
+}
+
+.quick-model-provider-option {
+    width: 100%;
+    min-height: 34px;
+    padding: 6px 8px;
+    border-radius: 8px;
+    font-size: 13px;
+    justify-content: space-between;
+}
+
+.quick-model-provider-option[aria-selected=true] {
+    background: var(--selection);
+    color: var(--text);
+}
+
+.quick-model-provider-option-label {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    text-align: left;
+}
 .virtual-model-row > .quick-model-option { height: 100%; width: 100%; }
 .quick-model-option[aria-pressed=true] { background: var(--selection); }
 .quick-model-option:focus-visible, .quick-model-catalog:focus-visible { outline-offset: -2px; }
@@ -585,6 +665,61 @@
     font-weight: 600;
 }
 
+.recent-chat-tail {
+    position: relative;
+    width: 24px;
+    height: 24px;
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.recent-chat-more {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    border-radius: 999px;
+}
+
+.recent-chat-more:hover {
+    background: var(--selection);
+}
+
+.recent-chat-spinner {
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    border: 2px solid color-mix(in srgb, var(--accent) 28%, transparent);
+    border-top-color: var(--accent);
+    animation: recent-chat-spin 900ms linear infinite;
+}
+
+@keyframes recent-chat-spin {
+    to { transform: rotate(360deg); }
+}
+
+.recent-chat-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--accent);
+}
+
+.recent-chat[data-status] .recent-chat-more {
+    display: none;
+}
+
+.recent-chat[data-status]:is(:hover, :focus-within, [aria-expanded="true"]) .recent-chat-more {
+    display: inline-flex;
+}
+
+.recent-chat[data-status]:is(:hover, :focus-within, [aria-expanded="true"]) :is(.recent-chat-spinner, .recent-chat-dot) {
+    display: none;
+}
+
 .recent-chat small {
     color: var(--muted);
     font-size: 10px;
@@ -723,4 +858,164 @@
         flex: 0 0 auto;
         overflow: visible;
     }
+}
+
+.selection-quote-btn {
+    position: fixed;
+    z-index: 60;
+    min-height: 34px;
+    padding: 0 12px;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    border: 1px solid var(--accent);
+    border-radius: 999px;
+    background: var(--raised);
+    color: var(--text);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 500;
+    box-shadow: var(--shadow, 0 8px 24px rgba(0, 0, 0, 0.35));
+    cursor: pointer;
+    transition: background 120ms ease, transform 120ms ease;
+}
+
+.selection-quote-btn:hover {
+    background: var(--selection);
+}
+
+.selection-quote-btn .material-icons-round,
+.selection-quote-btn svg {
+    width: 16px;
+    height: 16px;
+    font-size: 16px;
+    color: var(--accent);
+}
+
+
+.drawer-account-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding-top: 8px;
+    border-top: 1px solid var(--line);
+    flex-shrink: 0;
+}
+
+.drawer-account-button {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 6px 8px;
+    min-height: 48px;
+    border: 0;
+    border-radius: 12px;
+    background: transparent;
+    color: var(--body);
+    text-align: left;
+    cursor: pointer;
+}
+
+.drawer-account-button:hover {
+    background: var(--selection);
+}
+
+.drawer-account-avatar {
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    object-fit: cover;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--selection);
+    color: var(--body);
+}
+
+.drawer-account-fallback .material-icons {
+    font-size: 19px;
+}
+
+.drawer-account-copy {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+}
+
+.drawer-account-copy strong {
+    font-size: 14px;
+    font-weight: 500;
+    line-height: 1.25;
+    color: var(--text, var(--body));
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.drawer-account-copy small {
+    font-size: 12px;
+    line-height: 1.2;
+    color: var(--muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.drawer-settings-button {
+    width: 40px;
+    height: 40px;
+    border: 0;
+    border-radius: 50%;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: transparent;
+    color: var(--body);
+    cursor: pointer;
+}
+
+.drawer-settings-button:hover {
+    background: var(--selection);
+}
+
+.drawer-settings-button .material-icons {
+    font-size: 20px;
+}
+
+.rail-avatar-button {
+    width: 40px;
+    height: 40px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    overflow: hidden;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--selection);
+    color: var(--body);
+    cursor: pointer;
+    align-self: center;
+}
+
+.rail-avatar-button:hover {
+    box-shadow: 0 0 0 2px var(--accent);
+}
+
+.rail-avatar-button .material-icons {
+    font-size: 20px;
+}
+
+.rail-avatar-img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
 }

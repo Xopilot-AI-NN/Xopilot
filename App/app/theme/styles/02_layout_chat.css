@@ -226,7 +226,9 @@
 .chat-scroll-down {
     position: absolute;
     z-index: 1;
-    inset-inline-end: 18px;
+    inset-inline: 0;
+    width: fit-content;
+    margin-inline: auto;
     bottom: 8px;
     min-height: 32px;
     padding: 4px 10px;

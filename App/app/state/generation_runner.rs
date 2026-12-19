@@ -418,9 +418,8 @@ async fn send_one(
         services::media::prepare_history(&history, &token).await?;
         let worker_store = store.clone();
         let worker_workspace = workspace.clone();
-        let context_started = std::time::Instant::now();
-        let (messages, used_memory) = services::runtime::blocking(move || {
-            let (mut instructions, mut used_memory) = services::profile::instructions_with_memory(&worker_store, &worker_workspace.id)?;
+        let messages = services::runtime::blocking(move || {
+            let (mut instructions, _) = services::profile::instructions_with_memory(&worker_store, &worker_workspace.id)?;
             instructions.push('\n');
             instructions.push_str(&worker_workspace.instructions);
             let user_query = history.last().map(|m| m.content.as_str()).unwrap_or_default();
@@ -429,22 +428,12 @@ async fn send_one(
             {
                 instructions.push_str("\n\nКонтекст из других чатов пользователя (используй, если относится к вопросу):\n");
                 instructions.push_str(&cross_chat.text);
-                used_memory = true;
             }
             let mut messages = services::api_chat::build_messages(&history, &instructions);
             let code_context = services::code_blocks::model_context(&worker_store, id, &history)?;
             services::code_blocks::attach_model_context(&mut messages, &code_context);
-            Ok((messages, used_memory))
+            Ok(messages)
         }).await?;
-        if used_memory {
-            state.write().action_history.entry(request_id).or_default().push(Action {
-                id: usize::MAX - 3,
-                tool: "read_user_memory".into(),
-                state: "completed".into(),
-                seconds: context_started.elapsed().as_secs_f64(),
-                ..Default::default()
-            });
-        }
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         let request_token = token.clone();
         let (events, mut event_rx) = tokio::sync::mpsc::unbounded_channel();

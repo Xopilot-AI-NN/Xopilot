@@ -92,6 +92,85 @@ pub fn configure(
     })
 }
 
+/// Пакетно объединяет извлечённые из пользовательского дампа факты с памятью.
+pub fn save_many(
+    store: &Store,
+    entries: &[(String, String)],
+) -> Result<usize> {
+    ensure!(
+        !entries.is_empty() && entries.len() <= 50,
+        "Нужно передать от 1 до 50 записей"
+    );
+    let total_chars = entries
+        .iter()
+        .map(|(text, _)| text.chars().count())
+        .sum::<usize>();
+    ensure!(
+        total_chars <= 20_000,
+        "Слишком большой пакет памяти"
+    );
+    for (text, category) in entries {
+        validate(text, category)?;
+        let lower = text.to_lowercase();
+        ensure!(
+            ![
+                "парол",
+                "password",
+                "token",
+                "токен",
+                "secret",
+                "секрет",
+                "sk-"
+            ]
+            .iter()
+            .any(|term| lower.contains(term)),
+            "Секреты и токены не сохраняются в память"
+        );
+    }
+    let mut changed = 0usize;
+    modify(store, |memory| {
+        ensure!(
+            memory["enabled"] != false,
+            "Включите память"
+        );
+        let items = memory["items"]
+            .as_array_mut()
+            .context("Повреждён список памяти")?;
+        let mut seen = std::collections::HashSet::new();
+        for (text, category) in entries {
+            let text = text.trim();
+            if !seen.insert(text.to_owned())
+                || items
+                    .iter()
+                    .any(|item| item["text"] == text)
+            {
+                continue;
+            }
+            if category == "name"
+                && let Some(item) =
+                    items.iter_mut().find(|item| {
+                        item["category"] == "name"
+                            && item["automatic"] == true
+                    })
+            {
+                item["text"] = text.into();
+                item["updated"] =
+                    json!(super::canvases::now());
+                changed += 1;
+                continue;
+            }
+            ensure!(
+                items.len() < 500,
+                "Память заполнена, удалите лишние записи"
+            );
+            items.push(new_item(text, category, false));
+            changed += 1;
+        }
+        Ok(())
+    })?;
+    Ok(changed)
+}
+
 /// Добавляет запись или сохраняет правку только при совпадении исходного текста.
 pub fn save(
     store: &Store,
@@ -726,6 +805,55 @@ mod scope_tests {
             context(&store)
                 .unwrap()
                 .contains("Устройства, создано ")
+        );
+    }
+
+    #[test]
+    fn batch_memory_import_merges_deduplicates_and_rejects_secrets()
+     {
+        let store = Store::new(
+            advanced_xopilot::db::Database::open(
+                ":memory:",
+                &"a".repeat(64),
+            )
+            .unwrap(),
+        );
+        store.write("profile_v1", &json!({"memory":{"enabled":true,"automatic":false,"items":[]}})).unwrap();
+        let entries = vec![
+            (
+                "Пользователь пишет на Rust".to_owned(),
+                "work".to_owned(),
+            ),
+            (
+                "Пользователь пишет на Rust".to_owned(),
+                "work".to_owned(),
+            ),
+            (
+                "Пользователь использует Arch Linux"
+                    .to_owned(),
+                "hardware".to_owned(),
+            ),
+        ];
+        assert_eq!(save_many(&store, &entries).unwrap(), 2);
+        assert_eq!(
+            read(&store).unwrap()["items"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        assert_eq!(save_many(&store, &entries).unwrap(), 0);
+        let secret = vec![(
+            "API token: abc".to_owned(),
+            "work".to_owned(),
+        )];
+        assert!(save_many(&store, &secret).is_err());
+        assert_eq!(
+            read(&store).unwrap()["items"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
         );
     }
 

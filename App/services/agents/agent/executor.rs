@@ -510,6 +510,48 @@ pub(super) async fn execute(
                     .collect::<Vec<_>>()
             ))
         }
+        "save_memory_batch" => {
+            let raw_items =
+                arguments["items"]
+                    .as_array()
+                    .context("Нужен массив items")?;
+            ensure!(
+                !raw_items.is_empty()
+                    && raw_items.len() <= 50,
+                "Нужно передать от 1 до 50 записей"
+            );
+            let mut entries =
+                Vec::with_capacity(raw_items.len());
+            for item in raw_items {
+                let input = item["text"]
+                    .as_str()
+                    .context("У записи отсутствует text")?;
+                let requested_category = item["category"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|category| {
+                        user_memory::CATEGORIES.iter().any(
+                            |(id, _, _)| id == category,
+                        )
+                    });
+                let (inferred_category, text) =
+                    user_memory::statement(input)
+                        .unwrap_or((
+                            "fact",
+                            input.trim().to_owned(),
+                        ));
+                let category = requested_category
+                    .unwrap_or(inferred_category);
+                entries.push((text, category.to_owned()));
+            }
+            let saved = user_memory::save_many(
+                &context.store,
+                &entries,
+            )?;
+            Ok(
+                json!({"saved": saved, "submitted": entries.len()}),
+            )
+        }
         "save_memory" => {
             let input = string(arguments, "text")?;
             let requested_category = arguments

@@ -470,14 +470,16 @@ pub fn build_message(
                                     {tr("В закладки")}
                                 }
                             }
-                            button {
-                                class: "popup-item",
-                                disabled: locked || *editing.read(),
-                                onclick: move |_| begin_edit.call(()),
-                                icons::build_icon {
-                                    name: "edit",
+                            if user {
+                                button {
+                                    class: "popup-item",
+                                    disabled: locked || *editing.read(),
+                                    onclick: move |_| begin_edit.call(()),
+                                    icons::build_icon {
+                                        name: "edit",
+                                    }
+                                    {tr("Изменить")}
                                 }
-                                {tr("Изменить")}
                             }
                             button {
                                 class: "popup-item danger",

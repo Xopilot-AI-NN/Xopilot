@@ -610,6 +610,25 @@ async fn run_wave(
     outcomes
 }
 
+pub(crate) fn is_memory_update_request(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    [
+        "обнови память",
+        "обновить память",
+        "обновление памяти",
+        "импорт памяти",
+        "импортируй память",
+        "загрузи дамп памяти",
+        "обнови дамп памяти",
+        "добавь в память",
+        "update memory",
+        "import memory",
+        "memory dump",
+    ]
+    .iter()
+    .any(|phrase| lower.contains(phrase))
+}
+
 /// Координатор: оценивает задачу, строит команду, исполняет её по волнам
 /// и передаёт собранные материалы исполнителю.
 async fn specialists(
@@ -619,6 +638,19 @@ async fn specialists(
     context: &ContextData,
 ) -> Result<TeamOutcome> {
     let task = task_text(messages);
+    if is_memory_update_request(&task) {
+        trace(
+            context,
+            0,
+            "Координатор · оценка задачи",
+            "Локальное изменение памяти выполняется основным исполнителем без исследователей",
+            "completed",
+        );
+        return Ok(TeamOutcome {
+            materials: Vec::new(),
+            verification_rounds: 0,
+        });
+    }
     let media = messages
         .iter()
         .rev()
@@ -1038,6 +1070,19 @@ mod tests {
         Depth, MAX_SPECIALISTS, TeamPlan, execution_waves,
         parse_plan, sanitize_plan,
     };
+
+    #[test]
+    fn memory_import_stays_with_primary_executor() {
+        assert!(super::is_memory_update_request(
+            "обнови память обо мне"
+        ));
+        assert!(super::is_memory_update_request(
+            "Импортируй память из memory dump"
+        ));
+        assert!(!super::is_memory_update_request(
+            "найди документацию Rust"
+        ));
+    }
 
     #[test]
     fn parses_plan_from_markdown_fenced_reply() {

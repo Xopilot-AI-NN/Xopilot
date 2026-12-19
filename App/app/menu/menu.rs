@@ -1,11 +1,13 @@
 // Файл: App/app/menu/menu.rs
 // Описание: Rail 76px и выезжающая панель 280px с общей палитрой приложения.
 use crate::app::i18n::tr;
-use crate::app::{
-    chat::chats::ChatActivity,
-    menu::buttons::brand,
-    shared::{icons, popover},
-    state::{self, AppState, Screen},
+use crate::{
+    app::{
+        menu::buttons::brand,
+        shared::{icons, popover},
+        state::{self, AppState, Screen},
+    },
+    services,
 };
 use dioxus::prelude::*;
 
@@ -36,10 +38,68 @@ const TOP: &[(&str, &str, &str, Screen)] = &[
     ),
 ];
 
+#[derive(Clone, PartialEq)]
+struct ProfileSummary {
+    name: String,
+    avatar: String,
+    plan: String,
+}
+
+impl Default for ProfileSummary {
+    fn default() -> Self {
+        Self {
+            name: "Аккаунт".to_owned(),
+            avatar: String::new(),
+            plan: String::new(),
+        }
+    }
+}
+
+fn use_profile_summary(
+    state: Signal<AppState>,
+) -> ProfileSummary {
+    let mut summary = use_signal(ProfileSummary::default);
+    let _load = use_resource(move || {
+        let _refresh = {
+            let app = state.read();
+            (app.screen == Screen::Account, app.sidebar)
+        };
+        async move {
+            let Ok(store) = state::store(state) else {
+                return;
+            };
+            let loaded = services::runtime::blocking(move || {
+                let profile = services::profile::read(&store)?;
+                let name = profile["name"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .unwrap_or("Аккаунт")
+                    .to_owned();
+                let avatar = profile["avatar"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned();
+                let plan = services::cloud_account::subscription_text(
+                    services::cloud_account::state(&store)?.as_ref(),
+                )
+                .to_owned();
+                Ok::<_, anyhow::Error>(ProfileSummary { name, avatar, plan })
+            })
+            .await;
+            if let Ok(value) = loaded {
+                summary.set(value);
+            }
+        }
+    });
+    summary()
+}
+
 /// Строит основную панель навигации.
 #[component]
 pub fn build_menu() -> Element {
     let mut state = use_context::<Signal<AppState>>();
+    let profile = use_profile_summary(state);
     let (open, changing_chat) = use_memo(move || {
         let app = state.read();
         (app.sidebar, app.changing_chat)
@@ -90,11 +150,20 @@ pub fn build_menu() -> Element {
                     size: 50,
                     onclick: move |_| state::navigate(state, Screen::Settings),
                 }
-                brand::build_brand_button {
-                    icon: "person",
-                    label: tr("Аккаунт"),
-                    size: 50,
+                button {
+                    class: "rail-avatar-button",
+                    title: "{profile.name}",
+                    "aria-label": tr("Аккаунт"),
                     onclick: move |_| state::navigate(state, Screen::Account),
+                    if profile.avatar.is_empty() {
+                        icons::build_icon { name: "person" }
+                    } else {
+                        img {
+                            class: "rail-avatar-img",
+                            src: "data:image/png;base64,{profile.avatar}",
+                            alt: "",
+                        }
+                    }
                 }
             }
         }
@@ -167,6 +236,7 @@ pub fn build_menu_overlay() -> Element {
         use dioxus::mobile::wry::WebViewExtAndroid;
         dioxus::mobile::use_window().webview.handle()
     };
+    let profile = use_profile_summary(state);
     let mut selected = use_signal(|| None::<i64>);
     let open = use_memo(move || state.read().sidebar)();
     let changing_chat =
@@ -288,26 +358,38 @@ pub fn build_menu_overlay() -> Element {
                     }
                 }
                 DrawerHistory { selected }
-                nav {
-                    class: "drawer-navigation drawer-bottom",
-                    for (icon, label, screen) in [
-                        ("settings", "Настройки", Screen::Settings),
-                        ("person", "Аккаунт", Screen::Account),
-                    ]
-                    {
-                        button {
-                            class: "drawer-item",
-                            onclick: move |_| state::navigate(state, screen),
+                div {
+                    class: "drawer-bottom drawer-account-row",
+                    button {
+                        class: "drawer-account-button",
+                        "aria-label": tr("Аккаунт"),
+                        onclick: move |_| state::navigate(state, Screen::Account),
+                        if profile.avatar.is_empty() {
                             span {
-                                class: "drawer-badge tone-navigate",
-                                icons::build_icon {
-                                    name: icon,
-                                }
+                                class: "drawer-account-avatar drawer-account-fallback",
+                                icons::build_icon { name: "person" }
                             }
-                            span {
-                                {tr(label)}
+                        } else {
+                            img {
+                                class: "drawer-account-avatar",
+                                src: "data:image/png;base64,{profile.avatar}",
+                                alt: "",
                             }
                         }
+                        span {
+                            class: "drawer-account-copy",
+                            strong { "{profile.name}" }
+                            if !profile.plan.is_empty() {
+                                small { {tr(&profile.plan)} }
+                            }
+                        }
+                    }
+                    button {
+                        class: "drawer-settings-button",
+                        title: tr("Настройки"),
+                        "aria-label": tr("Настройки"),
+                        onclick: move |_| state::navigate(state, Screen::Settings),
+                        icons::build_icon { name: "settings" }
                     }
                 }
             }
@@ -395,8 +477,10 @@ fn ChatActions(
 fn DrawerHistory(
     mut selected: Signal<Option<i64>>,
 ) -> Element {
-    let state = use_context::<Signal<AppState>>();
+    let mut state = use_context::<Signal<AppState>>();
     let mut query = use_signal(String::new);
+    let mut long_press_token = use_signal(|| 0u64);
+    let mut long_press_opened = use_signal(|| None::<i64>);
     let rows = use_memo(move || {
         let app = state.read();
         let needle = query.read().to_lowercase();
@@ -439,7 +523,48 @@ fn DrawerHistory(
                         id: "drawer-chat-{chat.id}",
                         "aria-haspopup": "dialog",
                         "aria-expanded": selected() == Some(chat.id),
-                        onclick: move |_| selected.set(Some(chat.id)),
+                        "data-status": busy.then_some("busy").or_else(|| unread.then_some("unread")),
+                        onpointerdown: move |event| {
+                            if changing_chat || event.pointer_type() != "touch" {
+                                return;
+                            }
+                            let next = long_press_token.peek().wrapping_add(1);
+                            long_press_token.set(next);
+                            let id = chat.id;
+                            spawn(async move {
+                                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                                if *long_press_token.peek() == next {
+                                    long_press_opened.set(Some(id));
+                                    selected.set(Some(id));
+                                }
+                            });
+                        },
+                        onpointerup: move |_| {
+                            let next = long_press_token.peek().wrapping_add(1);
+                            long_press_token.set(next);
+                        },
+                        onpointercancel: move |_| {
+                            let next = long_press_token.peek().wrapping_add(1);
+                            long_press_token.set(next);
+                        },
+                        onpointerleave: move |_| {
+                            let next = long_press_token.peek().wrapping_add(1);
+                            long_press_token.set(next);
+                        },
+                        onclick: move |_| {
+                            if *long_press_opened.peek() == Some(chat.id) {
+                                long_press_opened.set(None);
+                                return;
+                            }
+                            if state.peek().active == Some(chat.id) {
+                                state.write().sidebar = false;
+                                return;
+                            }
+                            let id = chat.id;
+                            dioxus::core::spawn_forever(async move {
+                                state::report(state, state::switch_chat(state, id).await);
+                            });
+                        },
                         oncontextmenu: move |event| {
                             event.prevent_default();
                             if !changing_chat { selected.set(Some(chat.id)); }
@@ -448,9 +573,31 @@ fn DrawerHistory(
                         span { class: "recent-chat-copy",
                             strong { {crate::app::i18n::chat_title(&chat.title)} }
                             small { {crate::app::i18n::message_count(chat.count)} }
-                            ChatActivity { busy, unread }
                         }
-                        icons::build_icon { name: "more_horiz" }
+                        span { class: "recent-chat-tail",
+                            if busy {
+                                span {
+                                    class: "recent-chat-spinner",
+                                    title: tr("В работе"),
+                                    "aria-hidden": "true",
+                                }
+                            } else if unread {
+                                span {
+                                    class: "recent-chat-dot",
+                                    title: tr("Новый ответ"),
+                                    "aria-hidden": "true",
+                                }
+                            }
+                            span {
+                                class: "recent-chat-more",
+                                title: tr("Действия чата"),
+                                onclick: move |event| {
+                                    event.stop_propagation();
+                                    if !changing_chat { selected.set(Some(chat.id)); }
+                                },
+                                icons::build_icon { name: "more_horiz" }
+                            }
+                        }
                     }
                 }
             }

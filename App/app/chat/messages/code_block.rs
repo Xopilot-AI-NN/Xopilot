@@ -96,7 +96,7 @@ fn CodeCard(
         use_signal(|| (Vec::<u8>::new(), Vec::<u8>::new()));
     let mut compare = use_signal(|| None::<Compare>);
     let inputs = use_signal(Inputs::default);
-    let mut expanded = use_signal(|| false);
+    let mut collapsed = use_signal(|| false);
     let mut reviewing = use_signal(String::new);
     let mut undo = use_signal(|| None::<String>);
     let apply = use_callback(move |text: String| {
@@ -379,7 +379,7 @@ fn CodeCard(
             header { class: "chat-code-bar",
                 strong { class: "chat-code-language", "{block.language}" }
                 if current.as_ref().is_some_and(|value| value.version > 0) { small { {tr("Версия")} " {current.as_ref().unwrap().version}" } }
-                div { class: "chat-code-actions", "data-expanded": expanded(),
+                div { class: "chat-code-actions",
                     if *editor.read() && compare.read().is_some() && !*confirm_leave.read() {
                         button { class: "button", onclick: move |_| compare.set(None), {tr("Закрыть сравнение")} }
                         if *compare.read() == Some(Compare::Proposal) {
@@ -484,13 +484,15 @@ fn CodeCard(
                     }
                 }
                 button {
-                    class:"plain-icon snippet-expand",
-                    "aria-label":if expanded() {tr("Свернуть действия")} else {tr("Показать все действия")},
-                    "aria-expanded":expanded(),
-                    onclick:move |_| expanded.toggle(),
-                    icons::build_icon {name:if expanded() {"expand_less"} else {"more_horiz"}}
+                    class:"plain-icon code-collapse-toggle",
+                    title:if collapsed() {tr("Развернуть код")} else {tr("Свернуть код")},
+                    "aria-label":if collapsed() {tr("Развернуть код")} else {tr("Свернуть код")},
+                    "aria-expanded":!collapsed(),
+                    onclick:move |_| collapsed.toggle(),
+                    icons::build_icon {name:if collapsed() {"expand_more"} else {"expand_less"}}
                 }
             }
+            if !collapsed() {
             if let Some(Err(error)) = availability.as_ref() {
                 p { class: "chat-code-hint", {tr(error)} }
             } else if eligible && let Some(lang) = language {
@@ -610,6 +612,7 @@ fn CodeCard(
                         if !run.output.text.is_empty() { pre { "{run.output.text}" } }
                     }
                 }
+            }
             }
         }
     }
