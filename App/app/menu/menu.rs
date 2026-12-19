@@ -395,8 +395,10 @@ fn ChatActions(
 fn DrawerHistory(
     mut selected: Signal<Option<i64>>,
 ) -> Element {
-    let state = use_context::<Signal<AppState>>();
+    let mut state = use_context::<Signal<AppState>>();
     let mut query = use_signal(String::new);
+    let mut long_press_token = use_signal(|| 0u64);
+    let mut long_press_opened = use_signal(|| None::<i64>);
     let rows = use_memo(move || {
         let app = state.read();
         let needle = query.read().to_lowercase();
@@ -439,7 +441,47 @@ fn DrawerHistory(
                         id: "drawer-chat-{chat.id}",
                         "aria-haspopup": "dialog",
                         "aria-expanded": selected() == Some(chat.id),
-                        onclick: move |_| selected.set(Some(chat.id)),
+                        onpointerdown: move |event| {
+                            if changing_chat || event.pointer_type() != "touch" {
+                                return;
+                            }
+                            let next = long_press_token.peek().wrapping_add(1);
+                            long_press_token.set(next);
+                            let id = chat.id;
+                            spawn(async move {
+                                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                                if *long_press_token.peek() == next {
+                                    long_press_opened.set(Some(id));
+                                    selected.set(Some(id));
+                                }
+                            });
+                        },
+                        onpointerup: move |_| {
+                            let next = long_press_token.peek().wrapping_add(1);
+                            long_press_token.set(next);
+                        },
+                        onpointercancel: move |_| {
+                            let next = long_press_token.peek().wrapping_add(1);
+                            long_press_token.set(next);
+                        },
+                        onpointerleave: move |_| {
+                            let next = long_press_token.peek().wrapping_add(1);
+                            long_press_token.set(next);
+                        },
+                        onclick: move |_| {
+                            if *long_press_opened.peek() == Some(chat.id) {
+                                long_press_opened.set(None);
+                                return;
+                            }
+                            if state.peek().active == Some(chat.id) {
+                                state.write().sidebar = false;
+                                return;
+                            }
+                            let id = chat.id;
+                            dioxus::core::spawn_forever(async move {
+                                state::report(state, state::switch_chat(state, id).await);
+                            });
+                        },
                         oncontextmenu: move |event| {
                             event.prevent_default();
                             if !changing_chat { selected.set(Some(chat.id)); }
@@ -450,7 +492,14 @@ fn DrawerHistory(
                             small { {crate::app::i18n::message_count(chat.count)} }
                             ChatActivity { busy, unread }
                         }
-                        icons::build_icon { name: "more_horiz" }
+                        span {
+                            title: tr("Действия чата"),
+                            onclick: move |event| {
+                                event.stop_propagation();
+                                if !changing_chat { selected.set(Some(chat.id)); }
+                            },
+                            icons::build_icon { name: "more_horiz" }
+                        }
                     }
                 }
             }
