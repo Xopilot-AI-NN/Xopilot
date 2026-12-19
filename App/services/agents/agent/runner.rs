@@ -45,6 +45,8 @@ pub async fn run(
     }
 
     let mut revisions = HashMap::new();
+    let mut loaded_discovery =
+        std::collections::HashSet::<String>::new();
     let mut repeated = HashMap::<String, usize>::new();
     let mut receipts = Vec::<Value>::new();
     let mut action_id = 0usize;
@@ -363,6 +365,32 @@ pub async fn run(
                                 &requested_canvas_content
                             )?
                         ))
+                    } else if matches!(
+                        call.tool.as_str(),
+                        "tool" | "discover_tools"
+                    ) {
+                        let key = call.arguments
+                            .get("query")
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .filter(|q| !q.is_empty())
+                            .map(str::to_lowercase)
+                            .unwrap_or_else(|| "*".to_owned());
+                        if loaded_discovery.contains("*")
+                            || !loaded_discovery.insert(key)
+                        {
+                            Err(anyhow::anyhow!(
+                                "Схемы инструментов уже загружены выше. Не вызывай tool/discover_tools повторно — вызови нужный инструмент напрямую (например, save_memory_batch)."
+                            ))
+                        } else {
+                            execute(
+                                &call,
+                                &context,
+                                &token,
+                                &mut revisions,
+                            )
+                            .await
+                        }
                     } else {
                         execute(
                             &call,

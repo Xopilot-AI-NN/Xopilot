@@ -285,17 +285,12 @@ const TOOL_CATALOG: &[(&str, &str, ToolScope, &str)] = {
     ]
 };
 
-pub(super) fn filtered_tools(
+fn allowed_tool_entries(
     workspace: &Workspace,
     settings: &Settings,
     computer: bool,
-    query: Option<&str>,
-) -> String {
-    let q = query
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(str::to_lowercase);
-    let lines: Vec<String> = TOOL_CATALOG
+) -> Vec<(&'static str, &'static str, &'static str)> {
+    TOOL_CATALOG
         .iter()
         .filter(|(_, _, scope, _)| {
             (!settings.read_only
@@ -313,22 +308,120 @@ pub(super) fn filtered_tools(
                     || !workspace.id.is_empty())
         })
         .map(|(name, args, _, guidance)| {
-            format!("- {name} {args}: {guidance}")
+            (*name, *args, *guidance)
         })
-        .collect();
-    if let Some(needle) = q {
-        let matched: Vec<String> = lines
-            .iter()
-            .filter(|line| {
-                line.to_lowercase().contains(&needle)
-            })
-            .cloned()
-            .collect();
-        if !matched.is_empty() {
-            return matched.join("\n");
+        .collect()
+}
+
+fn expand_query_keywords(raw: &str) -> Vec<String> {
+    let lower = raw.trim().to_lowercase();
+    let mut keys = vec![lower.clone()];
+    for (triggers, mapped) in [
+        (
+            &[
+                "памят",
+                "запомн",
+                "сохран",
+                "memory",
+                "remember",
+                "dump",
+                "profile",
+            ][..],
+            "memory",
+        ),
+        (
+            &[
+                "поиск",
+                "веб",
+                "сайт",
+                "интернет",
+                "web",
+                "search",
+                "url",
+            ][..],
+            "web",
+        ),
+        (
+            &[
+                "код",
+                "скрипт",
+                "посчит",
+                "вычисл",
+                "code",
+                "math",
+                "rhai",
+            ][..],
+            "code",
+        ),
+        (
+            &[
+                "файл",
+                "папк",
+                "проект",
+                "git",
+                "file",
+                "project",
+            ][..],
+            "project",
+        ),
+        (&["чат", "истори", "chat", "history"][..], "chat"),
+        (&["канвас", "холст", "canvas"][..], "canvas"),
+    ] {
+        if triggers.iter().any(|t| lower.contains(t)) {
+            keys.push((*mapped).to_owned());
         }
     }
-    lines.join("\n")
+    keys
+}
+
+pub(super) fn filtered_tools_structured(
+    workspace: &Workspace,
+    settings: &Settings,
+    computer: bool,
+    query: Option<&str>,
+) -> serde_json::Value {
+    let entries: Vec<_> =
+        allowed_tool_entries(workspace, settings, computer)
+            .into_iter()
+            .filter(|(name, _, _)| {
+                !matches!(*name, "tool" | "discover_tools")
+            })
+            .collect();
+    let q = query
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    let selected: Vec<_> = if let Some(raw) = q {
+        let keys = expand_query_keywords(raw);
+        let matched: Vec<_> = entries
+            .iter()
+            .copied()
+            .filter(|(name, args, guidance)| {
+                let hay =
+                    format!("{name} {args} {guidance}")
+                        .to_lowercase();
+                keys.iter().any(|k| hay.contains(k))
+            })
+            .collect();
+        if matched.is_empty() { entries } else { matched }
+    } else {
+        entries
+    };
+    let tools: Vec<serde_json::Value> = selected
+        .into_iter()
+        .map(|(name, args, description)| {
+            serde_json::json!({
+                "name": name,
+                "args": args,
+                "description": description,
+            })
+        })
+        .collect();
+    serde_json::json!({
+        "query": q.unwrap_or("*"),
+        "matched": tools.len(),
+        "tools": tools,
+        "next_step": "Call one of the tools above directly using {\"tool\":\"<name>\",\"arguments\":{...}}. Do NOT call tool or discover_tools again for these schemas.",
+    })
 }
 
 /// Описывает инструментальный протокол и границы выбранного проекта.
@@ -393,7 +486,7 @@ You are the Xopilot agent. Reply in the user's language.
 Workspace: {workspace_name}.
 {folder}
 
-Tool discovery (lazy loading — call `tool` first when you need an action or exact schema):
+Tool discovery (lazy loading — call `tool` once to load schemas, then immediately call the returned tool directly; never loop on `tool`):
 {tools}
 
 Response format — output exactly ONE structured control message (no Markdown fences or extra prose around a tool call):

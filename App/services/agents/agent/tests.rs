@@ -328,7 +328,6 @@ mod research_tests {
                 &mut HashMap::new(),
             )
             .await?;
-            let listing = discovery.as_str().unwrap();
             assert!(prompt.contains("tool"));
             assert!(prompt.contains("discover_tools"));
             let via_tool = execute(
@@ -341,18 +340,28 @@ mod research_tests {
                 &mut HashMap::new(),
             )
             .await?;
-            assert!(
-                via_tool
-                    .as_str()
+            let via_tool_names: Vec<&str> =
+                via_tool["tools"]
+                    .as_array()
                     .unwrap()
-                    .contains("search_memory")
+                    .iter()
+                    .filter_map(|item| {
+                        item["name"].as_str()
+                    })
+                    .collect();
+            assert!(
+                via_tool_names.contains(&"search_memory")
             );
-            let names = listing
-                .lines()
-                .map(|line| {
-                    line.split_whitespace().nth(1).unwrap()
-                })
-                .collect::<Vec<_>>();
+            assert!(!via_tool_names.contains(&"tool"));
+            assert!(
+                !via_tool_names.contains(&"discover_tools")
+            );
+            let names: Vec<&str> = discovery["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|item| item["name"].as_str())
+                .collect();
             for name in [
                 "list_project_files",
                 "read_project_file",
@@ -400,7 +409,6 @@ mod research_tests {
                 );
             }
             for name in [
-                "discover_tools",
                 "list_canvases",
                 "read_canvas",
                 "search_web",

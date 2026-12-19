@@ -212,14 +212,14 @@ pub(super) async fn execute(
             .await
         }
         "tool" | "discover_tools" => {
-            Ok(json!(super::tools::filtered_tools(
+            Ok(super::tools::filtered_tools_structured(
                 &context.workspace,
                 &context.settings,
                 computer_granted(context),
                 arguments
                     .get("query")
                     .and_then(Value::as_str),
-            )))
+            ))
         }
         #[cfg(target_os = "android")]
         "phone_control" => {
