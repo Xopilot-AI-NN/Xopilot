@@ -17,9 +17,6 @@ use serde_json::json;
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
-const STYLE: Asset =
-    asset!("/app/chat/composer/live_panel.css");
-
 #[derive(Clone, Copy, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Source {
@@ -437,7 +434,7 @@ pub fn LiveButton(visible: bool) -> Element {
     let captions_on = *show_captions.read();
     let caption = captions.read();
     rsx! {
-        document::Stylesheet { href: STYLE }
+        style { {include_str!("live_panel.css")} }
         if visible {
         button {
             class: "brand-button tone-ai live-toggle",

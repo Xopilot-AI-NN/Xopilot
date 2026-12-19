@@ -114,6 +114,8 @@
 .live-tool[aria-pressed="true"] { border-color: var(--line); background: var(--selection); color: var(--body); }
 .live-start:disabled, .live-tool:disabled { opacity: .48; cursor: not-allowed; }
 .live-tool .material-icons, .live-start .material-icons { font-size: 18px; }
+.live-tool svg, .live-start svg { width: 18px; height: 18px; flex-shrink: 0; }
+.live-panel svg { max-width: 100%; }
 .live-panel :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .live-privacy { color: var(--muted); font-size: .72rem; line-height: 1.35; }
 .live-error { margin: 0; border-inline-start: 2px solid var(--danger-edge); padding-inline-start: 8px; font-size: .82rem; overflow-wrap: anywhere; }

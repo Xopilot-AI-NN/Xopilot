@@ -1,7 +1,7 @@
 /* Canvas workbench: scoped to this dialog and inherits the active app palette. */
 .dialog.dialog-canvas {
-    width: min(1120px, calc(100vw - 48px));
-    height: min(800px, calc(100dvh - 40px));
+    width: min(1280px, calc(100vw - 32px));
+    height: min(880px, calc(100dvh - 28px));
 }
 
 .dialog-canvas .dialog-body {
@@ -16,10 +16,10 @@
     --canvas-muted: var(--muted, #68645b);
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    gap: 10px;
     height: 100%;
     min-height: 390px;
-    padding: clamp(12px, 2.4vw, 26px);
+    padding: clamp(12px, 1.8vw, 20px);
     color: var(--canvas-ink);
     background: var(--canvas-panel);
 }
@@ -104,7 +104,7 @@
     padding: 3px 7px;
     color: var(--canvas-ink);
     background: transparent;
-    font: 600 clamp(21px, 3.2vw, 32px)/1.2 Georgia, serif;
+    font: 600 clamp(18px, 2.2vw, 24px)/1.25 inherit;
     text-overflow: ellipsis;
 }
 
@@ -177,7 +177,9 @@
     min-width: 0;
     border: 1px solid var(--canvas-border);
     border-radius: 14px;
+    overflow: hidden;
     background: var(--canvas-paper);
+    box-shadow: 0 2px 12px rgba(0, 0, 0, 0.14);
 }
 
 .canvas-toolbar {
@@ -208,8 +210,9 @@
 
 .canvas-view { min-height: 32px; }
 .canvas-view[aria-pressed="true"] {
-    border-color: var(--canvas-border);
-    background: var(--canvas-paper);
+    border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+    background: var(--selection);
+    color: var(--accent);
     font-weight: 600;
 }
 
