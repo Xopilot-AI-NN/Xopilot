@@ -406,8 +406,16 @@ pub(in crate::app::chat) fn ChatMetrics() -> Element {
                 && last.model == app.model
                 && last.local == app.model_local
         });
-    let last_context =
-        last.map(|item| item.metrics.context);
+    let live = app
+        .active_request
+        .and_then(|id| app.live_tokens.get(&id).copied());
+    let last_context = live
+        .map(|(input, output)| {
+            ContextTokens::EstimatedText(
+                input.saturating_add(output),
+            )
+        })
+        .or_else(|| last.map(|item| item.metrics.context));
     let draft_tokens = estimate_text(&app.draft.text);
     let has_draft_extras =
         !app.draft.text.trim().is_empty()
@@ -443,6 +451,17 @@ pub(in crate::app::chat) fn ChatMetrics() -> Element {
                 },
                 "Снимок LiteRT после последнего вызова; ответ уже входит в это число.",
             ),
+            Some(ContextTokens::EstimatedText(count))
+                if live.is_some() =>
+            {
+                (
+                    count,
+                    false,
+                    false,
+                    "Текущий вызов модели",
+                    "Оценка входа и поступившего текста без медиатокенов.",
+                )
+            }
             Some(ContextTokens::EstimatedText(count)) => (
                 count,
                 false,
@@ -535,7 +554,19 @@ pub(in crate::app::chat) fn ChatMetrics() -> Element {
         } else {
             format!("≈{compact_used}")
         };
-    let context_label = if draft_tokens > 0 {
+    let context_label = if let Some((input, output)) = live
+    {
+        let limit_text = limit
+            .map(|max| format!(" / {}", compact_limit(max)))
+            .unwrap_or_default();
+        format!(
+            "≈{} + {output}{limit_text} {}",
+            grouped_tokens(
+                input.saturating_add(draft_tokens)
+            ),
+            tr("ток.")
+        )
+    } else if draft_tokens > 0 {
         let draft_part = compact_limit(draft_tokens);
         let session_part = compact_limit(session_used);
         if let Some(max) = limit {

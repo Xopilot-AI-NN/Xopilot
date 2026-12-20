@@ -268,19 +268,25 @@ async fn attempt(
 ) -> (Result<String>, bool) {
     let (tx, mut rx) =
         tokio::sync::mpsc::unbounded_channel::<String>();
-    let relay = tokio::spawn(async move {
-        let mut emitted = false;
-        while let Some(text) = rx.recv().await {
-            emitted |= !text.is_empty();
-            let _ = updates.send(text);
-        }
-        emitted
-    });
     let measured = metrics.map(|accumulator| {
         (
             accumulator,
             metrics::estimate_input(&messages, &[]),
         )
+    });
+    let live = measured.map(|(accumulator, input)| {
+        accumulator.begin(input)
+    });
+    let relay = tokio::spawn(async move {
+        let mut emitted = false;
+        while let Some(text) = rx.recv().await {
+            if let Some(stream) = &live {
+                stream.push(&text);
+            }
+            emitted |= !text.is_empty();
+            let _ = updates.send(text);
+        }
+        emitted
     });
     let result = super::runtime::blocking(move || {
         super::litert::generate_measured(

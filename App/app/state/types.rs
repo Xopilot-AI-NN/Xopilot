@@ -25,6 +25,8 @@ pub struct AppState {
     pub draft: Draft,
     pub message_queue: std::collections::VecDeque<i64>,
     pub requests: task_history::Requests,
+    pub live_tokens:
+        std::collections::HashMap<i64, (u64, u64)>,
     pub active_request: Option<i64>,
     pub request_started: Option<std::time::Instant>,
     pub follow_up: Option<(i64, CancellationToken)>,

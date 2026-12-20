@@ -262,6 +262,12 @@ pub fn english(label: &str) -> &str {
         "Оценка с учётом базового системного промпта (без вложений, памяти и сжатия истории)." => {
             "Estimate including the base system prompt (before attachments, memory and history compression)."
         }
+        "Текущий вызов модели" => {
+            "Current model call"
+        }
+        "Оценка входа и поступившего текста без медиатокенов." => {
+            "Estimated input and streamed text excluding media tokens."
+        }
         "Чат и черновик" => "Chat and draft",
         "Оценка текста на входе модели, без медиатокенов." => {
             "Estimated input text, excluding media tokens."

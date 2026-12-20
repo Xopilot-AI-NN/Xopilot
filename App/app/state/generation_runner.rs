@@ -466,6 +466,7 @@ async fn send_one(
             }
         };
         let allow_inline = !agent_settings.enabled && !state.peek().live_active;
+        let meter = usage.clone();
         let task = services::runtime::runtime().spawn(async move {
             let result = services::agent_modes::run_reply(first_config, messages, request_token, tx, context, allow_inline).await;
             let (metrics, totals) = usage.snapshot();
@@ -482,8 +483,16 @@ async fn send_one(
         // Bound Markdown rendering to one update per interval, not one per SSE fragment.
         let mut paint = tokio::time::interval(std::time::Duration::from_millis(32));
         paint.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut sample = tokio::time::interval(std::time::Duration::from_millis(100));
+        sample.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         while text_open || events_open {
             tokio::select! {
+                _ = sample.tick() => {
+                    if let Some(count) = meter.live()
+                        && state.peek().live_tokens.get(&request_id) != Some(&count) {
+                        state.write().live_tokens.insert(request_id, count);
+                    }
+                }
                 _ = paint.tick(), if updates.pending() => updates.flush(state, id, request_id),
                 _ = checkpoint.tick() => {
                     updates.flush(state, id, request_id);
@@ -846,6 +855,7 @@ async fn send_one(
     };
     {
         let mut value = state.write();
+        value.live_tokens.remove(&request_id);
         value.with_run_mut(id, |run| *run.approval = None);
         if value.active == Some(id) {
             value.agent_control = None;

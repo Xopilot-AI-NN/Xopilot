@@ -482,6 +482,9 @@ pub(super) async fn receive_chat_reply(
             metrics::estimate_input(messages, tools),
         )
     });
+    let live = measured.map(|(accumulator, input)| {
+        accumulator.begin(input)
+    });
     let mut request = client.post(url).json(&body);
     drop(body);
     if !config.key.is_empty() {
@@ -516,7 +519,10 @@ pub(super) async fn receive_chat_reply(
         "API вернул HTTP {}. Проверьте модель, адрес и доступ к провайдеру.",
         status.as_u16()
     );
-    let mut usage = Usage::default();
+    let mut usage = Usage {
+        live,
+        ..Default::default()
+    };
     let ChatReply {
         text: answer,
         image,
@@ -625,6 +631,9 @@ pub(super) async fn read_chat_response(
                 &mut gemini,
             )?;
             if let Some(text) = text {
+                if let Some(stream) = &usage.live {
+                    stream.push(&text);
+                }
                 answer.push_str(&text);
                 let _ = updates.send(text);
             }
@@ -656,6 +665,9 @@ pub(super) async fn read_chat_response(
                 &mut inline,
                 &mut gemini,
             )? {
+                if let Some(stream) = &usage.live {
+                    stream.push(&text);
+                }
                 answer.push_str(&text);
                 let _ = updates.send(text);
             }

@@ -147,6 +147,9 @@ impl EventDecoder {
 
 #[derive(Default)]
 pub(super) struct Usage {
+    pub(super) live: Option<
+        crate::services::generation::metrics::LiveTokens,
+    >,
     pub(super) finished: bool,
     pub(super) prompt: Option<u64>,
     pub(super) cached_prompt: Option<u64>,

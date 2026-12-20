@@ -204,6 +204,12 @@ const server = http.createServer(async (request, response) => {
         response.end(JSON.stringify({choices:[{message:{content:'Код проверен.'}}],usage:{prompt_tokens:128,completion_tokens:9},context_length:8192,timings:{predicted_per_second:12.5}}));
         return;
     }
+    if (process.env.XOPILOT_CACHE_UI_ONLY && system.includes('You are the Xopilot agent')) {
+        const content = JSON.stringify({final: agentRequests++ === 0 ? 'Добрый день!' : 'Я Xopilot.'});
+        response.writeHead(200, {'Content-Type':'application/json'});
+        response.end(JSON.stringify({choices:[{message:{content}}],usage:{prompt_tokens:4096,completion_tokens:10,prompt_tokens_details:{cached_tokens:agentRequests===2 ? 3072 : 0}}}));
+        return;
+    }
     if (process.env.XOPILOT_CANVAS_STREAM_ONLY && system.includes('You are the Xopilot agent')) {
         if (agentRequests++ > 0) {
             jsonReply(JSON.stringify({final:'Документ готов'}));
@@ -213,8 +219,10 @@ const server = http.createServer(async (request, response) => {
         const send = content => response.write('data: '+JSON.stringify({choices:[{delta:{content}}]})+'\n\n');
         const markdown = process.env.XOPILOT_MARKDOWN_ARTICLE;
         send(markdown ? '# Видео\nНачало' : '{"tool":"create_canvas","arguments":{"kind":"text","title":"Статья","content":"Начало');
-        await wait(2500);
-        send(markdown ? ' статьи' : ' статьи"}}');
+        await wait(1500);
+        send(' статьи');
+        await wait(1500);
+        if (!markdown) send('"}}');
         response.end('data: [DONE]\n\n');
         return;
     }
@@ -279,6 +287,27 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
 (async () => {
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     await start();
+    if (process.env.XOPILOT_CACHE_UI_ONLY) {
+        await openModelCatalog();
+        await click('Подключить API');
+        await connectApi(`http://127.0.0.1:${server.address().port}/v1`);
+        await selectCatalogModel('interface-test');
+        for (const [question, answer] of [['Привет','Добрый день!'],['Кто ты?','Я Xopilot.']]) {
+            await input('#chat-prompt', question);
+            await click('Отправить сообщение');
+            await until(`return document.body.innerText.includes(${JSON.stringify(answer)}) && !document.querySelector('button[title="Остановить ответ"]');`, 'Нет ответа на '+question);
+        }
+        const calls = requests.filter(r=>r.messages[0].content.includes('You are the Xopilot agent'));
+        assert.equal(calls.length, 2);
+        assert.equal(requests.filter(r=>r.messages[0].content.includes('You coordinate task assessment')).length, 0);
+        const first = calls[0].messages, next = calls[1].messages;
+        assert.ok(JSON.stringify(next.slice(0, first.length))===JSON.stringify(first), 'Изменилось начало истории');
+        assert.equal(next.length, first.length+2);
+        assert.equal(next.at(-1).content,'Кто ты?');
+        await until("return document.querySelector('.chat-metric-detail')?.textContent.includes('75%');", 'Не показана доля кеша API');
+        console.log('Повторное использование префикса, отсутствие дубликатов и счётчик кеша проверены');
+        return;
+    }
     if (process.env.XOPILOT_CANVAS_STREAM_ONLY) {
         await openModelCatalog();
         await click('Подключить API');
@@ -290,6 +319,9 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
         await click('Открыть Canvas');
         const prefix = process.env.XOPILOT_MARKDOWN_ARTICLE ? '# Видео\n' : '';
         await until(`return document.querySelector('.canvas-live pre')?.textContent===${JSON.stringify(prefix+'Начало')};`, 'Не видно черновик');
+        const counter = await evaluate("return document.querySelector('.chat-metric-count').textContent;");
+        assert.match(counter, /≈.*\+ [1-9]/);
+        await until(`return document.querySelector('.chat-metric-count').textContent !== ${JSON.stringify(counter)} && !!document.querySelector('.canvas-live') && !document.querySelector('.chat-approval');`, 'Токены не обновились во время генерации');
         await until("return !!document.querySelector('.chat-approval');", 'Нет подтверждения записи Canvas');
         await click('Разрешить действие');
         await until(`return document.querySelector('#canvas-content')?.value===${JSON.stringify(prefix+'Начало статьи')};`, 'Не открыт сохранённый Canvas');
@@ -303,6 +335,7 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
         await click('Открыть меню');
         await click('Рабочие пространства');
         await click('Новое пространство');
+        await until("return !!document.querySelector('.workspaces-form input[required]');", 'Не открылась форма проекта');
         await input('.workspaces-form input[required]', 'Тест закрепления');
         await click('Создать пространство');
         await until("return !!document.querySelector('.workspaces-detail');", 'Проект не создан');

@@ -186,29 +186,7 @@ pub async fn run(
     let mut unverified_observations = 0;
     let mut requested_canvas_content =
         agent_intent::canvas_content(&logical, &goal);
-    // Короткое уточнение не должно терять цитату из предыдущей просьбы.
-    // Берём только сообщения пользователя из чистой истории, без результатов инструментов.
-    if !article && goal.chars().count() < 100 {
-        let previous = logical
-            .iter()
-            .rev()
-            .filter(|message| message["role"] == "user")
-            .skip(1)
-            .take(4)
-            .filter_map(|message| {
-                message["content"].as_str()
-            })
-            .collect::<Vec<_>>();
-        if !previous.is_empty() {
-            messages.push(json!({
-                "role": "user",
-                "content": format!(
-                    "Текущая просьба: {goal}\nПредыдущие просьбы пользователя (от новой к старой):\n{}\nЕсли это продолжение, используй уже указанные данные и цитаты. Следуй списку доступных инструментов; если действие недоступно, объясни ограничение.",
-                    previous.join("\n")
-                )
-            }));
-        }
-    }
+    // The full user history is already present. Do not duplicate it on short turns.
     for step in 0..context.settings.max_steps.clamp(1, 30) {
         context.control.checkpoint(&token).await?;
         if apply_notes(

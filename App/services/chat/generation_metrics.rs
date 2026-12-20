@@ -141,9 +141,49 @@ impl Totals {
 #[derive(Clone, Default)]
 pub(crate) struct Accumulator(
     Arc<Mutex<(Option<Metrics>, Totals)>>,
+    Arc<Mutex<Option<LiveTokens>>>,
 );
 
+// Each call owns its stream. Late chunks from a parallel specialist cannot
+// overwrite the estimate for a more recently started call.
+#[derive(Clone)]
+pub(crate) struct LiveTokens {
+    input: u64,
+    bytes: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl LiveTokens {
+    pub(crate) fn push(&self, fragment: &str) {
+        self.bytes.fetch_add(
+            fragment.len(),
+            std::sync::atomic::Ordering::Relaxed,
+        );
+    }
+}
+
 impl Accumulator {
+    pub(crate) fn begin(&self, input: u64) -> LiveTokens {
+        let stream = LiveTokens {
+            input,
+            bytes: Default::default(),
+        };
+        *self.1.lock().unwrap_or_else(|e| e.into_inner()) =
+            Some(stream.clone());
+        stream
+    }
+
+    pub(crate) fn live(&self) -> Option<(u64, u64)> {
+        let current = self
+            .1
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let stream = current.as_ref()?;
+        let bytes = stream
+            .bytes
+            .load(std::sync::atomic::Ordering::Relaxed);
+        Some((stream.input, (bytes as u64).div_ceil(4)))
+    }
+
     pub(crate) fn snapshot(
         &self,
     ) -> (Option<Metrics>, Totals) {
@@ -212,6 +252,21 @@ pub(crate) fn estimate_input(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn live_estimate_counts_fragmented_utf8_and_isolates_model_calls()
+     {
+        let usage = Accumulator::default();
+        let a = usage.begin(100);
+        a.push("Я");
+        a.push("Я");
+        assert_eq!(usage.live(), Some((100, 1)));
+        let b = usage.begin(200);
+        a.push("stale");
+        b.push("hello");
+        assert_eq!(usage.live(), Some((200, 2)));
+        assert_eq!(usage.snapshot().1.calls, 0);
+    }
 
     #[test]
     fn estimates_text_but_not_binary_payloads() {

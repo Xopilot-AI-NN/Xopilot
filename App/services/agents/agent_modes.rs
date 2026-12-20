@@ -951,7 +951,7 @@ pub(crate) async fn run_reply(
                     super::agent_intent::canvas_article,
                 )
         })
-        && !skip_local_coordinator(&config, &messages)
+        && !skip_coordinator(&config, &messages)
     {
         let outcome = specialists(
             config.clone(),
@@ -1033,13 +1033,10 @@ pub(crate) async fn run_reply(
     }
 }
 
-fn skip_local_coordinator(
+fn skip_coordinator(
     config: &Configuration,
     messages: &[Value],
 ) -> bool {
-    if !matches!(config, Configuration::Local { .. }) {
-        return false;
-    }
     let Some(last_user) =
         messages.iter().rev().find(|m| m["role"] == "user")
     else {
@@ -1053,6 +1050,28 @@ fn skip_local_coordinator(
         return false;
     }
     let lower = trimmed.to_lowercase();
+    if !matches!(config, Configuration::Local { .. }) {
+        let phrase =
+            lower.trim_end_matches(['!', '.', '?']).trim();
+        return matches!(
+            phrase,
+            "привет"
+                | "здравствуй"
+                | "здравствуйте"
+                | "кто ты"
+                | "спасибо"
+                | "hello"
+                | "hi"
+                | "who are you"
+                | "thanks"
+        ) || (phrase
+            .chars()
+            .any(|c| c.is_ascii_digit())
+            && phrase.chars().all(|c| {
+                c.is_ascii_digit()
+                    || "+-*/=()., %".contains(c)
+            }));
+    }
     const TASK_HINTS: &[&str] = &[
         "файл",
         "проект",
@@ -1108,6 +1127,29 @@ mod tests {
         Depth, MAX_SPECIALISTS, TeamPlan, execution_waves,
         parse_plan, sanitize_plan,
     };
+
+    #[test]
+    fn short_cloud_turns_skip_only_coordination() {
+        let config =
+            super::Configuration::Api(Default::default());
+        for (text, skip) in [
+            ("Привет!", true),
+            ("кто ты", true),
+            ("2+2=", true),
+            ("Проверь проект", false),
+            ("Привет, найди статью", false),
+        ] {
+            assert_eq!(
+                super::skip_coordinator(
+                    &config,
+                    &[
+                        json!({"role":"user","content":text})
+                    ]
+                ),
+                skip
+            );
+        }
+    }
 
     #[test]
     fn memory_import_stays_with_primary_executor() {
