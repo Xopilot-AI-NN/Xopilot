@@ -18,8 +18,8 @@ pub use permissions::{
     ApprovalMode, OperationKind, PermissionDecision,
     RiskLevel,
 };
-pub(crate) use runner::chat_reply;
 pub use runner::{chat, run};
+pub(crate) use runner::{chat_reply, requested_gesture};
 pub use tools::{
     Call, Reply, parse, read_only_tool, tool_title,
 };

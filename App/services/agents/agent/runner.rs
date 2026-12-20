@@ -81,6 +81,133 @@ const GESTURES: &[&str] = &[
     "stretch",
 ];
 
+// Only complete, direct commands get a local reaction. Let the model interpret
+// questions, negations, quotations and instructions with multiple actions.
+pub(crate) fn requested_gesture(
+    text: &str,
+) -> Option<&'static str> {
+    if text.len() > 256 {
+        return None;
+    }
+    let lower = text
+        .trim()
+        .trim_end_matches(['.', '!', '?', '…'])
+        .to_lowercase();
+    let mut words = lower
+        .split_whitespace()
+        .map(|word| word.trim_matches(','))
+        .collect::<Vec<_>>();
+    if matches!(
+        words.first(),
+        Some(&"пожалуйста" | &"please")
+    ) {
+        words.remove(0);
+    }
+    if matches!(
+        words.last(),
+        Some(&"пожалуйста" | &"please")
+    ) {
+        words.pop();
+    }
+    let command = words.join(" ");
+    Some(match command.as_str() {
+        "помаши"
+        | "помахай"
+        | "помаши рукой"
+        | "помахай рукой"
+        | "помаши лапой"
+        | "помаши мне"
+        | "помаши мне рукой"
+        | "wave"
+        | "wave your hand" => "wave",
+        "кивни" | "кивни головой" | "nod" => {
+            "nod"
+        }
+        "покачай головой" | "shake your head" => {
+            "shake"
+        }
+        "поклонись" | "bow" => "bow",
+        "порадуйся"
+        | "подними руки"
+        | "руки вверх"
+        | "cheer" => "cheer",
+        "улыбнись" | "smile" => "smile",
+        "подмигни" | "подмигни мне" | "wink" => {
+            "wink"
+        }
+        "засмейся" | "посмейся" | "laugh" => {
+            "laugh"
+        }
+        "удивись"
+        | "покажи удивление"
+        | "look surprised" => "surprise",
+        "загрусти" | "покажи грусть" | "look sad" => {
+            "sad"
+        }
+        "рассердись" | "покажи злость" | "look angry" => {
+            "angry"
+        }
+        "задумайся"
+        | "покажи как думаешь"
+        | "look thoughtful" => "think",
+        "пожми плечами" | "shrug" => "shrug",
+        "станцуй" | "потанцуй" | "танцуй" | "dance" => {
+            "dance"
+        }
+        "похлопай"
+        | "похлопай в ладоши"
+        | "поаплодируй"
+        | "clap" => "clap",
+        "посмотри налево"
+        | "посмотри влево"
+        | "look left" => "look_left",
+        "посмотри направо"
+        | "посмотри вправо"
+        | "look right" => "look_right",
+        "потянись" | "stretch" => "stretch",
+        _ => return None,
+    })
+}
+
+#[test]
+fn voice_commands_cover_live_gestures_without_matching_discussion()
+ {
+    let commands = [
+        "Пожалуйста, помаши рукой!",
+        "Кивни.",
+        "Покачай головой",
+        "Поклонись",
+        "Подними руки",
+        "Улыбнись",
+        "Подмигни мне",
+        "Посмейся",
+        "Удивись",
+        "Загрусти",
+        "Рассердись",
+        "Задумайся",
+        "Пожми плечами",
+        "Потанцуй, пожалуйста!",
+        "Похлопай в ладоши",
+        "Посмотри налево",
+        "Посмотри направо",
+        "Потянись",
+    ];
+    assert_eq!(
+        commands.map(requested_gesture).map(Option::unwrap),
+        GESTURES
+    );
+    for text in [
+        "не помаши",
+        "помаши не сейчас",
+        "waveform",
+        "«подмигни»",
+        "помаши и станцуй",
+        "как сказать улыбнись?",
+    ] {
+        assert_eq!(requested_gesture(text), None);
+    }
+}
+
 // A single optional prefix in Live responses, never arbitrary code or tool arguments.
 fn live_gesture(raw: &str) -> Option<&'static str> {
     let tail = raw

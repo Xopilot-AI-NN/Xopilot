@@ -390,6 +390,14 @@ async fn send_one(
             services::reply_series::history_for_request(&history, request_id, queue)?
         };
         let request = history.last().context("Сообщение отсутствует в истории")?.content.clone();
+        let direct_gesture = if pinned_config.is_some() && state.peek().live_avatar && state.peek().live_active && state.peek().active == Some(id) {
+            services::agent::requested_gesture(&request)
+        } else {
+            None
+        };
+        if let Some(action) = direct_gesture {
+            services::live::animate(action);
+        }
         let title_history = history.clone();
         cached_title_history = title_history.clone();
         let title_request = request.clone();
@@ -607,7 +615,7 @@ async fn send_one(
                         }
                         Some(services::agent::Event::LiveGesture(action)) => {
                             let app = state.peek();
-                            if app.live_active && app.active == Some(id) && !token.is_cancelled() {
+                            if direct_gesture != Some(action) && app.live_active && app.active == Some(id) && !token.is_cancelled() {
                                 services::live::animate(action);
                             }
                         }

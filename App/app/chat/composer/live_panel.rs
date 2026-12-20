@@ -284,14 +284,6 @@ impl Client for LiveClient {
             return Ok(String::new());
         }
         self.state.write().live_transcript = None;
-        let command = text.to_lowercase();
-        if self.state.peek().live_avatar
-            && ["помаши", "помахай", "wave"]
-                .iter()
-                .any(|key| command.starts_with(key))
-        {
-            services::live::animate("wave");
-        }
         let heard = if *self.duplex.peek() {
             self.start_recording()
         } else {
