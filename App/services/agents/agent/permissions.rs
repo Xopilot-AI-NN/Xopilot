@@ -271,6 +271,12 @@ pub(crate) fn evaluate(
         };
     }
 
+    if !context.settings.enabled
+        && matches!(tool, "create_canvas" | "update_canvas")
+    {
+        return PermissionDecision::Allow;
+    }
+
     match kind {
         OperationKind::ReadLocal => {
             PermissionDecision::Allow

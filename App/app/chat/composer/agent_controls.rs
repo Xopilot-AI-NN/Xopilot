@@ -142,7 +142,7 @@ pub fn build_agent_controls() -> Element {
                         for &(option_label, description, enabled) in &[
                             (
                                 "Обычный чат",
-                                "Общение с моделью без агентов и инструментов",
+                                "Модель сама использует инструменты и редактирует Canvas",
                                 false,
                             ),
                             (

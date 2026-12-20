@@ -473,6 +473,8 @@ For a memory import, extract durable facts from the supplied data and call save_
     let execution_contract = "";
     let mode = if settings.read_only {
         "Research-only mode. Changes and commands are unavailable. Use observations for factual claims about current data."
+    } else if !settings.enabled {
+        "Chat mode. Call the required tool directly without asking permission in prose. Canvas edits are automatic. The app handles required confirmations. Before editing, read_canvas by ID in this turn, then update_canvas. After success, return final unless more work was requested."
     } else {
         match settings.effective_approval_mode() {
             super::ApprovalMode::Manual => {

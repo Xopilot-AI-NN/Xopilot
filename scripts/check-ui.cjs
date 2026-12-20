@@ -322,9 +322,8 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
         const counter = await evaluate("return document.querySelector('.chat-metric-count').textContent;");
         assert.match(counter, /≈.*\+ [1-9]/);
         await until(`return document.querySelector('.chat-metric-count').textContent !== ${JSON.stringify(counter)} && !!document.querySelector('.canvas-live') && !document.querySelector('.chat-approval');`, 'Токены не обновились во время генерации');
-        await until("return !!document.querySelector('.chat-approval');", 'Нет подтверждения записи Canvas');
-        await click('Разрешить действие');
-        await until(`return document.querySelector('#canvas-content')?.value===${JSON.stringify(prefix+'Начало статьи')};`, 'Не открыт сохранённый Canvas');
+        await until(`return document.querySelector('#canvas-content')?.value===${JSON.stringify(prefix+'Начало статьи')} && !document.querySelector('button[title="Остановить ответ"]');`, 'Canvas не сохранился автоматически в чате');
+        assert.equal(requests.filter(r=>r.messages[0].content.includes('дополнительные реплики ИИ в мессенджере')).length, 0);
         await close();
         await click('Открыть Canvas');
         await until(`return document.querySelector('#canvas-content')?.value===${JSON.stringify(prefix+'Начало статьи')};`, 'Документ не открылся повторно');

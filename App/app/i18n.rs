@@ -574,8 +574,8 @@ pub fn english(label: &str) -> &str {
         "Режим работы: Обычный чат" => {
             "Mode: Standard chat"
         }
-        "Общение с моделью без агентов и инструментов" => {
-            "Chat without agents or tools"
+        "Модель сама использует инструменты и редактирует Canvas" => {
+            "The model uses tools and edits Canvas directly"
         }
         "Адаптивный агент" => {
             "Adaptive agent"

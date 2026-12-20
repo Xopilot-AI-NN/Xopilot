@@ -237,6 +237,7 @@ mod research_tests {
             .await?["content"],
             "agent"
         );
+        context.settings.enabled = true;
         context.settings.approval_mode = ApprovalMode::Safe;
         let edit = Call {
             tool: "update_canvas".into(),
@@ -741,6 +742,29 @@ mod research_tests {
             ),
             PermissionDecision::Confirm { .. }
         ));
+
+        ctx.settings.enabled = false;
+        for tool in ["create_canvas", "update_canvas"] {
+            assert_eq!(
+                permissions::evaluate(
+                    tool,
+                    &json!({}),
+                    &ctx
+                ),
+                PermissionDecision::Allow
+            );
+        }
+        for tool in ["write_project_file", "save_memory"] {
+            assert!(matches!(
+                permissions::evaluate(
+                    tool,
+                    &json!({}),
+                    &ctx
+                ),
+                PermissionDecision::Confirm { .. }
+            ));
+        }
+        ctx.settings.enabled = true;
 
         // Specialist in Manual mode cannot bypass confirmation for project/web reads.
         ctx.settings.read_only = true;
