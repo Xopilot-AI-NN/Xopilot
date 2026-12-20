@@ -327,7 +327,10 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
         await close();
         await click('Открыть Canvas');
         await until(`return document.querySelector('#canvas-content')?.value===${JSON.stringify(prefix+'Начало статьи')};`, 'Документ не открылся повторно');
-        console.log('Поток Canvas и повторное открытие проверены');
+        await until("return !!document.querySelector('.dialog-canvas[role=complementary]');", 'Canvas не закреплён');
+        await openModelCatalog();
+        await until("return !!document.querySelector('.dialog-models');", 'Каталог недоступен при закреплённом Canvas');
+        console.log('Поток Canvas, повторное открытие и выбор модели проверены');
         return;
     }
     if (process.env.XOPILOT_PINS_UI_ONLY) {

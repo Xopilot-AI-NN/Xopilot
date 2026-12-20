@@ -33,9 +33,17 @@ pub(super) fn build_model_picker() -> Element {
     let mut saving = use_signal(|| false);
     let mut confirmation =
         use_signal(|| None::<(String, String)>);
-    let screen = use_memo(move || state.read().screen);
+    let chat_visible = use_memo(move || {
+        let app = state.read();
+        app.screen == Screen::Chat
+            || (app.panel_docked
+                && matches!(
+                    app.screen,
+                    Screen::Canvas | Screen::Workspaces
+                ))
+    });
     use_effect(move || {
-        if screen() != Screen::Chat {
+        if !chat_visible() {
             open.set(false);
             confirmation.set(None);
         }
@@ -118,7 +126,7 @@ pub(super) fn build_model_picker() -> Element {
             }
             icons::build_icon { name: if *open.read() { "expand_less" } else { "expand_more" } }
         }
-        if *open.read() && screen() == Screen::Chat {
+        if *open.read() && chat_visible() {
             if let Some((id, url)) = confirmation.read().clone() {
                 build_popover {
                     id: TRUST_MENU, anchor: TRIGGER, role: "dialog", label: tr("Доверие к локальному HTTP"),
