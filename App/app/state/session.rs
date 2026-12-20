@@ -199,6 +199,7 @@ pub async fn initialize(mut state: Signal<AppState>) {
             value.settings_section =
                 session.settings_section;
             value.sidebar = session.sidebar;
+            value.panel_docked = session.panel_docked;
             value.dialog_history = session.history;
             value.session_scrolls = session.scrolls;
             value.chat_scroll = session.chat_scroll;

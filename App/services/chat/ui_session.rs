@@ -45,6 +45,7 @@ pub struct Session {
     pub screen: Screen,
     pub settings_section: Option<usize>,
     pub sidebar: bool,
+    pub panel_docked: bool,
     pub workspace_view: bool,
     pub history: Vec<Screen>,
     #[serde(serialize_with = "serialize_scrolls")]

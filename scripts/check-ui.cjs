@@ -313,6 +313,11 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
         await until("return !!document.querySelector('.drawer-project [aria-pressed=true]');", 'Проект не закреплён');
         await click('Тест закрепления');
         await until("return document.querySelector('.workspaces-detail h2')?.textContent==='Тест закрепления';", 'Не открыт проект');
+        await click("Закрепить справа от чата");
+        await wait(400);
+        await stop();
+        await start();
+        await until("return !!document.querySelector('.dialog-dock[data-docked=true]');", "После перезапуска панель открепилась");
         await close();
         await click('Открыть меню');
         await click('Чаты');
