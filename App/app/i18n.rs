@@ -766,7 +766,10 @@ pub fn english(label: &str) -> &str {
             "Retry request"
         }
         "Повторить" => "Retry",
-        "Ход работы" => "Activity",
+        "Размышляю" => "Thinking",
+        "Анализирую запрос" => {
+            "Analyzing request"
+        }
         "Продолжить" => "Resume",
         "Пауза" => "Pause",
         "Готово" => "Done",

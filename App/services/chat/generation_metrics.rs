@@ -230,6 +230,7 @@ mod tests {
     fn resident_count_is_not_charged_as_prompt_tokens() {
         let mut totals = Totals::default();
         totals.accumulate(&Metrics {
+            cached_input: None,
             context: ContextTokens::Resident {
                 used: 165,
                 estimated_input: 130,
@@ -274,6 +275,7 @@ mod tests {
     async fn includes_child_tasks_but_keeps_requests_separate()
      {
         let make = |count| Metrics {
+            cached_input: None,
             context: ContextTokens::Input(count),
             limit: None,
             rate: None,
@@ -315,6 +317,7 @@ mod tests {
                     output: u64,
                     exact: bool| {
             Metrics {
+                cached_input: None,
                 context: if exact {
                     ContextTokens::Input(input)
                 } else {
@@ -354,6 +357,7 @@ mod tests {
     fn totals_keep_exact_only_when_every_contribution_is_exact()
      {
         let make = |exact: bool| Metrics {
+            cached_input: None,
             context: if exact {
                 ContextTokens::Input(7)
             } else {

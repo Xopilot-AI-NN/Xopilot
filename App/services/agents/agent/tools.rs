@@ -438,13 +438,16 @@ pub(super) fn instructions(
             .filter(|(name, _, _)| {
                 !matches!(*name, "tool" | "discover_tools")
             })
-            .map(|(name, args, _)| {
-                format!("- {name} {args}")
+            .map(|(name, args, description)| {
+                format!("- {name} {args} — {description}")
             })
             .collect();
     tool_lines.push(
         "- tool {\"query\":\"optional keyword\"} (alias: discover_tools): get full descriptions for tools if unsure.".to_owned(),
     );
+    if !settings.read_only {
+        tool_lines.push(r##"For a new Canvas article, write the complete Markdown in one call, e.g. {"tool":"create_canvas","arguments":{"title":"Rust","kind":"text","content":"# Rust\n\nТекст статьи"}}. Use the actual requested content. Wait for ok:true and the document id. On argument errors correct the identified field before retrying. Never repeat a successful creation."##.into());
+    }
     let tools = tool_lines.join("\n");
     #[cfg(target_os = "linux")]
     let execution_contract = if !workspace.folder.is_empty()

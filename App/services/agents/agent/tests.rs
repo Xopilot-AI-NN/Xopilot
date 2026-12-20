@@ -306,6 +306,7 @@ mod research_tests {
                     ..Default::default()
                 },
                 settings: Settings {
+                    enabled: true,
                     read_only,
                     approval_mode: crate::services::agent::ApprovalMode::Autonomous,
                     ..Default::default()

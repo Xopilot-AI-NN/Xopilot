@@ -2,7 +2,8 @@
     --work-indent: 24px;
     --work-radius: 12px;
     min-inline-size: 0;
-    inline-size: min(100%, 42rem);
+    inline-size: 100%;
+    margin-inline: auto;
     color: var(--text);
     font-size: 13px;
 }

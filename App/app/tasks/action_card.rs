@@ -200,6 +200,16 @@ pub fn build_action_cards(
             Some(("approval", "Подтверждение"))
         } else if !value.streaming.is_empty() {
             Some(("running", "Пишет ответ"))
+        } else if let Some(step) =
+            timeline.iter().rev().find(|step| {
+                step.state == "running"
+                    && !compact_step(step)
+            })
+        {
+            Some((
+                "running",
+                task_history::title(&step.tool),
+            ))
         } else if summary_streaming {
             Some(("running", "Думает…"))
         } else {
@@ -238,7 +248,7 @@ pub fn build_action_cards(
                         icons::build_icon { name: "psychology_outlined" }
                     }
                     span { class: "work-log-heading",
-                        strong { {tr("Ход работы")} }
+                        strong { {tr("Размышляю")} }
                         if !overview.is_empty() {
                             span { class: "work-log-meta-pill", "{overview}" }
                         }
@@ -293,8 +303,8 @@ pub fn build_action_cards(
                                                 details { class: "work-services work-disclosure",
                                                     summary { class: "work-entry-header",
                                                         span { class: "work-service-title",
-                                                            if group.len() == 1 { {tr("Запрос к модели")} }
-                                                            else { {tr("Запросы к модели")} " · {group.len()}" }
+                                                            if group.len() == 1 { {tr(action.arguments["label"].as_str().unwrap_or("Анализирую запрос"))} }
+                                                            else { {tr("Анализирую запрос")} " · {group.len()}" }
                                                         }
                                                         span { class: "work-caret", icons::build_icon { name: "expand_more" } }
                                                     }

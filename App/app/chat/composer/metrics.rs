@@ -775,6 +775,7 @@ mod tests {
         elapsed: Option<Duration>,
     ) -> Metrics {
         Metrics {
+            cached_input: None,
             context,
             limit: None,
             rate: None,
@@ -877,6 +878,7 @@ mod tests {
             session.add(
                 "models/gemma.gguf",
                 Totals {
+                    cached_input: 0,
                     input,
                     output,
                     calls,

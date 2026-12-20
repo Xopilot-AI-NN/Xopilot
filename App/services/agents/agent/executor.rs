@@ -552,16 +552,19 @@ pub(super) async fn execute(
                 .unwrap_or_else(|| {
                     content
                         .lines()
-                        .next()
+                        .map(str::trim)
+                        .find(|line| !line.is_empty())
                         .unwrap_or("Новый Canvas")
                         .chars()
                         .take(50)
                         .collect()
                 });
-            let kind = arguments["kind"]
-                .as_str()
-                .unwrap_or("text")
-                .to_owned();
+            let kind = match arguments["kind"].as_str().unwrap_or("text").trim().to_ascii_lowercase().as_str() {
+                "text" | "markdown" | "md" | "document" => "text",
+                "code" => "code",
+                "web" | "html" => "web",
+                _ => anyhow::bail!("create_canvas: kind = text, code или web"),
+            }.to_owned();
             let document = canvases::save_document(
                 &context.store,
                 canvases::Document {

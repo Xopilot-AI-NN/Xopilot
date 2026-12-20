@@ -373,7 +373,7 @@ mod tests {
             Settings,
             events::Event,
             executor::execute,
-            tools::{available_tools, read_only_tool},
+            tools::{instructions, read_only_tool},
         },
         db::Store,
         workspaces::Workspace,
@@ -531,10 +531,11 @@ mod tests {
                 };
                 for research in [true, false] {
                     let settings = Settings {
+                        enabled: true,
                         read_only: research,
                         ..Default::default()
                     };
-                    let tools = available_tools(
+                    let tools = instructions(
                         &workspace, &settings, false,
                     );
                     assert_eq!(

@@ -457,47 +457,58 @@ fn parse_gemma_function_call(text: &str) -> Result<Reply> {
 
 /// Нормализует OpenAI-совместимые форматы вызова ({name, arguments}, {function:{name,arguments}}).
 fn parse_call_value(mut value: Value) -> Result<Call> {
-    if value.get("tool").is_none()
-        && value.get("tool_name").is_none()
-    {
-        if let Some(function) =
-            value.get("function").cloned()
-        {
-            let name = function["name"]
-                .as_str()
-                .context(
-                    "function.name должен быть строкой",
-                )?
-                .to_owned();
-            let args = match &function["arguments"] {
-                Value::String(s) => serde_json::from_str::<
-                    Value,
-                >(s)
-                .unwrap_or_else(|_| serde_json::json!({})),
-                Value::Null => serde_json::json!({}),
-                other => other.clone(),
-            };
-            return Ok(Call {
-                tool: name,
-                arguments: args,
-            });
-        }
-        if let Some(name) = value
-            .get("name")
-            .and_then(Value::as_str)
-            .map(str::to_owned)
-            && let Some(obj) = value.as_object_mut()
-        {
-            obj.insert("tool".into(), Value::String(name));
-            if let Some(Value::String(s)) =
-                obj.get("arguments").cloned()
-                && let Ok(parsed) =
-                    serde_json::from_str::<Value>(&s)
-            {
-                obj.insert("arguments".into(), parsed);
-            }
-        }
+    let selectors =
+        ["function", "name", "tool", "tool_name"];
+    ensure!(
+        selectors
+            .iter()
+            .filter(|key| value.get(**key).is_some())
+            .count()
+            == 1
+            && value.get("final").is_none()
+            && value.get("actions").is_none(),
+        "Укажите одно действие"
+    );
+    if let Some(function) = value.get("function") {
+        ensure!(
+            value.get("arguments").is_none()
+                && function["name"].is_string(),
+            "Некорректный вызов function"
+        );
+        value = function.clone();
     }
+    let obj = value
+        .as_object_mut()
+        .context("Ожидается объект вызова")?;
+    if let Some(name) = obj.remove("name") {
+        ensure!(
+            !obj.contains_key("tool"),
+            "Неоднозначное имя инструмента"
+        );
+        obj.insert("tool".into(), name);
+    }
+    if obj.get("type").and_then(Value::as_str)
+        == Some("tool_use")
+    {
+        ensure!(
+            !obj.contains_key("arguments"),
+            "Укажите только input для tool_use"
+        );
+        let input =
+            obj.remove("input").context("Нужен input")?;
+        obj.insert("arguments".into(), input);
+    }
+    let args = obj
+        .entry("arguments")
+        .or_insert_with(|| serde_json::json!({}));
+    if let Value::String(raw) = args {
+        *args = serde_json::from_str(raw)
+            .context("Нужен корректный JSON в arguments")?;
+    }
+    ensure!(
+        args.is_object(),
+        "arguments должен быть объектом"
+    );
     Ok(serde_json::from_value::<Call>(value)?)
 }
 
@@ -548,6 +559,8 @@ pub fn parse(text: &str) -> Result<Reply> {
         ensure!(
             values[0].get("tool").is_none()
                 && values[0].get("tool_name").is_none()
+                && values[0].get("name").is_none()
+                && values[0].get("function").is_none()
                 && values[0].get("actions").is_none(),
             "Нельзя смешивать ответ с действием"
         );
@@ -565,6 +578,12 @@ pub fn parse(text: &str) -> Result<Reply> {
             "Нельзя смешивать final с действиями"
         );
         if let Some(actions) = value.get("actions") {
+            ensure!(
+                value
+                    .as_object()
+                    .is_some_and(|o| o.len() == 1),
+                "Не смешивайте actions с другими полями"
+            );
             let packet: Vec<Value> =
                 serde_json::from_value(actions.clone())?;
             ensure!(
@@ -586,6 +605,20 @@ pub fn parse(text: &str) -> Result<Reply> {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn canvas_tool_use_and_invalid_arguments() {
+        assert!(
+            matches!(super::parse(r#"{"type":"tool_use","name":"create_canvas","input":{"content":"Статья"}}"#).unwrap(),super::Reply::Calls(c) if c[0].arguments["content"]=="Статья")
+        );
+        for raw in [
+            r#"{"function":{"name":"create_canvas","arguments":"{"}}"#,
+            r#"{"tool":"create_canvas","arguments":[]}"#,
+            r#"{"actions":[{"tool":"read_canvas"}],"tool":"create_canvas"}"#,
+        ] {
+            assert!(super::parse(raw).is_err());
+        }
+    }
+
     /// Gemma использует tool_name: вызов остаётся тем же Call и проходит обычные разрешения.
     #[test]
     fn native_tool_name_is_normalized_without_ambiguous_commands()
