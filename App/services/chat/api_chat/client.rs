@@ -485,6 +485,16 @@ pub(super) async fn receive_chat_reply(
     let live = measured.map(|(accumulator, input)| {
         accumulator.begin(input)
     });
+    let audio_input =
+        body["messages"].as_array().is_some_and(|items| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    item["content"].as_array()
+                })
+                .flatten()
+                .any(|part| part["type"] == "input_audio")
+        });
     let mut request = client.post(url).json(&body);
     drop(body);
     if !config.key.is_empty() {
@@ -501,6 +511,20 @@ pub(super) async fn receive_chat_reply(
     )
     .await?;
     let status = response.status();
+    if audio_input
+        && matches!(status.as_u16(), 400 | 415 | 422)
+    {
+        bail!(
+            "API вернул HTTP {}. Проверьте, принимает ли модель аудио (input_audio, WAV). Модель для звонков и диктовки можно сменить в «Персонализация» → «Модель Live».",
+            status.as_u16()
+        );
+    }
+    if matches!(status.as_u16(), 401 | 403) {
+        bail!(
+            "API вернул HTTP {}. Проверьте ключ и права доступа к модели.",
+            status.as_u16()
+        );
+    }
     if google
         && status
             == reqwest::StatusCode::SERVICE_UNAVAILABLE
@@ -649,6 +673,7 @@ pub(super) async fn read_chat_response(
     if is_json {
         let value: Value =
             serde_json::from_slice(&json_body)?;
+        super::messages::check_provider_error(&value)?;
         usage.update(&value);
         let message = &value["choices"][0]["message"];
         inline.capture(message)?;

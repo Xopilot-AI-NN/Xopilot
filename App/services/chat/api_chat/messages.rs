@@ -343,6 +343,53 @@ pub(super) fn decode_line(
     )
 }
 
+/// Some compatible servers include a nullable error field in successful chunks.
+/// Do not echo a provider payload: it can include credentials or the input audio.
+pub(super) fn check_provider_error(
+    value: &Value,
+) -> Result<()> {
+    let error = &value["error"];
+    if error.is_null() {
+        return Ok(());
+    }
+    let code = error["code"].as_str().unwrap_or_default();
+    let detail = error["message"]
+        .as_str()
+        .or_else(|| error.as_str())
+        .unwrap_or_default();
+    let hint = [
+        code,
+        error["param"].as_str().unwrap_or_default(),
+        detail,
+    ]
+    .map(|s| &s[..s.floor_char_boundary(s.len().min(1024))])
+    .join(" ")
+    .to_ascii_lowercase();
+    let reason = match code {
+        "invalid_api_key" | "authentication_error" => {
+            "проверьте ключ и доступ к провайдеру"
+        }
+        "model_not_found" => {
+            "модель недоступна. Проверьте её название и права доступа"
+        }
+        "rate_limit_exceeded" | "insufficient_quota" => {
+            "превышен лимит провайдера"
+        }
+        "context_length_exceeded" => {
+            "превышен размер контекста модели"
+        }
+        _ if hint.contains("input_audio")
+            || (hint.contains("audio")
+                && (hint.contains("support")
+                    || hint.contains("modality"))) =>
+        {
+            "проверьте поддержку аудио (input_audio, WAV) выбранной моделью. Для звонков и диктовки выберите «Модель Live» в персонализации"
+        }
+        _ => "запрос отклонён провайдером",
+    };
+    bail!("Ошибка API: {reason}")
+}
+
 /// Разбирает SSE-событие, отличая текст, завершение и ошибку провайдера.
 pub(super) fn decode_event(
     line: &str,
@@ -363,15 +410,7 @@ pub(super) fn decode_event(
     }
     let value: Value = serde_json::from_str(data)
         .context("API вернул неверное событие")?;
-    if let Some(error) = value.get("error") {
-        bail!(
-            "Ошибка API: {}",
-            error
-                .get("message")
-                .and_then(Value::as_str)
-                .unwrap_or("запрос отклонён")
-        );
-    }
+    check_provider_error(&value)?;
     usage.update(&value);
     let delta = &value["choices"][0]["delta"];
     inline.capture(delta)?;

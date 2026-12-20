@@ -969,6 +969,39 @@ fn retry_is_scoped_to_google_and_respects_retry_after() {
 }
 
 #[test]
+fn nullable_provider_error_preserves_text_and_rejects_real_errors()
+-> Result<()> {
+    let mut usage = Usage::default();
+    let (text, done) = decode_line(
+        r#"data: {"error":null,"choices":[{"delta":{"content":"Готово"}}]}"#,
+        &mut usage,
+    )?;
+    assert_eq!(text.as_deref(), Some("Готово"));
+    assert!(!done);
+    for error in [
+        json!("input_audio not supported SECRET"),
+        json!({"message":"SECRET","param":"messages.1.input_audio"}),
+    ] {
+        let event =
+            format!("data: {}", json!({"error":error}));
+        let msg = decode_line(&event, &mut usage)
+            .unwrap_err()
+            .to_string();
+        assert!(msg.contains("Модель Live"));
+        assert!(!msg.contains("SECRET"));
+    }
+    assert!(
+        messages::check_provider_error(
+            &json!({"error":{"code":"invalid_api_key"}})
+        )
+        .unwrap_err()
+        .to_string()
+        .contains("ключ")
+    );
+    Ok(())
+}
+
+#[test]
 fn final_stream_event_can_carry_usage_without_choices()
 -> Result<()> {
     let mut usage = Usage::default();
