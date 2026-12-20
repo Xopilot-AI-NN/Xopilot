@@ -259,6 +259,9 @@ pub fn english(label: &str) -> &str {
             "Last API response"
         }
         "Настройка LiteRT" => "LiteRT settings",
+        "Вход включает служебные инструкции и результаты инструментов. В заголовке после ответа показана оценка чата и черновика." => {
+            "Input includes system instructions and tool results. After a reply the header estimates the chat and draft."
+        }
         "Оценка с учётом базового системного промпта (без вложений, памяти и сжатия истории)." => {
             "Estimate including the base system prompt (before attachments, memory and history compression)."
         }

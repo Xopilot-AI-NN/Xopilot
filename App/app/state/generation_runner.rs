@@ -883,6 +883,9 @@ async fn send_one(
             });
         }
     }
+    // Optional replies lack tool receipts and can contradict the result.
+    let conversation_only =
+        actions.iter().all(Action::is_service_step);
     let journal_store = store.clone();
     let journal = services::runtime::blocking(move || {
         task_history::save(
@@ -895,6 +898,7 @@ async fn send_one(
     let mut follow_totals =
         services::generation::metrics::Totals::default();
     if let Some(config) = follow_config
+        && conversation_only
         && journal.is_ok()
         && !token.is_cancelled()
         && state.peek().is_chat_queue_empty(id)

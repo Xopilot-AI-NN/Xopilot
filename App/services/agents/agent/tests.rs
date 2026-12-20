@@ -173,6 +173,17 @@ mod research_tests {
                 ..Default::default()
             },
         )?;
+        let items = execute(
+            &list,
+            &context,
+            &token,
+            &mut revisions,
+        )
+        .await?;
+        assert_eq!(
+            items,
+            json!([{"id":doc.id,"title":"Note","kind":"text"}])
+        );
         let update = Call {
             tool: "update_canvas".into(),
             arguments: json!({"id":doc.id,"content":"agent"}),

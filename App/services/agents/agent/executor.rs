@@ -94,7 +94,7 @@ fn visible_canvas(
 }
 
 // NUL cannot occur in a project path. Keep file and Canvas reads separate.
-fn canvas_key(id: &str) -> String {
+pub(super) fn canvas_key(id: &str) -> String {
     format!("\0canvas:{id}")
 }
 
@@ -507,6 +507,7 @@ pub(super) async fn execute(
             canvases::list_documents(&context.store)?
                 .into_iter()
                 .filter(|d| visible_canvas(context, d))
+                .map(|d| json!({"id":d.id,"title":d.title,"kind":d.kind}))
                 .collect::<Vec<_>>()
         )),
         "read_canvas" | "update_canvas" => {

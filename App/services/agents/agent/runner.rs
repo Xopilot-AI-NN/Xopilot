@@ -418,12 +418,29 @@ pub async fn run(
                     continue;
                 }
                 if !context.settings.read_only {
+                    // Canvas snapshots become stale between turns. Keep the chat
+                    // history, without replaying older copies of the document.
+                    let history =
+                        if receipts.iter().any(|r| {
+                            matches!(
+                                r["tool"].as_str(),
+                                Some(
+                                    "read_canvas"
+                                        | "update_canvas"
+                                        | "create_canvas"
+                                )
+                            )
+                        }) {
+                            &logical
+                        } else {
+                            &messages
+                        };
                     agent_session::remember(
                         &context.store,
                         context.chat,
                         &config,
                         &logical,
-                        &messages,
+                        history,
                         &answer,
                         &raw_answer,
                     );
@@ -431,8 +448,25 @@ pub async fn run(
                 let _ = updates.send(answer.clone());
                 return Ok(answer);
             }
-            Ok(Reply::Calls(calls)) => {
-                messages.push(json!({"role":"assistant","content":answer}));
+            Ok(Reply::Calls(mut calls)) => {
+                // A proposed edit without a snapshot cannot be applied. Read through
+                // the normal permission path and let the model regenerate the edit.
+                let recorded = if let [call] =
+                    calls.as_mut_slice()
+                    && call.tool == "update_canvas"
+                    && !context.settings.read_only
+                    && let Some(id) =
+                        call.arguments["id"].as_str()
+                    && !revisions.contains_key(
+                        &super::executor::canvas_key(id),
+                    ) {
+                    call.tool = "read_canvas".into();
+                    call.arguments = json!({"id":id});
+                    json!({"tool":call.tool,"arguments":call.arguments}).to_string()
+                } else {
+                    answer
+                };
+                messages.push(json!({"role":"assistant","content":recorded}));
                 let mut stuck = false;
                 format_errors = 0;
                 for mut call in calls {

@@ -415,7 +415,10 @@ pub(in crate::app::chat) fn ChatMetrics() -> Element {
                 input.saturating_add(output),
             )
         })
-        .or_else(|| last.map(|item| item.metrics.context));
+        .or_else(|| {
+            last.filter(|item| item.local)
+                .map(|item| item.metrics.context)
+        });
     let draft_tokens = estimate_text(&app.draft.text);
     let has_draft_extras =
         !app.draft.text.trim().is_empty()
@@ -655,6 +658,9 @@ pub(in crate::app::chat) fn ChatMetrics() -> Element {
                     strong { {tr("Последний запрос")} }
                     if let Some(last) = last {
                         p { {tr("Время запроса")} ": {seconds_value(last.elapsed.as_secs_f64())}" }
+                        if !last.local {
+                            p { class: "chat-metric-note", {tr("Вход включает служебные инструкции и результаты инструментов. В заголовке после ответа показана оценка чата и черновика.")} }
+                        }
                         {paragraph_rows(request_row_texts(last.metrics, last.totals))}
                         if last.totals.calls > 1 { p { class: "chat-metric-note", {tr("Токены суммируются по всем вызовам, включая подготовку дополнительных реплик.")} } }
                     } else {
