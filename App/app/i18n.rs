@@ -363,6 +363,15 @@ pub fn english(label: &str) -> &str {
         }
         "Настройки" => "Settings",
         "Аккаунт" => "Account",
+        "Закрепить" => "Pin",
+        "Открепить" => "Unpin",
+        "Все проекты" => "All projects",
+        "Поиск пространств" => {
+            "Search workspaces"
+        }
+        "Новое пространство" => {
+            "New workspace"
+        }
         "Ваши чаты" => "Your chats",
         "Все чаты" => "All chats",
         "Найти чат" => "Find a chat",

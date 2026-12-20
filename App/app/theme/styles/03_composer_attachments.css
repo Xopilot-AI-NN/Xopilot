@@ -1019,3 +1019,25 @@
     object-fit: cover;
     display: block;
 }
+
+.drawer-tabs, .drawer-project {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    align-items: center;
+    gap: 4px;
+}
+.drawer-tabs { padding: 4px; background: var(--surface); border-radius: 12px; }
+.drawer-tabs button {
+    border: 0;
+    border-radius: 9px;
+    background: transparent;
+    color: var(--muted);
+    padding: 10px 8px;
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+}
+.drawer-tabs button[aria-pressed=true] { background: var(--selection); color: var(--text); }
+.drawer-project { grid-template-columns: minmax(0,1fr) auto; }
+.drawer-project .drawer-item { overflow-wrap: anywhere; text-align: start; }
+.drawer-project .plain-icon { font-size: 19px; color: var(--accent); }

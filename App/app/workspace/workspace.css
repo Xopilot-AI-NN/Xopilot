@@ -507,3 +507,31 @@
 @media (pointer: coarse) {
     .workbench-panels button { min-height: 44px; }
 }
+
+.workspaces-ui .workspaces-sections {
+    display: grid;
+    grid-template-columns: repeat(auto-fit,minmax(min(175px,100%),1fr));
+    align-items: stretch;
+    gap: 4px;
+    padding: 6px;
+    background: var(--raised);
+    border-radius: 14px;
+}
+.workspaces-sections .button {
+    border: 1px solid transparent;
+    border-radius: 9px;
+    justify-content: flex-start;
+    white-space: normal;
+    text-align: start;
+    padding: 9px 10px;
+    font-size: 13px;
+    background: transparent;
+    color: var(--muted);
+}
+.workspaces-sections .button:hover { background: var(--selection); }
+.workspaces-ui .workspaces-form { gap: 16px; padding: clamp(14px, 2vw, 24px); }
+.workspaces-ui .workspaces-form :is(input,textarea) { background: var(--surface); }
+.workspaces-ui .workspaces-form textarea { min-height: 136px; line-height: 1.55; }
+.workspaces-ui .workspaces-form .row { justify-content: flex-end; flex-wrap: wrap; }
+.workspaces-ui .workspaces-actions .button { border-radius: 9px; padding: 7px 12px; }
+.workspaces-ui .workspaces-detail h2, .workspaces-ui .workspaces-form h2 { font-size: 1.35rem; }
