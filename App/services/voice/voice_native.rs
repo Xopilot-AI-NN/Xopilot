@@ -217,6 +217,11 @@ pub(super) fn record(
         samples.len() >= rate as usize * 15 / 100,
         "Запись слишком короткая"
     );
+    // A quiet interval while the other side is speaking isn't an ASR failure.
+    // Let record_live renew its bounded capture without submitting silence.
+    if progress.is_some() && !gate.heard {
+        return Ok(Vec::new());
+    }
     let bytes =
         super::media_codecs::wav(&samples[start..], rate);
     super::media::validate_wav(&bytes)?;
