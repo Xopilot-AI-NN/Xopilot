@@ -22,6 +22,14 @@ pub fn build_dialog(
 ) -> Element {
     let mut state = use_context::<Signal<AppState>>();
     let docked = dockable && state.read().panel_docked;
+    let covered = docked
+        && !matches!(
+            state.read().screen,
+            state::Screen::Workspaces
+                | state::Screen::Canvas
+        );
+    let heading =
+        if docked { "dock-title" } else { "dialog-title" };
     let dock_label = if docked {
         tr("Открепить в отдельное окно")
     } else {
@@ -39,6 +47,7 @@ pub fn build_dialog(
     rsx! {
         div {
             class: "modal-backdrop",
+            inert: covered.then_some(""),
             "data-docked": docked.then_some("true"),
             onclick: move |_| {
                 if !docked {
@@ -52,7 +61,7 @@ pub fn build_dialog(
                 ),
                 role: if docked { "complementary" } else { "dialog" },
                 "aria-modal": (!docked).to_string(),
-                "aria-labelledby": "dialog-title",
+                "aria-labelledby": heading,
                 tabindex: -1,
                 onclick: move |event| event.stop_propagation(),
                 onkeydown: move |event| {
@@ -84,7 +93,7 @@ pub fn build_dialog(
                                 }
                             }
                             h1 {
-                                id: "dialog-title",
+                                id: heading,
                                 {tr(&title)}
                             }
                         }

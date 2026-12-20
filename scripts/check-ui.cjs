@@ -342,6 +342,11 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
         await click('Открыть Canvas');
         await until(`return document.querySelector('#canvas-content')?.value===${JSON.stringify(prefix+'Начало статьи')};`, 'Документ не открылся повторно');
         await until("return !!document.querySelector('.dialog-canvas[role=complementary]');", 'Canvas не закреплён');
+        await evaluate("document.querySelector('#canvas-content').dataset.testMounted='yes';return true;");
+        await click('Настройки');
+        await until("return !!document.querySelector('.settings-dialog') && !!document.querySelector('[inert] #canvas-content[data-test-mounted=yes]');", 'Настройки размонтировали закреплённый Canvas');
+        await close();
+        await until("return !!document.querySelector('#canvas-content[data-test-mounted=yes]') && !document.querySelector('[inert] #canvas-content');", 'Потерян редактор Canvas');
         await input('#chat-prompt', 'Добавь титры');
         await click('Отправить сообщение');
         await until("return document.body.innerText.includes('Титры добавлены') && document.querySelector('#canvas-content')?.value==='Начало статьи — Титры';", 'Не применена правка после чтения');
