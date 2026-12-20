@@ -151,6 +151,11 @@ pub fn live_models(
         }
     }
     for m in api_chat::saved_models(store)? {
+        if api_chat::image_generation::is_image_model(
+            &m.model,
+        ) {
+            continue;
+        }
         choices.push((
             format!("api:{}", m.id),
             format!("API · {} · {}", m.model, m.url),

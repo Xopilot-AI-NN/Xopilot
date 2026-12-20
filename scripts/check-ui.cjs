@@ -387,6 +387,16 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
             await until("return document.querySelector('#live-model-choice')?.textContent.includes('beta-model-id') && document.body.innerText.includes('alpha-model-id');",'Выбор моделей Live и чата не сохранён');
             if (!pass) { await close(); await wait(600); await stop(); await start(); }
         }
+        await close();
+        await click('Live — голосовой разговор');
+        await until("return document.querySelector('#call-model-choice')?.textContent.includes('beta-model-id');",'В звонке отображается другая модель');
+        await click('Модель Live');
+        await click('Как в чате');
+        await until("return document.querySelector('#call-model-choice')?.textContent.includes('alpha-model-id');",'Live не вернулся к модели чата');
+        await click('Закрыть панель Live');
+        await click('Настройки');
+        await click('Персонализация');
+        await until("return document.querySelector('#live-model-choice')?.textContent.includes('Как в чате');",'В настройках не виден выбор из панели звонка');
         return;
     }
     if (process.env.XOPILOT_CACHE_UI_ONLY) {

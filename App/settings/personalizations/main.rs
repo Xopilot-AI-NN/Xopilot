@@ -27,10 +27,6 @@ pub fn build_personalizations(
     let mut auto_chat_title = use_signal(|| true);
     let mut status = use_signal(String::new);
     let mut loaded = use_signal(|| false);
-    let mut live_choice = use_signal(|| "chat".to_owned());
-    let mut live_options =
-        use_signal(Vec::<(String, String)>::new);
-    let mut saving_live = use_signal(|| false);
     let mut backend = use_signal(|| "auto".to_string());
     crate::app::shared::unsaved::use_unsaved_when(
         move || {
@@ -61,18 +57,6 @@ pub fn build_personalizations(
                     .unwrap_or_else(|| "auto".into()))
             })?;
             backend.set(selected_backend);
-            if !memory_only {
-                let db=store.clone();
-                let (choice,mut choices)=services::runtime::blocking(move || {
-                    Ok((services::generation::live_choice(&db)?,services::generation::live_models(&db)?))
-                }).await?;
-                choices.insert(0,("chat".into(),tr("Как в чате").into()));
-                if !choices.iter().any(|(id,_)| id==&choice){
-                    choices.push((choice.clone(),tr("Модель недоступна").into()));
-                }
-                live_choice.set(choice);
-                live_options.set(choices);
-            }
             let (personal, saved_language, saved_auto_title) =
                 services::runtime::blocking(move || {
                     store.with(|db| {
@@ -448,27 +432,7 @@ pub fn build_personalizations(
                 icon: "graphic_eq",
                 title: tr("Модель Live"),
                 description: tr("Для звонков и диктовки выберите установленную или подключённую модель с поддержкой аудио. Выбор применяется со следующего звонка."),
-                crate::app::shared::select::build_select {
-                    id:"live-model-choice",
-                    label:tr("Модель Live"),
-                    value:live_choice.read().clone(),
-                    options:live_options.read().clone(),
-                    disabled:*saving_live.read(),
-                    onchange:move |selected:String|{
-                        saving_live.set(true);
-                        spawn(async move{
-                            let result=async{
-                                let store=state::store(state)?;
-                                let choice=selected.clone();
-                                services::runtime::blocking(move||store.with(|db|{db.set_setting("live_model",&choice)?;Ok(())})).await?;
-                                live_choice.set(selected);
-                                Ok(())
-                            }.await;
-                            saving_live.set(false);
-                            state::report(state,result);
-                        });
-                    }
-                }
+                crate::app::shared::live_model::LiveModelChoice { id:"live-model-choice" }
             }
             self::build_preference_card {
                 icon: "auto_awesome",

@@ -399,6 +399,7 @@ pub fn LiveButton(visible: bool) -> Element {
     let mut cancellation =
         use_signal(|| None::<CancellationToken>);
     let mut error = use_signal(String::new);
+    let mut pinned_label = use_signal(String::new);
     let mut capabilities =
         use_signal(|| None::<(bool, bool)>);
     let mut media = Media {
@@ -643,9 +644,17 @@ pub fn LiveButton(visible: bool) -> Element {
                         }
                     } else { span { class:"live-orb", icons::build_icon { name:"graphic_eq" } } }
                 }
+                div { class:"live-model",
+                    span { class:"live-model-label", {tr("Модель Live")} }
+                    if running {
+                        span { class:"live-model-name", title:"{pinned_label}", "{pinned_label}" }
+                    } else {
+                        crate::app::shared::live_model::LiveModelChoice { id:"call-model-choice" }
+                    }
+                }
                 if !error.read().is_empty() { p { class: "live-error", role: "alert", "{error}" } }
                 div { class: "live-actions",
-                    button { class: "live-start", "data-running": running, disabled: stopping || (!running && (state.read().busy || state.read().uploading || !state.read().message_queue.is_empty())),
+                    button { class: "live-start", "data-running": running, disabled: stopping || (!running && (state.read().saving_live_model || state.read().busy || state.read().uploading || !state.read().message_queue.is_empty())),
                         onclick: move |_| {
                             if cancellation.peek().is_some() { stop(); return; }
                             error.set(String::new());
@@ -662,6 +671,10 @@ pub fn LiveButton(visible: bool) -> Element {
                             };
                             services::speech::stop();
 
+                            pinned_label.set(match &pinned_config {
+                                services::generation::Configuration::Api(api)=>format!("API · {} · {}",api.model,api.url),
+                                services::generation::Configuration::Local{path,..}=>format!("LiteRT · {}",path.file_stem().unwrap_or_default().to_string_lossy()),
+                            });
                             let token = CancellationToken::new();
                             cancellation.set(Some(token.clone()));
                             state.write().live_avatar = *avatar.peek();

@@ -45,7 +45,7 @@ pub fn build_voice_button() -> Element {
             r#type: "button",
             title: label,
             "aria-label": label,
-            disabled: state.read().busy || state.read().live_active ||
+            disabled: state.read().busy || state.read().live_active || (*phase.read()==0 && state.read().saving_live_model) ||
                     (state.read().uploading && * phase.read() == 0),
             onclick: move |_| {
                 if let Some(token) = cancellation.read().as_ref() {

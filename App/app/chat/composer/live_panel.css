@@ -219,3 +219,25 @@
 .live-avatar-tools label { position: relative; overflow: hidden; }
 .live-avatar-tools label:focus-within { outline: 2px solid var(--accent); }
 .live-avatar-tools input { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
+
+.live-model {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    gap: 10px;
+    font-size: .78rem;
+}
+.live-model-label { flex: none; color: var(--muted); }
+.live-model .choice-trigger {
+    flex: 1;
+    min-width: 0;
+    min-height: 36px;
+    margin: 0;
+    padding: 6px 10px;
+    gap: 6px;
+}
+.live-model-name, .live-model .choice-trigger > span:first-child {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}

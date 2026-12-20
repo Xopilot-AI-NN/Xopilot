@@ -70,6 +70,8 @@ pub struct AppState {
     pub busy: bool,
     pub uploading: bool,
     pub live_active: bool,
+    pub saving_live_model: bool,
+    pub live_model_revision: u64,
     pub live_avatar: bool,
     pub live_transcript: Option<(i64, String)>,
     pub streaming: String,
