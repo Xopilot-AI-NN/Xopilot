@@ -310,6 +310,16 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
                     (innerWidth<980 || innerHeight<580 || rect.left>=document.querySelector('.main').getBoundingClientRect().right);
             `);
             if (i===0) {
+                await check('Проводник WebKit получает выбор VRM без подмены файла', `
+                    const input=document.querySelector('.live-avatar input');
+                    let intercepted=false;
+                    const intercept=()=>{intercepted=true;};
+                    window.addEventListener('click',intercept);
+                    input.addEventListener('click',event=>event.preventDefault(),{once:true});
+                    input.click();
+                    window.removeEventListener('click',intercept);
+                    return !intercepted;
+                `);
                 const {cat}=await import('../tools/live-avatar/cat.mjs');
                 const model=await cat();
                 await evaluate(`

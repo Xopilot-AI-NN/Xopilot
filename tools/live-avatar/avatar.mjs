@@ -152,7 +152,10 @@ export function mount(host) {
     note.textContent='Загружаю VRM…';
     let candidate;
     try {
-      if(file && (!/\.vrm$/i.test(file.name)||file.size>32*1024*1024)) throw Error();
+      if(file && (!/\.vrm$/i.test(file.name)||!file.size||file.size>32*1024*1024)){
+        note.textContent=!file.size?'Не удалось прочитать файл VRM.':file.size>32*1024*1024?'VRM превышает лимит 32 МБ.':'Выберите файл .vrm';
+        return;
+      }
       const bytes=file?await file.arrayBuffer():Uint8Array.from(atob(BUILTIN_CAT),c=>c.charCodeAt(0)).buffer;
       inspect(bytes);
       const manager=new T.LoadingManager();
@@ -181,7 +184,7 @@ export function mount(host) {
       if(!reduce.matches)play('wave'); else draw();
     }catch{
       if(candidate)VRMUtils.deepDispose(candidate);
-      note.textContent='Не удалось открыть VRM. Нужна автономная модель до 32 МБ.';
+      note.textContent='Не удалось открыть VRM. Проверьте формат VRM 0.x или 1.0 и встроенные текстуры.';
     }finally{loading=false;}
   }
   try {
@@ -193,7 +196,13 @@ export function mount(host) {
   reduce.addEventListener('change',draw,opts);
   host.addEventListener('live-gesture',event=>play(event.detail),opts);
   host.addEventListener('live-phase',draw,opts);
-  host.querySelector('input').addEventListener('change',event=>{
+  // Dioxus Desktop substitutes a zero-byte path placeholder at window.click.
+  // Keep this picker native so WebKit grants access to the selected bytes.
+  const picker=host.querySelector('input');
+  for(const type of ['click','input','change']){
+    picker.addEventListener(type,event=>event.stopPropagation(),opts);
+  }
+  picker.addEventListener('change',event=>{
     const file=event.target.files?.[0];
     if(file)load(file);
     event.target.value='';
