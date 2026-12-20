@@ -124,7 +124,11 @@ async fn fetch(
             .redirect(reqwest::redirect::Policy::none())
             .resolve_to_addrs(host, &addresses)
             .timeout(Duration::from_secs(20))
-            .user_agent("Xopilot/2.0.14 (web reader)")
+            .user_agent(concat!(
+                "Xopilot/",
+                env!("CARGO_PKG_VERSION"),
+                " (web reader)"
+            ))
             .build()?;
         let response =
             client.get(url.clone()).send().await?;
