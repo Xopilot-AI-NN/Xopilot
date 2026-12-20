@@ -795,6 +795,22 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
         await connectApi(apiRoot + '/alpha/v1', {key:'fixture-alpha'});
         await close(); await click('API');
         await until("return document.querySelectorAll('.model-folder-row').length===2;", 'Две папки провайдеров не появились в каталоге');
+        await check('Мобильный каталог без наложений в двух рядах', `
+            const library=document.querySelector('.model-library');
+            const actions=library.querySelector('.model-library-actions');
+            const initial=library.style.width;
+            try {
+                return [280,320,390,480].every(width=>{
+                    library.style.width=width+'px';
+                    const controls=[...actions.querySelectorAll('label,button')];
+                    const [file,api,provider,refresh,hidden]=controls.map(el=>el.getBoundingClientRect());
+                    return controls.length===5 && file.top===api.top && file.right<=api.left &&
+                        provider.top>=api.bottom && provider.right<=refresh.left && refresh.right<=hidden.left &&
+                        controls.every(el=>el.offsetHeight>=44 && el.scrollWidth<=el.clientWidth+1) &&
+                        actions.scrollWidth<=actions.clientWidth;
+                });
+            } finally { library.style.width=initial; }
+        `);
         const expandFolders = async () => {
             for (let i = 0; i < 6; i++) {
                 const clicked = await evaluate("const btn=document.querySelector('.model-folder-row[aria-expanded=false]');if(!btn)return false;setTimeout(()=>btn.click(),0);return true;");

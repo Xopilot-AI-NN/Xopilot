@@ -1,6 +1,7 @@
 // Описание: Одна кнопка проводника для Desktop и системного Android chooser.
 use crate::{
     app::{
+        i18n::tr,
         models::model_download::refresh_model_files,
         shared::icons,
         state::{self, AppState},
@@ -96,15 +97,15 @@ pub fn build_model_import() -> Element {
     rsx! {
         label {
             class: "button model-import-trigger",
-            title: "Импорт модели из файла",
+            title: tr("Импорт модели из файла"),
             icons::build_icon {
                 name: "folder_open",
             }
             span {
                 if *working.read() {
-                    "Импорт модели…"
+                    {tr("Импорт модели…")}
                 } else {
-                    "Импорт модели из файла"
+                    {tr("Из файла")}
                 }
             }
             input {

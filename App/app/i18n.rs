@@ -496,6 +496,11 @@ pub fn english(label: &str) -> &str {
         "Провайдер модели" => {
             "Model provider"
         }
+        "Из файла" => "From file",
+        "Импорт модели из файла" => {
+            "Import model from file"
+        }
+        "Импорт модели…" => "Importing…",
         "Все провайдеры" => "All providers",
         "Цитировать" => "Quote",
         "Цитировать выделенный текст" => {

@@ -522,17 +522,20 @@ pub fn build_model_catalog() -> Element {
                     CloudIcon {} {tr("Подключить API")}
                 }
                 if provider_options.len() > 1 && selected_filter != Filter::Local {
-                    build_select {
-                        id: "model-provider", label: tr("Провайдер модели"), value: active_provider.clone(),
-                        options: provider_options,
-                        onchange: move |value| provider_filter.set(value),
-                    }
-                    button { class: "button", disabled: locked, onclick: refresh_catalogs,
-                        icons::build_icon { name: "refresh" }
-                        {tr("Обновить каталог")}
-                    }
-                    button { class: "button model-filter", "aria-pressed": include_hidden,
-                        onclick: move |_| show_hidden.toggle(), {tr("Показывать скрытые")}
+                    div { class:"model-provider-tools",
+                        build_select {
+                            id: "model-provider", label: tr("Провайдер модели"), value: active_provider.clone(),
+                            options: provider_options,
+                            onchange: move |value| provider_filter.set(value),
+                        }
+                        button { class: "button", disabled: locked, onclick: refresh_catalogs, title:tr("Обновить каталог"), "aria-label":tr("Обновить каталог"),
+                            icons::build_icon { name: "refresh" }
+                        }
+                        button { class: "button model-filter", "aria-pressed": include_hidden,
+                            title:tr("Показывать скрытые"), "aria-label":tr("Показывать скрытые"),
+                            onclick: move |_| show_hidden.toggle(),
+                            icons::build_icon { name: if include_hidden { "visibility" } else { "visibility_off" } }
+                        }
                     }
                 }
             }
