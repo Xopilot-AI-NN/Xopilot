@@ -945,6 +945,12 @@ pub(crate) async fn run_reply(
     let _lifetime = context.control.close_on_drop();
     let mut rounds = 0usize;
     if context.settings.enabled
+        && !messages.last().is_some_and(|m| {
+            m["role"] == "user"
+                && m["content"].as_str().is_some_and(
+                    super::agent_intent::canvas_article,
+                )
+        })
         && !skip_local_coordinator(&config, &messages)
     {
         let outcome = specialists(

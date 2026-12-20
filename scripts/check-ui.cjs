@@ -211,9 +211,10 @@ const server = http.createServer(async (request, response) => {
         }
         response.writeHead(200, {'Content-Type':'text/event-stream'});
         const send = content => response.write('data: '+JSON.stringify({choices:[{delta:{content}}]})+'\n\n');
-        send('{"tool":"create_canvas","arguments":{"kind":"text","title":"Статья","content":"Начало');
+        const markdown = process.env.XOPILOT_MARKDOWN_ARTICLE;
+        send(markdown ? '# Видео\nНачало' : '{"tool":"create_canvas","arguments":{"kind":"text","title":"Статья","content":"Начало');
         await wait(2500);
-        send(' статьи"}}');
+        send(markdown ? ' статьи' : ' статьи"}}');
         response.end('data: [DONE]\n\n');
         return;
     }
@@ -287,13 +288,14 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
         await click('Отправить сообщение');
         await until("return !!document.querySelector('.action-canvas-link');", 'Нет кнопки черновика');
         await click('Открыть Canvas');
-        await until("return document.querySelector('.canvas-live pre')?.textContent==='Начало';", 'Не видно черновик');
+        const prefix = process.env.XOPILOT_MARKDOWN_ARTICLE ? '# Видео\n' : '';
+        await until(`return document.querySelector('.canvas-live pre')?.textContent===${JSON.stringify(prefix+'Начало')};`, 'Не видно черновик');
         await until("return !!document.querySelector('.chat-approval');", 'Нет подтверждения записи Canvas');
         await click('Разрешить действие');
-        await until("return document.querySelector('#canvas-content')?.value==='Начало статьи';", 'Не открыт сохранённый Canvas');
+        await until(`return document.querySelector('#canvas-content')?.value===${JSON.stringify(prefix+'Начало статьи')};`, 'Не открыт сохранённый Canvas');
         await close();
         await click('Открыть Canvas');
-        await until("return document.querySelector('#canvas-content')?.value==='Начало статьи';", 'Документ не открылся повторно');
+        await until(`return document.querySelector('#canvas-content')?.value===${JSON.stringify(prefix+'Начало статьи')};`, 'Документ не открылся повторно');
         console.log('Поток Canvas и повторное открытие проверены');
         return;
     }
