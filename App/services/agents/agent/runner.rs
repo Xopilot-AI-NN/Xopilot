@@ -262,7 +262,7 @@ pub async fn run(
             });
             let mut input = messages.clone();
             if compose {
-                input[0]["content"] = format!("{original_system}\nYou are the Xopilot agent. Compose the requested new Canvas article using the conversation topic. Output only Markdown beginning with # Title followed by the full article in the user's language. The application handles saving and permission. No tool syntax, JSON, or success claims. If information is missing ask one plain question without a heading.").into();
+                input[0]["content"] = format!("{original_system}\nXopilot Canvas composition\nCompose the requested new Canvas article using the conversation topic. Output only Markdown beginning with # Title followed by the full article in the user's language. The application handles saving and permission. No tool syntax, JSON, or success claims. If information is missing ask one plain question without a heading.").into();
             }
             let result = context
                 .model_step(

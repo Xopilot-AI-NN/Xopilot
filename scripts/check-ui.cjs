@@ -204,13 +204,13 @@ const server = http.createServer(async (request, response) => {
         response.end(JSON.stringify({choices:[{message:{content:'Код проверен.'}}],usage:{prompt_tokens:128,completion_tokens:9},context_length:8192,timings:{predicted_per_second:12.5}}));
         return;
     }
-    if (process.env.XOPILOT_CACHE_UI_ONLY && system.includes('You are the Xopilot agent')) {
+    if (process.env.XOPILOT_CACHE_UI_ONLY && system.includes('Xopilot tool protocol')) {
         const content = JSON.stringify({final: agentRequests++ === 0 ? 'Добрый день!' : 'Я Xopilot.'});
         response.writeHead(200, {'Content-Type':'application/json'});
         response.end(JSON.stringify({choices:[{message:{content}}],usage:{prompt_tokens:4096,completion_tokens:10,prompt_tokens_details:{cached_tokens:agentRequests===2 ? 3072 : 0}}}));
         return;
     }
-    if (process.env.XOPILOT_CANVAS_STREAM_ONLY && system.includes('You are the Xopilot agent')) {
+    if (process.env.XOPILOT_CANVAS_STREAM_ONLY && system.includes('Xopilot Canvas composition')) {
         if (agentRequests++ > 0) {
             jsonReply(JSON.stringify({final:'Документ готов'}));
             return;
@@ -226,7 +226,7 @@ const server = http.createServer(async (request, response) => {
         response.end('data: [DONE]\n\n');
         return;
     }
-    if (process.env.XOPILOT_REQUEST_UI_ONLY && message.messages[0]?.content?.includes('You are the Xopilot agent')) {
+    if (process.env.XOPILOT_REQUEST_UI_ONLY && message.messages[0]?.content?.includes('Xopilot tool protocol')) {
         const toolRan = message.messages.some(item => item.role === 'tool');
         const reply = toolRan || agentRequests++ > 0
             ? { final: 'Документ готов' }
@@ -256,7 +256,7 @@ const server = http.createServer(async (request, response) => {
         jsonReply(JSON.stringify(read?{final:'Проверенный список документов прочитан'}:{tool:'list_canvases',arguments:{}}));return;
     }
     if(String(message.messages.filter(m=>m.role==='user').at(-1)?.content).includes('Задача нового режима')){jsonReply(JSON.stringify({final:'Ответ расширенного режима'}));return;}
-    if(message.messages[0]?.content?.includes('You are the Xopilot agent')){
+    if(message.messages[0]?.content?.includes('Xopilot tool protocol')){
         const turn=agentRequests++,step=turn%3,run=Math.floor(turn/3);
         const answer=step===0?{tool:'read_project_file',arguments:{path:'example.txt'}}:
             step===1?{tool:'write_project_file',arguments:{path:'example.txt',content:run===0?'Изменено агентом':'Эта правка отклонена'}}:
@@ -297,7 +297,7 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
             await click('Отправить сообщение');
             await until(`return document.body.innerText.includes(${JSON.stringify(answer)}) && !document.querySelector('button[title="Остановить ответ"]');`, 'Нет ответа на '+question);
         }
-        const calls = requests.filter(r=>r.messages[0].content.includes('You are the Xopilot agent'));
+        const calls = requests.filter(r=>r.messages[0].content.includes('Xopilot tool protocol'));
         assert.equal(calls.length, 2);
         assert.equal(requests.filter(r=>r.messages[0].content.includes('You coordinate task assessment')).length, 0);
         const first = calls[0].messages, next = calls[1].messages;

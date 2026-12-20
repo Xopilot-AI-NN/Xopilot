@@ -33,7 +33,7 @@ module.exports = async function pcAccess({root, click, input, check, until, requ
         }
     };
     const journal = 'document.querySelector(".pc-session pre")?.textContent';
-    const requested = (goal) => requests.find(r => r.messages[0]?.content?.includes('You are the Xopilot agent')
+    const requested = (goal) => requests.find(r => r.messages[0]?.content?.includes('Xopilot tool protocol')
         && r.messages.findLast(m => m.role==='user')?.content?.split('\n')[0].replace(/^Текущая просьба: /, '') === goal);
 
     await send('PC вызов без прав');

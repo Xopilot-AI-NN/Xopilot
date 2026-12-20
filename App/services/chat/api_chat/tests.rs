@@ -9,6 +9,31 @@ use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
 #[test]
+fn chat_prompt_keeps_user_preferences_and_navigation_without_a_persona()
+ {
+    let instructions = "Отвечай на испанском языке.";
+    let messages = build_messages(&[], instructions);
+    let prompt = messages[0]["content"].as_str().unwrap();
+    assert!(prompt.ends_with(instructions));
+    for label in [
+        "«Действия» → «Canvas»",
+        "«Рабочие пространства»",
+        "«Каталог моделей»",
+        "«Разрешения»",
+    ] {
+        assert!(prompt.contains(label));
+    }
+    for fixed in [
+        "Ты Xopilot",
+        "Стиль и качество ответа",
+        "Доступные инструменты Xopilot",
+        "1–3 предложения",
+    ] {
+        assert!(!prompt.contains(fixed));
+    }
+}
+
+#[test]
 fn chat_reasoning_sets_supported_provider_parameters_only()
 {
     use reasoning::Effort::{High, Low, Medium};

@@ -460,7 +460,7 @@ async fn research(
     let drain = tokio::spawn(async move {
         while receiver.recv().await.is_some() {}
     });
-    let instructions = r#"You are a research specialist.
+    let instructions = r#"Task for the research specialist
 Work only on your assigned part. Read and search with available tools.
 Return verified findings, uncertainties and evidence for the main executor.
 Keep the scope to research and describe the outcome of your assigned part."#;
@@ -712,7 +712,7 @@ async fn specialists(
         );
     // Координатор решает: обойтись одним исполнителем или собрать команду.
     let request = format!(
-        "Ты координатор. Оцени задачу и определи, нужны ли специалисты-исследователи.\n\n\
+        "Оцени задачу и определи, нужны ли специалисты-исследователи.\n\n\
 Правила:\n\
 - Для простого вопроса, короткого изменения, обычных новостей или задачи на 1–2 поиска верни пустой список специалистов (по умолчанию — 0): основной исполнитель сам вызовет search_web_advanced или нужный инструмент.\n\
 - Максимум {} специалиста (0–{}). Создавай специалистов только для параллельного исследования нескольких независимых тем/источников или большой многошаговой задачи.\n\

@@ -265,17 +265,11 @@ pub(crate) fn instructions_with_memory(
             .or(cloud_username)
             .unwrap_or("Пользователь");
 
-        let mut details = if english {
-            vec![
-                "- Your name (AI assistant): Xopilot".into(),
-                format!("- User's name (the person talking to you): {primary_name}"),
-            ]
+        let mut details = vec![if english {
+            format!("- User: {primary_name}")
         } else {
-            vec![
-                "- Твоё имя (ИИ-ассистент): Xopilot".into(),
-                format!("- Имя пользователя (человека, который с тобой общается): {primary_name}"),
-            ]
-        };
+            format!("- Пользователь: {primary_name}")
+        }];
         if let Some(display) = cloud_display
             && display != primary_name
         {
@@ -337,10 +331,16 @@ pub(crate) fn instructions_with_memory(
                 )
             });
         }
+        // A per-second clock invalidates the shared prompt prefix every turn.
+        // Exact local time is available through now_local() in run_code.
+        let now = local_datetime_string();
+        let date = now
+            .split_once(' ')
+            .map_or(now.as_str(), |(date, _)| date);
         details.push(if english {
-            format!("- Local date & time: {}", local_datetime_string())
+            format!("- Local date: {date}")
         } else {
-            format!("- Местное время и дата: {}", local_datetime_string())
+            format!("- Местная дата: {date}")
         });
 
         let mut sections = vec![
@@ -383,7 +383,11 @@ pub(crate) fn instructions_with_memory(
                 )
             });
         }
-        Ok((sections.join("\n\n"), !saved_memory.trim().is_empty() || primary_name != "Пользователь"))
+        Ok((
+            sections.join("\n\n"),
+            !saved_memory.trim().is_empty()
+                || primary_name != "Пользователь",
+        ))
     })
 }
 
@@ -419,12 +423,12 @@ mod tests {
 
         let text =
             instructions_for_workspace(&store, "").unwrap();
-        assert!(
-            text.contains(
-                "Твоё имя (ИИ-ассистент): Xopilot"
-            )
-        );
-        assert!(text.contains("Имя пользователя (человека, который с тобой общается): Денис"));
+        assert!(text.contains("Пользователь: Денис"));
+        assert!(!text.contains("Твоё имя"));
+        assert!(text.lines().any(|line| {
+            line.strip_prefix("- Местная дата: ")
+                .is_some_and(|date| date.len() == 10)
+        }));
         assert!(
             text.contains("Никнейм аккаунта: @DenBroLiik")
         );
