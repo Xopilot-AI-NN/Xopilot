@@ -160,6 +160,15 @@ pub fn build_chat() -> Element {
         panel_locked,
         reply_jump,
     ) = header();
+    let transcript = use_memo(move || {
+        let app = state.read();
+        app.live_transcript
+            .as_ref()
+            .filter(|(id, _)| {
+                app.live_active && Some(*id) == app.active
+            })
+            .map(|(_, text)| text.clone())
+    })();
     let streaming =
         use_memo(move || state.read().streaming.clone())();
     let has_stream_text = !streaming.trim().is_empty();
@@ -493,7 +502,7 @@ pub fn build_chat() -> Element {
                         }
                     }
                 }
-            } else if messages.is_empty() && !busy {
+            } else if messages.is_empty() && !busy && transcript.is_none() {
                 div {
                     class: "empty",
                     icons::build_icon {
@@ -517,6 +526,13 @@ pub fn build_chat() -> Element {
                         let above_bottom = event.data().scroll_top() < -48.0;
                         if *scrolled_up.peek() != above_bottom { scrolled_up.set(above_bottom); }
                     },
+                    if let Some(text) = transcript {
+                        div { class:"message-turn",
+                            div { class:"message user", role:"status",
+                                div { class:"message-bubble live-transcript", "{text}" }
+                            }
+                        }
+                    }
                     if busy && active_request.is_none() && has_stream_text {
                         crate::app::shared::components::reply_activity::build_reply_activity {
                             text: streaming.clone(), request: None,

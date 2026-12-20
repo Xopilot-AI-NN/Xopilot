@@ -13,6 +13,9 @@ pub enum Phase {
 pub trait Client {
     fn active(&self) -> bool;
     fn phase(&mut self, phase: Phase);
+    fn interrupted(&self) -> bool {
+        false
+    }
     fn listen(
         &mut self,
         token: CancellationToken,
@@ -34,7 +37,7 @@ pub trait Client {
     ) -> impl Future<Output = Result<()>>;
 }
 
-/// Следующий микрофон открываю только после окончания предыдущего ответа и голоса.
+/// Клиент может заранее начать запись следующей реплики и прервать ответ.
 pub async fn run(
     client: &mut impl Client,
     token: CancellationToken,
@@ -64,6 +67,9 @@ pub async fn run(
         if token.is_cancelled() || !client.active() {
             break;
         }
+        if client.interrupted() {
+            continue;
+        }
         anyhow::ensure!(
             !reply.trim().is_empty(),
             "ИИ не вернул текст для озвучивания"
@@ -80,6 +86,7 @@ mod tests {
     struct Fixture {
         events: Vec<Phase>,
         turns: usize,
+        interrupt_first: bool,
         fail: Option<Phase>,
         cancel: Option<CancellationToken>,
     }
@@ -87,7 +94,14 @@ mod tests {
         fn active(&self) -> bool {
             self.turns < 2
         }
+        fn interrupted(&self) -> bool {
+            self.interrupt_first && self.turns == 1
+        }
         fn phase(&mut self, p: Phase) {
+            assert!(
+                self.events.len() < 8,
+                "Unexpected extra Live phase"
+            );
             self.events.push(p);
         }
         async fn listen(
@@ -122,6 +136,11 @@ mod tests {
             if self.fail == Some(Phase::Answering) {
                 anyhow::bail!("Ошибка модели")
             };
+            if self.interrupt_first && self.turns == 0 {
+                self.turns += 1;
+                return Ok(String::new());
+            }
+            self.interrupt_first = false;
             Ok("Ответ".into())
         }
         async fn speak(
@@ -137,12 +156,40 @@ mod tests {
             Ok(())
         }
     }
+    #[tokio::test]
+    async fn interruption_skips_voice_and_resumes_listening()
+     {
+        let mut f = Fixture {
+            events: vec![],
+            turns: 0,
+            interrupt_first: true,
+            fail: None,
+            cancel: None,
+        };
+        run(&mut f, CancellationToken::new())
+            .await
+            .unwrap();
+        assert_eq!(
+            f.events,
+            [
+                Phase::Listening,
+                Phase::Recognizing,
+                Phase::Answering,
+                Phase::Listening,
+                Phase::Recognizing,
+                Phase::Answering,
+                Phase::Speaking
+            ]
+        );
+    }
+
     /// Два оборота проходят полностью; слушание не запускается во время собственного голоса.
     #[tokio::test]
     async fn alternates_input_and_output() {
         let mut f = Fixture {
             events: vec![],
             turns: 0,
+            interrupt_first: false,
             fail: None,
             cancel: None,
         };
@@ -175,6 +222,7 @@ mod tests {
             let mut f = Fixture {
                 events: vec![],
                 turns: 0,
+                interrupt_first: false,
                 fail: Some(phase),
                 cancel: None,
             };
@@ -193,6 +241,7 @@ mod tests {
         let mut f = Fixture {
             events: vec![],
             turns: 0,
+            interrupt_first: false,
             fail: None,
             cancel: Some(token.clone()),
         };

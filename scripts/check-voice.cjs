@@ -116,5 +116,5 @@ test("moving to background stops capture and releases resources", async () => {
 });
 
 test("Live automatically ends a spoken turn after silence",async()=>{
- const result=await scenario("automatic");assert.ok(result.events.some(e=>e.kind==="audio"));assert.equal(result.closed,1);assert.ok(result.stopped>0);
+ const result=await scenario("automatic");assert.deepEqual(result.events.map(e=>e.kind),["ready","heard","preview","audio"]);assert.equal(result.closed,1);assert.ok(result.stopped>0);
 });

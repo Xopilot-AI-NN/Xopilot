@@ -948,16 +948,16 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
                 && screen.disabled===${!captureAvailability.screen};
         `);
         console.log(`API захвата в WebKit: камера — ${captureAvailability.camera ? 'есть' : 'нет'}, экран — ${captureAvailability.screen ? 'есть' : 'нет'}`);
-        await check('Live заменяет строку ввода и включает субтитры по умолчанию', `
+        await check('Live оставляет расшифровку в чате', `
             return getComputedStyle(document.getElementById('chat-prompt')).display==='none'
-                && !!document.querySelector('.live-captions') && document.querySelector('.live-tool[aria-label="Субтитры"]').getAttribute('aria-pressed')==='true';
+                && !document.querySelector('.live-captions') && !!document.querySelector('.live-avatar');
         `);
-        await click('Субтитры');
-        await check('Субтитры можно скрыть', "return !document.querySelector('.live-captions');");
-        await click('Субтитры'); await click('Голос');
+        await click('Перебивать');
+        await check('Перебивание отключается до начала разговора', "return [...document.querySelectorAll('.live-tool')].some(b=>b.textContent.includes('Перебивать') && b.getAttribute('aria-pressed')==='false');");
+        await click('Голос');
         await check('Голос в Live можно выключить без запуска микрофона', `
             return document.querySelector('.live-tool[aria-label="Голос"]').getAttribute('aria-pressed')==='false'
-                && document.querySelector('.live-stage').textContent==='Микрофон выключен' && !!document.querySelector('.live-captions');
+                && document.querySelector('.live-stage').textContent==='Микрофон выключен' && !document.querySelector('.live-captions');
         `);
         await evaluate(`const button=document.querySelector('.message.user .message-action-menu > button');button.scrollIntoView({block:'nearest'});setTimeout(()=>button.click(),0);return true;`);
         await click('Создать ветку отсюда');
@@ -976,12 +976,13 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
                 && !!metrics && metrics.textContent.includes('ток.') && metrics.textContent.includes('ток/с');
         `);
         await evaluate("const summary=document.querySelector('.chat-header .chat-generation-metrics summary');setTimeout(()=>summary.click(),0);return true;");
-        await check('Контекстное окно показывает размер и заполнение из данных провайдера', `
+        await check('Оценка чата учитывает лимит провайдера, фактический вход показан отдельно', `
             const metrics=document.querySelector('.chat-header .chat-generation-metrics');
             const meter=metrics?.querySelector('.progress-track[role=progressbar]');
-            return !!meter && metrics.open && Number(meter.getAttribute('aria-valuenow'))===128/8192*100
+            const estimate=Number(metrics.querySelector('.chat-metric-section p').textContent.replace(/[^0-9]/g,''));
+            return !!meter && metrics.open && estimate>0 && Number(meter.getAttribute('aria-valuenow'))===estimate/8192*100
                 && getComputedStyle(metrics.querySelector('summary')).listStyleType==='none'
-                && metrics.querySelector('summary').innerText.includes('128')
+                && metrics.querySelector('summary').innerText.includes('≈') && metrics.querySelector('.chat-metric-detail').innerText.includes('Вход для основного ответа: 128')
                 && metrics.querySelector('.chat-metric-detail').innerText.includes('12,5 ток/с');
         `);
         screenshot('chat-context');

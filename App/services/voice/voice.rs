@@ -16,11 +16,45 @@ use serde::Deserialize;
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
+#[derive(Clone)]
+pub struct Progress {
+    pub heard: CancellationToken,
+    pub preview: tokio::sync::mpsc::Sender<Vec<u8>>,
+}
+
+pub async fn record_options(
+    stop: CancellationToken,
+    automatic: bool,
+) -> Result<Vec<u8>> {
+    capture(stop, automatic, None).await
+}
+
+pub async fn record_live(
+    stop: CancellationToken,
+    progress: Progress,
+) -> Result<Vec<u8>> {
+    loop {
+        ensure!(!stop.is_cancelled(), "Запись отменена");
+        let bytes = capture(
+            stop.clone(),
+            true,
+            Some(progress.clone()),
+        )
+        .await?;
+        if !bytes.is_empty() {
+            return Ok(bytes);
+        }
+    }
+}
+
 #[cfg(not(all(target_os = "linux", feature = "desktop")))]
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum RecordEvent {
     Ready,
+    Heard,
+    Idle,
+    Preview { data: String },
     Audio { data: String },
     Error { message: String },
 }
@@ -28,9 +62,10 @@ enum RecordEvent {
 #[cfg(not(all(target_os = "linux", feature = "desktop")))]
 /// Записывает до 30 секунд; второе нажатие завершает запись немедленно.
 /// Ожидание разрешения и ответ WebView имеют общий ограниченный срок.
-pub async fn record_options(
+async fn capture(
     stop: CancellationToken,
     automatic: bool,
+    progress: Option<Progress>,
 ) -> Result<Vec<u8>> {
     let script = include_str!("voice_record.js").replace(
         "const automatic = false;",
@@ -63,14 +98,40 @@ pub async fn record_options(
             }
             _ => bail!("Неверный ответ микрофона"),
         }
-        let event = tokio::select! {
-            event = bridge.recv::<RecordEvent>() => event?,
-            _ = stop.cancelled() => {
-                bridge.send("stop")?;
-                bridge.recv::<RecordEvent>().await?
+        let event = loop {
+            let item = tokio::select! {
+                event = bridge.recv::<RecordEvent>() => event?,
+                _ = stop.cancelled() => {
+                    bridge.send("stop")?;
+                    if automatic { bail!("Запись отменена"); }
+                    bridge.recv::<RecordEvent>().await?
+                }
+            };
+            match item {
+                RecordEvent::Heard => {
+                    if let Some(p) = &progress {
+                        p.heard.cancel();
+                    }
+                }
+                RecordEvent::Preview { data } => {
+                    if let Some(p) = &progress
+                        && data.len() <= 1_300_000
+                        && let Ok(slot) =
+                            p.preview.try_reserve()
+                    {
+                        let bytes =
+                            BASE64_STANDARD.decode(data)?;
+                        media::validate_wav(&bytes)?;
+                        slot.send(bytes);
+                    }
+                }
+                item => break item,
             }
         };
         match event {
+            RecordEvent::Idle if progress.is_some() => {
+                Ok(Vec::new())
+            }
             RecordEvent::Audio { data } => {
                 ensure!(
                     data.len() <= 1_300_000,
@@ -97,9 +158,10 @@ pub async fn record_options(
 
 /// Linux записывает PCM через ALSA без плагинов WebView.
 #[cfg(all(target_os = "linux", feature = "desktop"))]
-pub async fn record_options(
+async fn capture(
     stop: CancellationToken,
     automatic: bool,
+    progress: Option<Progress>,
 ) -> Result<Vec<u8>> {
     let mut visibility = dioxus::document::eval(
         r#"
@@ -111,7 +173,11 @@ pub async fn record_options(
     );
     let worker_stop = stop.clone();
     let recording = super::runtime::blocking(move || {
-        super::voice_native::record(worker_stop, automatic)
+        super::voice_native::record(
+            worker_stop,
+            automatic,
+            progress,
+        )
     });
     tokio::pin!(recording);
     let result = tokio::select! {
@@ -191,6 +257,9 @@ impl SilenceGate {
             }
         } else {
             self.silence += seconds;
+            if !self.heard && self.silence > 0.1 {
+                self.voiced = 0.;
+            }
         }
         (self.heard && self.silence >= 1.2)
             || (!self.heard && self.elapsed >= 6.)

@@ -659,6 +659,9 @@ pub(in crate::app::chat) fn ChatMetrics() -> Element {
                     if let Some(last) = last {
                         p { {tr("Время запроса")} ": {seconds_value(last.elapsed.as_secs_f64())}" }
                         if !last.local {
+                            if let ContextTokens::Input(input) = last.metrics.context {
+                                p { {tr("Вход для основного ответа")} ": {grouped_tokens(input)} {unit}" }
+                            }
                             p { class: "chat-metric-note", {tr("Вход включает служебные инструкции и результаты инструментов. В заголовке после ответа показана оценка чата и черновика.")} }
                         }
                         {paragraph_rows(request_row_texts(last.metrics, last.totals))}

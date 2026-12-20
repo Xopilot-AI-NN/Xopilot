@@ -85,6 +85,7 @@ fn append<T: cpal::Sample>(
 pub(super) fn record(
     stop: CancellationToken,
     automatic: bool,
+    progress: Option<super::voice::Progress>,
 ) -> Result<Vec<u8>> {
     ensure!(!stop.is_cancelled(), "Запись отменена");
     let device = cpal::default_host()
@@ -136,6 +137,9 @@ pub(super) fn record(
     let mut last_input = began;
     let mut gate = super::voice::SilenceGate::default();
     let mut observed = 0;
+    let mut start = 0;
+    let mut next = rate as usize;
+
     while !stop.is_cancelled()
         && began.elapsed() < Duration::from_secs(30)
     {
@@ -157,11 +161,35 @@ pub(super) fn record(
                         .sum::<f32>()
                         / fresh.len() as f32)
                         .sqrt();
+                    let heard = gate.heard;
                     if gate.update(
                         rms,
                         fresh.len() as f32 / rate as f32,
                     ) {
                         break;
+                    }
+                    if let Some(p) = &progress {
+                        if !heard && gate.heard {
+                            start = observed
+                                .saturating_sub(
+                                    rate as usize / 2,
+                                );
+                            p.heard.cancel();
+                        }
+                        if gate.heard
+                            && observed - start >= next
+                        {
+                            next += rate as usize * 2;
+                            if let Ok(slot) =
+                                p.preview.try_reserve()
+                            {
+                                let segment = samples
+                                    [start..]
+                                    .to_vec();
+                                drop(samples);
+                                slot.send(super::voice::encode_wav(&segment, rate));
+                            }
+                        }
                     }
                 }
             }
@@ -189,7 +217,8 @@ pub(super) fn record(
         samples.len() >= rate as usize * 15 / 100,
         "Запись слишком короткая"
     );
-    let bytes = super::media_codecs::wav(&samples, rate);
+    let bytes =
+        super::media_codecs::wav(&samples[start..], rate);
     super::media::validate_wav(&bytes)?;
     ensure!(
         bytes[44..].iter().any(|&byte| byte != 0),

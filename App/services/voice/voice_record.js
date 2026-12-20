@@ -50,6 +50,54 @@ try {
     if (document.hidden) stop();
   };
   document.addEventListener("visibilitychange", onVisibility);
+  let nextPreview = context.sampleRate;
+  function publish(kind) {
+    const samples = new Float32Array(count);
+    let offset = 0;
+    for (const chunk of chunks) {
+      samples.set(chunk, offset);
+      offset += chunk.length;
+    }
+    const length = Math.floor((count * 16000) / context.sampleRate);
+    const wav = new ArrayBuffer(44 + length * 2);
+    const view = new DataView(wav);
+    const label = (offset, value) => {
+      for (let i = 0; i < value.length; i++)
+        view.setUint8(offset + i, value.charCodeAt(i));
+    };
+    label(0, "RIFF");
+    view.setUint32(4, wav.byteLength - 8, true);
+    label(8, "WAVE");
+    label(12, "fmt ");
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, 1, true);
+    view.setUint32(24, 16000, true);
+    view.setUint32(28, 32000, true);
+    view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true);
+    label(36, "data");
+    view.setUint32(40, length * 2, true);
+    for (let i = 0; i < length; i++) {
+      const position = (i * context.sampleRate) / 16000;
+      const left = Math.floor(position);
+      const fraction = position - left;
+      const value = Math.max(
+        -1,
+        Math.min(
+          1,
+          samples[left] * (1 - fraction) +
+            samples[Math.min(left + 1, count - 1)] * fraction,
+        ),
+      );
+      view.setInt16(44 + i * 2, value * 32767, true);
+    }
+    const bytes = new Uint8Array(wav);
+    let binary = "";
+    for (let i = 0; i < bytes.length; i += 32768)
+      binary += String.fromCharCode(...bytes.subarray(i, i + 32768));
+    dioxus.send({ kind, data: btoa(binary) });
+  }
   processor.onaudioprocess = (event) => {
     if (stopped) return;
     const available = Math.max(0, Math.floor(context.sampleRate * 30) - count);
@@ -62,7 +110,15 @@ try {
       const seconds=chunk.length/context.sampleRate;
       const rms=Math.sqrt(chunk.reduce((sum,x)=>sum+x*x,0)/chunk.length);
       elapsed+=seconds;
-      if(rms>0.012){voiced+=seconds;silence=0;if(voiced>=0.25)heard=true;}else{silence+=seconds;}
+      if(rms>0.012){voiced+=seconds;silence=0;if(!heard && voiced>=0.25){
+        heard=true;
+        while(chunks.length>1 && count-chunks[0].length>=context.sampleRate/2) count-=chunks.shift().length;
+        dioxus.send({kind:"heard"});
+      }}else{silence+=seconds;if (!heard && silence > .1) voiced=0;}
+      if (heard && count >= nextPreview) {
+        nextPreview += 2 * context.sampleRate;
+        publish("preview");
+      }
       if((heard&&silence>=1.2)||(!heard&&elapsed>=6))stop();
     }
     if (!available || count >= context.sampleRate * 30) stop();
@@ -73,54 +129,10 @@ try {
   timer = setTimeout(stop, 30000);
   // Команда остановки обрабатывается также во время запроса разрешения.
   await finished;
-  if (automatic && !heard) throw new Error("Речь не обнаружена. Нажмите Live и попробуйте ещё раз");
+  if (automatic && !heard) { dioxus.send({kind:"idle"}); return; }
   if (count < context.sampleRate * 0.15)
     throw new Error("Запись слишком короткая");
-  const samples = new Float32Array(count);
-  let offset = 0;
-  for (const chunk of chunks) {
-    samples.set(chunk, offset);
-    offset += chunk.length;
-  }
-  const length = Math.floor((count * 16000) / context.sampleRate);
-  const wav = new ArrayBuffer(44 + length * 2);
-  const view = new DataView(wav);
-  const label = (offset, value) => {
-    for (let i = 0; i < value.length; i++)
-      view.setUint8(offset + i, value.charCodeAt(i));
-  };
-  label(0, "RIFF");
-  view.setUint32(4, wav.byteLength - 8, true);
-  label(8, "WAVE");
-  label(12, "fmt ");
-  view.setUint32(16, 16, true);
-  view.setUint16(20, 1, true);
-  view.setUint16(22, 1, true);
-  view.setUint32(24, 16000, true);
-  view.setUint32(28, 32000, true);
-  view.setUint16(32, 2, true);
-  view.setUint16(34, 16, true);
-  label(36, "data");
-  view.setUint32(40, length * 2, true);
-  for (let i = 0; i < length; i++) {
-    const position = (i * context.sampleRate) / 16000;
-    const left = Math.floor(position);
-    const fraction = position - left;
-    const value = Math.max(
-      -1,
-      Math.min(
-        1,
-        samples[left] * (1 - fraction) +
-          samples[Math.min(left + 1, count - 1)] * fraction,
-      ),
-    );
-    view.setInt16(44 + i * 2, value * 32767, true);
-  }
-  const bytes = new Uint8Array(wav);
-  let binary = "";
-  for (let i = 0; i < bytes.length; i += 32768)
-    binary += String.fromCharCode(...bytes.subarray(i, i + 32768));
-  dioxus.send({ kind: "audio", data: btoa(binary) });
+  publish("audio");
 } catch (error) {
   dioxus.send({ kind: "error", message: String(error.message || error) });
 } finally {
