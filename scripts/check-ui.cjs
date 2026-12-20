@@ -210,6 +210,15 @@ const server = http.createServer(async (request, response) => {
         response.end(JSON.stringify({choices:[{message:{content}}],usage:{prompt_tokens:4096,completion_tokens:10,prompt_tokens_details:{cached_tokens:agentRequests===2 ? 3072 : 0}}}));
         return;
     }
+    if (process.env.XOPILOT_CANVAS_STREAM_ONLY && system.includes('Xopilot tool protocol') && message.messages.some(m=>m.content==='Добавь титры')) {
+        const id = latest.match(/"id":"([^"]+)"/)?.[1];
+        const action = latest.includes('Результат update_canvas') ? {final:'Титры добавлены'}
+            : latest.includes('Результат read_canvas') ? {tool:'update_canvas',arguments:{id,content:'Начало статьи — Титры'}}
+            : latest.includes('Результат list_canvases') ? {tool:'update_canvas',arguments:{id,content:'Запись без чтения'}}
+            : {tool:'list_canvases',arguments:{}};
+        jsonReply(JSON.stringify(action));
+        return;
+    }
     if (process.env.XOPILOT_CANVAS_STREAM_ONLY && system.includes('Xopilot Canvas composition')) {
         if (agentRequests++ > 0) {
             jsonReply(JSON.stringify({final:'Документ готов'}));
@@ -305,6 +314,11 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
         assert.equal(next.length, first.length+2);
         assert.equal(next.at(-1).content,'Кто ты?');
         await until("return document.querySelector('.chat-metric-detail')?.textContent.includes('75%');", 'Не показана доля кеша API');
+        const count = await evaluate("return document.querySelector('.chat-metric-count').textContent;");
+        await wait(400);
+        await stop();
+        await start();
+        await until(`return document.body.innerText.includes('Я Xopilot.') && document.querySelector('.chat-metric-count')?.textContent===${JSON.stringify(count)};`, 'Счётчик изменился после перезапуска');
         console.log('Повторное использование префикса, отсутствие дубликатов и счётчик кеша проверены');
         return;
     }
@@ -328,6 +342,14 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
         await click('Открыть Canvas');
         await until(`return document.querySelector('#canvas-content')?.value===${JSON.stringify(prefix+'Начало статьи')};`, 'Документ не открылся повторно');
         await until("return !!document.querySelector('.dialog-canvas[role=complementary]');", 'Canvas не закреплён');
+        await input('#chat-prompt', 'Добавь титры');
+        await click('Отправить сообщение');
+        await until("return document.body.innerText.includes('Титры добавлены') && document.querySelector('#canvas-content')?.value==='Начало статьи — Титры';", 'Не применена правка после чтения');
+        const edits = requests.filter(r=>r.messages.some(m=>m.content==='Добавь титры') && r.messages[0].content.includes('Xopilot tool protocol'));
+        assert.equal(edits.length, 4);
+        assert.ok(!edits[1].messages.at(-1).content.includes('Начало статьи'));
+        assert.ok(!JSON.stringify(edits[2].messages).includes('Запись без чтения'));
+        assert.equal(requests.filter(r=>r.messages[0].content.includes('дополнительные реплики ИИ в мессенджере')).length, 0);
         await openModelCatalog();
         await until("return !!document.querySelector('.dialog-models');", 'Каталог недоступен при закреплённом Canvas');
         console.log('Поток Canvas, повторное открытие и выбор модели проверены');
