@@ -211,7 +211,11 @@ pub fn build_canvas_dialog() -> Element {
     use_effect(move || {
         state.write().unsaved = *dirty.read()
     });
-    use_drop(move || state.write().unsaved = false);
+    use_drop(move || {
+        let mut app = state.write();
+        app.unsaved = false;
+        app.watching_canvas = None;
+    });
     let mut open_document = move |next: Document| {
         baseline.set(next.content.clone());
         current.set(next);
@@ -244,9 +248,10 @@ pub fn build_canvas_dialog() -> Element {
             state.write().canvas_target = None;
         }
     });
+    let running = use_memo(move || state.read().busy);
     // Пока ИИ выполняет запрос, обновляем список и открытый Canvas в реальном времени.
     use_effect(move || {
-        if !state.read().busy {
+        if !running() {
             return;
         }
         spawn(async move {
@@ -281,10 +286,8 @@ pub fn build_canvas_dialog() -> Element {
                         .iter()
                         .find(|doc| doc.id == id)
                     {
-                        if !*dirty.peek() {
-                            focus_target.set(true);
-                            open_document(next.clone());
-                        }
+                        focus_target.set(true);
+                        choose_document(next.clone());
                     } else {
                         status.set(
                             "Документ Canvas не найден"
@@ -382,6 +385,20 @@ pub fn build_canvas_dialog() -> Element {
     } else {
         tr("Новый документ")
     };
+    let app = state.read();
+    if let Some((key, text)) = &app.canvas_preview
+        && app.watching_canvas == Some(*key)
+        && app.active_request == Some(*key)
+        && !*dirty.read()
+    {
+        return rsx! {
+            style { {include_str!("workbench.css")} }
+            section { class:"canvas-live",
+                strong { {tr("Пишу в Canvas")} }
+                pre { "{text}" }
+            }
+        };
+    }
     rsx! {
         style { {include_str!("workbench.css")} }
         div {

@@ -37,6 +37,8 @@ pub struct AppState {
     pub panel_docked: bool,
     pub sidebar: bool,
     pub pc_panel_chat: Option<i64>,
+    pub canvas_preview: Option<(i64, String)>,
+    pub watching_canvas: Option<i64>,
     pub canvas_target: Option<String>,
     pub canvas_import: Option<services::canvases::Document>,
     pub theme: String,

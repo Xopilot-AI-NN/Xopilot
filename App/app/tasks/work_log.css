@@ -369,9 +369,12 @@
     color: inherit;
 }
 
-.agent-action-row .action-canvas-link {
+.chat-work-activity .action-canvas-link {
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    white-space: normal;
     min-height: 30px;
-    margin: 3px 0 3px var(--work-indent);
+    margin: 6px 0;
     padding: 3px 8px;
     font-size: .75rem;
 }

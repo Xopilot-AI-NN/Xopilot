@@ -19,6 +19,51 @@ use std::collections::HashMap;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
+// Preview only. Never execute a repaired or incomplete call.
+fn canvas_draft(raw: &str) -> Option<String> {
+    let raw = raw.trim_start();
+    for tool in ["create_canvas", "update_canvas"] {
+        if let Some(args) = raw.strip_prefix(&format!(
+            "<|tool_call>call:{tool}{{"
+        )) {
+            let (_, body) = args.split_once("content:")?;
+            let text = body
+                .trim_start()
+                .strip_prefix(r#"<|"|>"#)?;
+            return Some(
+                text.split(r#"<|"|>"#).next()?.to_owned(),
+            );
+        }
+    }
+    if !raw.starts_with('{') || !raw.contains("\"content\"")
+    {
+        return None;
+    }
+    for suffix in ["", "}", "}}", "\"}}"] {
+        if let Ok(value) = serde_json::from_str::<Value>(
+            &format!("{raw}{suffix}"),
+        ) && matches!(
+            value["tool"]
+                .as_str()
+                .or(value["name"].as_str()),
+            Some("create_canvas" | "update_canvas")
+        ) {
+            return value["arguments"]["content"]
+                .as_str()
+                .or(value["input"]["content"].as_str())
+                .map(str::to_owned);
+        }
+    }
+    None
+}
+
+#[test]
+fn canvas_drafts_are_text_only() {
+    assert_eq!(canvas_draft(r#"{"tool":"create_canvas","arguments":{"content":"Привет\nмир"#).as_deref(),Some("Привет\nмир"));
+    assert!(canvas_draft(r#"{"tool":"write_project_file","arguments":{"content":"other"#).is_none());
+    assert_eq!(canvas_draft(r#"<|tool_call>call:create_canvas{content:<|"|>Hello"#).as_deref(),Some("Hello"));
+}
+
 /// Исполняет ограниченный цикл модели и инструментов с паузой, подтверждениями и защитой от повторов.
 pub async fn run(
     config: Configuration,
@@ -144,9 +189,32 @@ pub async fn run(
         let answer = loop {
             context.control.checkpoint(&token).await?;
             let (internal, mut chunks) =
-                mpsc::unbounded_channel();
+                mpsc::unbounded_channel::<String>();
+            let events = context.events.clone();
             let collector = tokio::spawn(async move {
-                while chunks.recv().await.is_some() {}
+                let mut raw = String::new();
+                let mut last = None::<std::time::Instant>;
+                while let Some(chunk) = chunks.recv().await
+                {
+                    if raw.len() + chunk.len() > 1024 * 1024
+                    {
+                        continue;
+                    }
+                    raw.push_str(&chunk);
+                    if last.is_none_or(|t| {
+                        t.elapsed().as_millis() >= 100
+                    }) {
+                        last =
+                            Some(std::time::Instant::now());
+                        if let Some(text) =
+                            canvas_draft(&raw)
+                        {
+                            let _ = events.send(
+                                Event::CanvasDraft(text),
+                            );
+                        }
+                    }
+                }
             });
             let result = context
                 .model_step(

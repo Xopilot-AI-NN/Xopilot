@@ -28,6 +28,7 @@ impl Approval {
     }
 }
 pub enum Event {
+    CanvasDraft(String),
     Deliberation {
         id: usize,
         title: String,

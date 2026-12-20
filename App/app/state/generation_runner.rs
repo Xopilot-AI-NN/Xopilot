@@ -595,6 +595,11 @@ async fn send_one(
                                 value.unread_chats.insert(id);
                             }
                         }
+                        Some(services::agent::Event::CanvasDraft(text)) => {
+                            if state.peek().active == Some(id) {
+                                state.write().canvas_preview = Some((request_id,text));
+                            }
+                        }
                         Some(services::agent::Event::ToolResult { .. }) => {}
                         Some(services::agent::Event::ToolStarted { id, tool, mut arguments }) => {
                             if matches!(tool.as_str(), "read_project_file" | "write_project_file") && let Some(fields) = arguments.as_object_mut() {
@@ -613,6 +618,7 @@ async fn send_one(
                         Some(services::agent::Event::ToolFinished { id: tool_id, output, seconds, interrupted }) => {
                             let mut new_chat_title = None;
                             let mut changed_project = false;
+                            let mut canvas = None;
                             if let Some(action) = state.write().action_history.entry(request_id)
                                 .or_default().iter_mut().find(|action| action.id == tool_id)
                             {
@@ -621,8 +627,23 @@ async fn send_one(
                                     new_chat_title = output["title"].as_str().map(str::to_owned);
                                 }
                                 changed_project = !interrupted && output["ok"] == true && action.tool == "write_project_file";
+                                if matches!(action.tool.as_str(),"create_canvas"|"update_canvas") {
+                                    canvas = Some(output["result"]["id"].as_str().filter(|_| action.state=="completed").map(str::to_owned));
+                                }
                                 action.output = output;
                                 action.seconds = seconds;
+                            }
+                            if let Some(target) = canvas {
+                                let mut app = state.write();
+                                if app.canvas_preview.as_ref().is_some_and(|(key,_)| *key==request_id) {
+                                    app.canvas_preview = None;
+                                }
+                                if app.watching_canvas == Some(request_id) {
+                                    app.watching_canvas = None;
+                                    if app.active == Some(id) && app.screen == super::Screen::Canvas {
+                                        app.canvas_target = target;
+                                    }
+                                }
                             }
                             if changed_project {
                                 let mut app = state.write();
@@ -645,6 +666,13 @@ async fn send_one(
             }
         }
         updates.flush(state, id, request_id);
+        {
+            let mut app = state.write();
+            if app.canvas_preview.as_ref().is_some_and(|(key,_)| *key==request_id) {
+                app.canvas_preview = None;
+            }
+            if app.watching_canvas == Some(request_id) { app.watching_canvas = None; }
+        }
         let (outcome, metrics, totals) = match task.await {
             Ok(measured) => measured,
             Err(error) => (Err(error.into()), None, Default::default()),

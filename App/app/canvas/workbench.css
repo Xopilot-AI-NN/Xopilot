@@ -732,3 +732,31 @@
         animation: fade-in var(--motion-quick) var(--motion-out);
     }
 }
+
+.canvas-live {
+    height: 100%;
+    overflow: auto;
+    padding: 1.5rem;
+    background: var(--raised);
+    border-radius: 14px;
+}
+.canvas-live strong { color: var(--accent); }
+.canvas-live pre {
+    font: inherit;
+    line-height: 1.65;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+.canvas-live pre::after { content: "▍"; color: var(--accent); }
+.canvas-workbench .canvas-title-input {
+    font-family: inherit;
+    font-size: 1.1rem;
+    font-weight: 600;
+    background: transparent;
+    border-color: transparent;
+}
+.canvas-workbench .canvas-title-input:is(:hover,:focus) { border-color: var(--canvas-border); }
+.canvas-workbench .canvas-item[data-active="true"] { box-shadow: inset 0 -2px var(--accent); }
+.canvas-workbench .canvas-toolbar { flex-wrap: wrap; justify-content: space-between; }
+.canvas-workbench .canvas-titlebar { gap: 6px; }
+.canvas-workbench .canvas-titlebar button { border-radius: 10px; }

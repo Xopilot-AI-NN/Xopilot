@@ -766,6 +766,7 @@ pub fn english(label: &str) -> &str {
             "Retry request"
         }
         "Повторить" => "Retry",
+        "Пишу в Canvas" => "Writing in Canvas",
         "Размышляю" => "Thinking",
         "Анализирую запрос" => {
             "Analyzing request"

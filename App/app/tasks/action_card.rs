@@ -347,6 +347,40 @@ pub fn build_action_cards(
                     }
                 }
             }
+            if active && state.read().canvas_preview.as_ref().is_some_and(|(key,_)| *key==request_id) {
+                button { class:"button action-canvas-link",
+                    onclick: move |_| {
+                        state::navigate(state, Screen::Canvas);
+                        let mut app = state.write();
+                        if app.screen == Screen::Canvas && !app.unsaved {
+                            app.panel_docked = true;
+                            app.watching_canvas = Some(request_id);
+                        }
+                    },
+                    icons::build_icon { name:"edit_note" }
+                    {tr("Пишу в Canvas")} " · " {tr("Открыть Canvas")}
+                }
+            }
+            for action in actions.iter() {
+            if action.state == "completed"
+                && matches!(action.tool.as_str(), "create_canvas" | "update_canvas")
+                && let Some(id) = action.output["result"]["id"].as_str().map(str::to_owned)
+            {
+                button {
+                    class: "button action-canvas-link",
+                    onclick: move |_| {
+                        state.write().panel_docked = true;
+                        state::navigate(state, Screen::Canvas);
+                        let mut value = state.write();
+                        if value.screen == Screen::Canvas {
+                            value.watching_canvas = None; value.canvas_target = Some(id.clone());
+                        }
+                    },
+                    icons::build_icon { name: "draw" }
+                    {tr("Открыть Canvas")} " · " {action.output["result"]["title"].as_str().unwrap_or("Canvas")}
+                }
+            }
+            }
             if active {
                 super::task_messages::build_task_messages { summary_streaming }
             }
@@ -542,24 +576,7 @@ fn ToolCard(
                     }
                 }
             }
-            if action.state == "completed"
-                && matches!(action.tool.as_str(), "create_canvas" | "update_canvas")
-                && let Some(id) = action.output["result"]["id"].as_str().map(str::to_owned)
-            {
-                button {
-                    class: "button action-canvas-link",
-                    onclick: move |_| {
-                        state.write().panel_docked = true;
-                        state::navigate(state, Screen::Canvas);
-                        let mut value = state.write();
-                        if value.screen == Screen::Canvas {
-                            value.canvas_target = Some(id.clone());
-                        }
-                    },
-                    icons::build_icon { name: "draw" }
-                    {tr("Открыть Canvas")}
-                }
-            }
+
         }
     }
 }
