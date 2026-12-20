@@ -34,6 +34,33 @@ pub(super) fn is_google_ai_studio(
         )
 }
 
+// Only send routing hints to a known endpoint. A key never replaces history.
+pub(super) fn prompt_cache_key(
+    url: &reqwest::Url,
+    body: &Value,
+) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    if url.origin().ascii_serialization()
+        != "https://api.openai.com"
+        || url.path() != "/v1/chat/completions"
+    {
+        return None;
+    }
+    let first = &body["messages"][0];
+    if first["role"] != "system" {
+        return None;
+    }
+    let mut digest = Sha256::new();
+    digest.update(body["model"].as_str()?.as_bytes());
+    digest.update([0]);
+    digest.update(first["content"].as_str()?.as_bytes());
+    use base64::{
+        Engine, engine::general_purpose::URL_SAFE_NO_PAD,
+    };
+    let hash = URL_SAFE_NO_PAD.encode(digest.finalize());
+    Some(format!("xopilot-{}", &hash[..32]))
+}
+
 pub(super) fn supports_usage_option(
     url: &reqwest::Url,
 ) -> bool {
@@ -46,6 +73,10 @@ pub(super) fn supports_usage_option(
                         "api.openai.com" | "api.onefast.ai"
                     ),
                     "/v1/chat/completions"
+                ) | (
+                    Some("api.deepseek.com"),
+                    "/v1/chat/completions"
+                        | "/chat/completions"
                 ) | (
                     Some("openrouter.ai"),
                     "/api/v1/chat/completions"
@@ -425,18 +456,8 @@ pub(super) async fn receive_chat_reply(
         body["stream_options"] =
             json!({"include_usage": true});
     }
-    if url.host_str().is_some_and(|h| h == "api.openai.com")
-        && let Some(prefix) = body["messages"]
-            .get(0)
-            .and_then(|m| m["content"].as_str())
-    {
-        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-        for byte in prefix.bytes().take(512) {
-            hash ^= u64::from(byte);
-            hash = hash.wrapping_mul(0x0100_0000_01b3);
-        }
-        body["prompt_cache_key"] =
-            Value::String(format!("xopilot-{hash:016x}"));
+    if let Some(key) = prompt_cache_key(&url, &body) {
+        body["prompt_cache_key"] = Value::String(key);
     }
     let gemini = if !follow_ups
         && generation::ReasoningSummary::enabled()

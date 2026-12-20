@@ -116,9 +116,11 @@ fn request_row_texts(
         tr("Вход"),
         tokens_value(totals.input, totals.exact_input)
     ));
-    if totals.cached_input > 0 {
-        let pct = (totals.cached_input * 100)
-            .checked_div(totals.input)
+    if totals.cached_input > 0
+        || metrics.cached_input.is_some()
+    {
+        let pct = (u128::from(totals.cached_input) * 100)
+            .checked_div(u128::from(totals.input))
             .map_or_else(String::new, |p| {
                 format!(" ({p}%)")
             });
@@ -241,8 +243,8 @@ fn session_row_texts(
         tokens_value(session.total(), session.exact)
     ));
     if session.cached_input > 0 {
-        let pct = (session.cached_input * 100)
-            .checked_div(session.input)
+        let pct = (u128::from(session.cached_input) * 100)
+            .checked_div(u128::from(session.input))
             .map_or_else(String::new, |p| {
                 format!(" ({p}%)")
             });

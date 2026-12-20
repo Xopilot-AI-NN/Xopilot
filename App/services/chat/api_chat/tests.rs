@@ -799,10 +799,10 @@ async fn usage_is_recorded_once_per_reply_across_model_steps()
     let usage = metrics::Accumulator::default();
     let sse = concat!(
         "data: {\"choices\":[{\"delta\":{\"content\":\"Step one\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":1}}\n\n",
-        "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":3}}\n\n",
+        "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"prompt_tokens_details\":{\"cached_tokens\":6},\"completion_tokens\":3}}\n\n",
         "data: [DONE]\n\n",
     );
-    let json = r#"{"choices":[{"message":{"content":"Step two"}}],"usage":{"prompt_tokens":20,"completion_tokens":5}}"#;
+    let json = r#"{"choices":[{"message":{"content":"Step two"}}],"usage":{"prompt_tokens":20,"prompt_cache_hit_tokens":12,"completion_tokens":5}}"#;
     for (kind, body) in [
         ("text/event-stream", sse),
         ("application/json", json),
@@ -823,6 +823,7 @@ async fn usage_is_recorded_once_per_reply_across_model_steps()
         (totals.calls, totals.input, totals.output),
         (2, 30, 8)
     );
+    assert_eq!(totals.cached_input, 18);
     assert!(totals.exact());
     assert!(matches!(
         last.unwrap().context,
@@ -1081,4 +1082,50 @@ fn stream_survives_fragmented_unicode_and_crlf() {
         Some("Привет")
     );
     assert!(decode_line(&lines[2], &mut usage).unwrap().1);
+}
+
+#[test]
+fn cache_key_tracks_the_system_prefix_only_on_openai() {
+    let url = "https://api.openai.com/v1/chat/completions"
+        .parse()
+        .unwrap();
+    let mut body = json!({"model":"m","messages":[{"role":"system","content":"a".repeat(1024)},{"role":"user","content":"one"}]});
+    let key =
+        client::prompt_cache_key(&url, &body).unwrap();
+    body["messages"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"role":"user","content":"two"}));
+    assert_eq!(
+        client::prompt_cache_key(&url, &body).unwrap(),
+        key
+    );
+    body["messages"][0]["content"] =
+        json!("a".repeat(1025));
+    assert_ne!(
+        client::prompt_cache_key(&url, &body).unwrap(),
+        key
+    );
+    assert!(client::prompt_cache_key(&"https://api.openai.com.example/v1/chat/completions".parse().unwrap(),&body).is_none());
+}
+
+#[test]
+fn compatible_cache_counts_are_bounded() {
+    let mut usage = Usage::default();
+    usage.update(
+        &json!({"timings":{"cache_n":15,"prompt_n":5}}),
+    );
+    assert_eq!(
+        (usage.prompt, usage.cached_prompt),
+        (Some(20), Some(15))
+    );
+    usage.update(&json!({"usage":{"input_tokens":10,"input_tokens_details":{"cached_tokens":8}}}));
+    assert_eq!(
+        (usage.prompt, usage.cached_prompt),
+        (Some(10), Some(8))
+    );
+    usage.update(
+        &json!({"usage":{"cached_tokens":u64::MAX}}),
+    );
+    assert_eq!(usage.cached_prompt, None);
 }

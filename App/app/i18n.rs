@@ -776,6 +776,10 @@ pub fn english(label: &str) -> &str {
         }
         "Повторить" => "Retry",
         "Пишу в Canvas" => "Writing in Canvas",
+        "Из кэша" => "Cached input",
+        "Из кэша за сессию" => {
+            "Cached this session"
+        }
         "Размышляю" => "Thinking",
         "Анализирую запрос" => {
             "Analyzing request"

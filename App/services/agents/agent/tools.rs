@@ -531,7 +531,7 @@ pub(super) fn add_instructions(
         && let Some(content) = system["content"].as_str()
     {
         system["content"] =
-            format!("{content}\n{instruction}").into();
+            format!("{instruction}\n{content}").into();
     } else {
         messages.insert(
             0,

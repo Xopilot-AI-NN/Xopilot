@@ -163,11 +163,23 @@ impl Usage {
                 .as_str()
                 .is_some_and(|reason| !reason.is_empty());
         let usage = &value["usage"];
-        self.prompt =
-            usage["prompt_tokens"].as_u64().or(self.prompt);
+        self.prompt = usage["prompt_tokens"]
+            .as_u64()
+            .or_else(|| usage["input_tokens"].as_u64())
+            .or_else(|| {
+                value["timings"]["prompt_n"]
+                    .as_u64()?
+                    .checked_add(
+                        value["timings"]["cache_n"]
+                            .as_u64()?,
+                    )
+            })
+            .or(self.prompt);
         self.cached_prompt = usage["prompt_tokens_details"]
             ["cached_tokens"]
             .as_u64()
+            .or_else(||usage["input_tokens_details"]["cached_tokens"].as_u64())
+            .or_else(||usage["cached_tokens"].as_u64())
             .or_else(|| {
                 usage["prompt_cache_hit_tokens"].as_u64()
             })
@@ -177,9 +189,11 @@ impl Usage {
             .or_else(|| {
                 value["timings"]["cache_n"].as_u64()
             })
-            .or(self.cached_prompt);
+            .or(self.cached_prompt)
+            .filter(|cached| self.prompt.is_none_or(|total| *cached<=total));
         self.completion = usage["completion_tokens"]
             .as_u64()
+            .or_else(|| usage["output_tokens"].as_u64())
             .or(self.completion);
         // Some compatible servers expose the window explicitly; usage.total_tokens is not a limit.
         self.context_length = value["context_length"]
