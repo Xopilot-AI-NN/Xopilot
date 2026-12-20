@@ -207,6 +207,9 @@ pub(crate) fn save_in(
 /// Даёт человеку название действия вместо имени внутренней функции.
 pub fn title(tool: &str) -> &str {
     match tool {
+        "Формат ответа" => {
+            "Проверка формата вызова"
+        }
         "list_project_files" => "Файлы проекта",
         "inspect_computer_folder" => {
             "Доступ к разрешённой папке"

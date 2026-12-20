@@ -233,6 +233,9 @@ pub fn build_menu_overlay() -> Element {
     let profile = use_profile_summary(state);
     let mut projects = use_signal(|| false);
     let mut pins = use_signal(Pins::new);
+    let toggle = use_callback(move |key: String| {
+        toggle_pin(state, pins, key)
+    });
     let mut selected = use_signal(|| None::<i64>);
     let open = use_memo(move || state.read().sidebar)();
     let changing_chat =
@@ -325,7 +328,7 @@ pub fn build_menu_overlay() -> Element {
                     }
                 }
                 if projects() && open {
-                    DrawerProjects { pins }
+                    DrawerProjects { pins, toggle }
                 } else {
                 nav {
                     class: "drawer-navigation",
@@ -349,7 +352,7 @@ pub fn build_menu_overlay() -> Element {
                         }
                     }
                     for (icon, label, screen) in [
-                        ("chat_bubble_outline", "Чаты", Screen::Chats),
+                        ("chat_bubble_outline", "Все чаты", Screen::Chats),
                         ("library_books_outlined", "Материалы", Screen::Materials),
                         ("lock_outlined", "Защищённые чаты", Screen::Private),
                     ]
@@ -407,7 +410,7 @@ pub fn build_menu_overlay() -> Element {
                 }
             }
             if open && let Some(id) = selected() {
-                ChatActions { key: "{id}", id, selected, pins }
+                ChatActions { key: "{id}", id, selected, pins, toggle }
             }
         }
     }
@@ -415,6 +418,7 @@ pub fn build_menu_overlay() -> Element {
 
 #[component]
 fn ChatActions(
+    toggle: Callback<String>,
     pins: Signal<Pins>,
     id: i64,
     mut selected: Signal<Option<i64>>,
@@ -465,7 +469,7 @@ fn ChatActions(
                     {tr("Открыть")}
                 }
                 button { class:"popup-item",
-                    onclick: move |_| { selected.set(None); toggle_pin(state,pins,format!("chat:{id}")); },
+                    onclick: move |_| { selected.set(None); toggle.call(format!("chat:{id}")); },
                     if pins.read().contains(&format!("chat:{id}")) { "★ " {tr("Открепить")} } else { "☆ " {tr("Закрепить")} }
                 }
                 button {
@@ -638,7 +642,7 @@ fn toggle_pin(
     mut pins: Signal<Pins>,
     key: String,
 ) {
-    dioxus::core::spawn_forever(async move {
+    spawn(async move {
         let result = async {
             let store = state::store(state)?;
             let saved =
@@ -658,9 +662,7 @@ fn toggle_pin(
                     })
                 })
                 .await?;
-            if let Ok(mut current) = pins.try_write() {
-                *current = saved;
-            }
+            pins.set(saved);
             Ok(())
         }
         .await;
@@ -669,7 +671,10 @@ fn toggle_pin(
 }
 
 #[component]
-fn DrawerProjects(pins: Signal<Pins>) -> Element {
+fn DrawerProjects(
+    pins: Signal<Pins>,
+    toggle: Callback<String>,
+) -> Element {
     let mut state = use_context::<Signal<AppState>>();
     let mut query = use_signal(String::new);
     let mut items = use_signal(Vec::new);
@@ -721,7 +726,7 @@ fn DrawerProjects(pins: Signal<Pins>) -> Element {
                         rsx! {
                             div { class:"drawer-project", key:"{key}",
                                 button { class:"drawer-item", onclick:move |_|open(project.id.clone()), icons::build_icon {name:"folder_open"} "{project.name}" }
-                                button {class:"plain-icon", "aria-pressed":active, title:if active {tr("Открепить")} else {tr("Закрепить")}, onclick:move |_|toggle_pin(state,pins,key.clone()), if active {"★"} else {"☆"} }
+                                button {class:"plain-icon", "aria-pressed":active, title:if active {tr("Открепить")} else {tr("Закрепить")}, onclick:move |_|toggle.call(key.clone()), if active {"★"} else {"☆"} }
                             }
                         }
                     }

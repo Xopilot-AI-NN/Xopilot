@@ -204,6 +204,19 @@ const server = http.createServer(async (request, response) => {
         response.end(JSON.stringify({choices:[{message:{content:'Код проверен.'}}],usage:{prompt_tokens:128,completion_tokens:9},context_length:8192,timings:{predicted_per_second:12.5}}));
         return;
     }
+    if (process.env.XOPILOT_CANVAS_STREAM_ONLY && system.includes('You are the Xopilot agent')) {
+        if (agentRequests++ > 0) {
+            jsonReply(JSON.stringify({final:'Документ готов'}));
+            return;
+        }
+        response.writeHead(200, {'Content-Type':'text/event-stream'});
+        const send = content => response.write('data: '+JSON.stringify({choices:[{delta:{content}}]})+'\n\n');
+        send('{"tool":"create_canvas","arguments":{"kind":"text","title":"Статья","content":"Начало');
+        await wait(2500);
+        send(' статьи"}}');
+        response.end('data: [DONE]\n\n');
+        return;
+    }
     if (process.env.XOPILOT_REQUEST_UI_ONLY && message.messages[0]?.content?.includes('You are the Xopilot agent')) {
         const toolRan = message.messages.some(item => item.role === 'tool');
         const reply = toolRan || agentRequests++ > 0
@@ -265,6 +278,56 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
 (async () => {
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     await start();
+    if (process.env.XOPILOT_CANVAS_STREAM_ONLY) {
+        await openModelCatalog();
+        await click('Подключить API');
+        await connectApi(`http://127.0.0.1:${server.address().port}/v1`);
+        await selectCatalogModel('interface-test');
+        await input('#chat-prompt', 'Напиши статью в Canvas');
+        await click('Отправить сообщение');
+        await until("return !!document.querySelector('.action-canvas-link');", 'Нет кнопки черновика');
+        await click('Открыть Canvas');
+        await until("return document.querySelector('.canvas-live pre')?.textContent==='Начало';", 'Не видно черновик');
+        await until("return !!document.querySelector('.chat-approval');", 'Нет подтверждения записи Canvas');
+        await click('Разрешить действие');
+        await until("return document.querySelector('#canvas-content')?.value==='Начало статьи';", 'Не открыт сохранённый Canvas');
+        await close();
+        await click('Открыть Canvas');
+        await until("return document.querySelector('#canvas-content')?.value==='Начало статьи';", 'Документ не открылся повторно');
+        console.log('Поток Canvas и повторное открытие проверены');
+        return;
+    }
+    if (process.env.XOPILOT_PINS_UI_ONLY) {
+        await click('Открыть меню');
+        await click('Рабочие пространства');
+        await click('Новое пространство');
+        await input('.workspaces-form input[required]', 'Тест закрепления');
+        await click('Создать пространство');
+        await until("return !!document.querySelector('.workspaces-detail');", 'Проект не создан');
+        await close();
+        await click('Открыть меню');
+        await click('Рабочие пространства');
+        await click('Закрепить');
+        await until("return !!document.querySelector('.drawer-project [aria-pressed=true]');", 'Проект не закреплён');
+        await click('Тест закрепления');
+        await until("return document.querySelector('.workspaces-detail h2')?.textContent==='Тест закрепления';", 'Не открыт проект');
+        await close();
+        await click('Открыть меню');
+        await click('Чаты');
+        await evaluate("setTimeout(()=>document.querySelector('.recent-chat').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2})),0);return true;");
+        await click('Закрепить');
+        await until("return document.querySelector('.recent-chat strong')?.textContent.includes('★');", 'Чат не закреплён');
+        await stop();
+        await start();
+        if (!await evaluate("return !!document.querySelector('.drawer-layer.open');")) await click('Открыть меню');
+        await until("return document.querySelector('.recent-chat strong')?.textContent.includes('★');", 'Закрепление чата потеряно');
+        await click('Рабочие пространства');
+        await until("return !!document.querySelector('.drawer-project [aria-pressed=true]');", 'Закрепление проекта потеряно');
+        await click('Открепить');
+        await until("return !!document.querySelector('.drawer-project [aria-pressed=false]');", 'Проект не откреплён');
+        console.log('Закрепления проверены после перезапуска');
+        return;
+    }
     if (process.env.XOPILOT_NAVIGATION_UI_ONLY) {
         await openModelCatalog(); await click("Подключить API");
         await connectApi(`http://127.0.0.1:${server.address().port}/v1`);
@@ -321,7 +384,7 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
         await input('#chat-prompt', 'Создай Canvas для проверки'); await click('Отправить сообщение');
         await until("return !!document.querySelector('.action-canvas-link') && !document.querySelector('button[title=\"Остановить ответ\"]');", 'Агент не создал Canvas');
         assert.equal(requests[0].model, 'updated-model');
-        await evaluate("document.querySelector('.action-canvas-link').closest('.chat-work-log').open=true; return true;");
+        await check('Canvas доступен при свёрнутом журнале', "return !document.querySelector('.action-canvas-link').closest('.chat-work-log') && document.querySelector('.action-canvas-link').getClientRects().length > 0;");
         await click('Открыть Canvas');
         await until("const field=document.querySelector('#canvas-content');return field?.value==='print(7);' && field===document.activeElement;", 'Canvas не открылся сразу в редакторе').catch(async cause => {
             const editor = await evaluate("const field=document.querySelector('#canvas-content');return {value:field?.value, focused:document.activeElement?.outerHTML.slice(0,200), status:document.querySelector('.dialog [role=status]')?.textContent};");
@@ -333,15 +396,15 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
         await check('Прямая правка Canvas записана в тот же документ', "return document.querySelector('#canvas-content')?.value==='print(42);';");
         await close();
         await check('В ленте нет постоянных кнопок доступа к ПК и питомцу', "return !document.querySelector('.pc-session,.xopilot-pet-controls');");
-        await click('Рабочие пространства'); await click('Новое пространство');
-        await input('.dialog input:not([placeholder])', 'Проверка проекта');
-        await click('Сохранить проект');
+        await click('Открыть меню'); await click('Рабочие пространства'); await click('Все проекты'); await click('Новое пространство');
+        await input('.workspaces-form input[required]', 'Проверка проекта');
+        await click('Создать пространство');
         await check('Новый чат запускается из проекта, разделы и обзор доступны рядом', "return !!document.querySelector('.workspaces-start .primary') && document.querySelector('.workspaces-sections').innerText.includes('Инструкции') && document.querySelector('.workspaces-context').innerText.includes('Обзор проекта');");
         screenshot('workspace');
         await click('Инструкции');
         await click('Добавить инструкции');
         await input('.workspaces-form textarea', 'Проверка инструкций');
-        await click('Сохранить проект');
+        await click('Сохранить изменения');
         await check('Отредактированные инструкции видны в обзоре проекта', "return document.querySelector('.workspaces-instructions')?.textContent==='Проверка инструкций';");
         await close(); await wait(400);
         const snapshot = () => ['xopilot.db','xopilot.db-wal'].map(file => fs.statSync(path.join(root, 'data', file)).size);
@@ -363,10 +426,10 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
         return;
     }
     if (process.env.XOPILOT_PROJECT_CODE_ONLY) {
-        await click('Рабочие пространства');
+        await click('Открыть меню'); await click('Рабочие пространства'); await click('Все проекты');
         await click('Новое пространство');
-        await input('.workspaces-form input:not([placeholder])', 'Без папки');
-        await click('Сохранить проект');
+        await input('.workspaces-form input[required]', 'Без папки');
+        await click('Создать пространство');
         await click('Запуск и окружение');
         await click('Создать кодовый Canvas');
         await until("return !!document.querySelector('#canvas-content');", 'Не открыт Canvas проекта');
@@ -925,21 +988,21 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
     const project = path.join(root, 'project');
     fs.mkdirSync(project);
     fs.writeFileSync(path.join(project, 'example.txt'), 'Первоначальный текст');
-    await click('Рабочие пространства'); await click('Новое пространство');
-    await input('.dialog input:not([placeholder])', 'Проект UI-проверки');
+    await click('Открыть меню'); await click('Рабочие пространства'); await click('Все проекты'); await click('Новое пространство');
+    await input('.workspaces-form input[required]', 'Проект UI-проверки');
     await input('.dialog textarea', 'Инструкции тестового проекта');
     await input('.dialog input[placeholder="/home/user/project"]', project);
-    await close(); await click('Остаться'); await click('Сохранить проект');
+    await close(); await click('Остаться'); await click('Создать пространство');
     await click('Чаты');
     await click('Привязать текущий чат');
     await check('Привязка проекта обновляет заголовок чата', "return document.querySelector('.header-title').innerText.includes('Проект UI-проверки');");
     await click('Новый чат в проекте');
     await check('Новый чат сразу получает контекст проекта и чистый черновик', "return !document.querySelector('.dialog') && document.querySelector('.header-title').innerText.includes('Проект UI-проверки') && document.querySelector('#chat-prompt').value==='';");
-    await click('Рабочие пространства'); await click('Проект UI-проверки');
+    await click('Открыть меню'); await click('Рабочие пространства'); await click('Все проекты'); await click('Проект UI-проверки');
     await click('Чаты');
     await evaluate("setTimeout(()=>document.querySelector('.workspaces-chat[aria-current=false]').click(),0);return true;");
     await until("return document.querySelector('#chat-prompt').value==='Черновик первого чата';", 'Старый черновик проекта не восстановлен');
-    await click('Рабочие пространства'); await click('Проект UI-проверки');
+    await click('Открыть меню'); await click('Рабочие пространства'); await click('Все проекты'); await click('Проект UI-проверки');
     await click('Файлы');
     await click('Открыть файлы'); await click('Список файлов');
     await check('Список показывает файлы выбранного проекта', "return document.querySelector('.dialog pre').innerText.includes('example.txt');");
@@ -1047,7 +1110,10 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
         }
         await close();
         for (const section of ['Рабочие пространства','Чаты','Материалы','Защищённые чаты']) {
-            await click('Открыть меню'); await click(section);
+            await click('Открыть меню');
+            await click(section);
+            if (section === 'Рабочие пространства') await click('Все проекты');
+            if (section === 'Чаты') await click('Все чаты');
             await check('Узкий экран: ' + section, "return document.documentElement.scrollWidth <= innerWidth && !!document.querySelector('.dialog');");
             await close();
         }

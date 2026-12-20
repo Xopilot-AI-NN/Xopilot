@@ -77,11 +77,11 @@ fs.appendFileSync(${q(editorLog)}, JSON.stringify({argv: process.argv.slice(2), 
     assertNotRun();
     await close();
 
-    await click('Рабочие пространства');
+    await click('Открыть меню'); await click('Рабочие пространства'); await click('Все проекты');
     await click('Новое пространство');
-    await input('.workspaces-form input:not([placeholder])', projectName);
+    await input('.workspaces-form input[required]', projectName);
     await input('.workspaces-form input[placeholder="/home/user/project"]', projectPath);
-    await click('Сохранить проект');
+    await click('Создать пространство');
     await until(`return ${find('.workspaces-context code')}?.textContent === ${q(projectPath)};`, 'Не подключена временная копия проекта');
 
     async function openWorkbench() {
@@ -144,7 +144,7 @@ fs.appendFileSync(${q(editorLog)}, JSON.stringify({argv: process.argv.slice(2), 
     await step('Проверка исчезнувшего редактора объясняет, что файл по указанному пути не найден',
         statusIs(card, 'По указанному пути не найден исполняемый файл.'));
     await close();
-    await click('Рабочие пространства');
+    await click('Открыть меню'); await click('Рабочие пространства'); await click('Все проекты');
     await click(projectName, '.dialog');
     await openWorkbench();
     await openControls();

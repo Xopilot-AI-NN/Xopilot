@@ -43,11 +43,11 @@ module.exports = async function pcAccess({root, click, input, check, until, requ
     await openPc();
     await check('Вне проекта управление ПК недоступно, в композере нет подключения папки', `return ${flag}==='false' && document.querySelector('#pc-access-toggle').disabled && !document.querySelector('.composer #pc-access-toggle') && !document.querySelector('.composer').innerText.includes('Подключить папку проекта');`);
     await closePc();
-    await click('Рабочие пространства');
+    await click('Открыть меню'); await click('Рабочие пространства'); await click('Все проекты');
     await click('Новое пространство');
-    await input('.workspaces-form input:not([placeholder])', 'Проект проверки ПК');
+    await input('.workspaces-form input[required]', 'Проект проверки ПК');
     await input('.workspaces-form input[placeholder="/home/user/project"]', folder);
-    await click('Сохранить проект');
+    await click('Создать пространство');
     await until(`return document.querySelector('.workspaces-context code')?.textContent === ${JSON.stringify(folder)};`, 'Папка проекта не сохранена');
     await click('Чаты', '.workspaces-sections');
     await click('Привязать текущий чат');

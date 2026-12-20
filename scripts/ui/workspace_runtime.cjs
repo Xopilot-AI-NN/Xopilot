@@ -52,15 +52,15 @@ time.sleep(30)
 print("wait finished", flush=True)
 `);
 
-    await click('Рабочие пространства');
+    await click('Открыть меню'); await click('Рабочие пространства'); await click('Все проекты');
     await click('Новое пространство');
-    await input('.workspaces-form input:not([placeholder])', name);
+    await input('.workspaces-form input[required]', name);
     await input('.workspaces-form input[placeholder="/home/user/project"]', project);
-    await click('Сохранить проект');
+    await click('Создать пространство');
     await until(`return document.querySelector('.workspaces-context code')?.textContent === ${JSON.stringify(project)};`, 'Не подключена временная папка проекта');
     await click('Новый чат в проекте');
     await until(`return !document.querySelector('.dialog') && document.querySelector('.header-title')?.innerText.includes(${JSON.stringify(name)});`, 'Не открылся новый чат проекта');
-    await click('Рабочие пространства');
+    await click('Открыть меню'); await click('Рабочие пространства'); await click('Все проекты');
     await click(name);
     await click('Открыть рабочую область');
     await until("return !document.querySelector('.dialog') && !!document.querySelector('.workbench-panels');", 'Рабочая область не открылась');

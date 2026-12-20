@@ -571,8 +571,23 @@ pub async fn run(
                         *count += 1;
                         stuck |= *count >= 2;
                     }
-                    let text =
-                        serde_json::to_string(&output)?;
+                    // The preceding assistant call already contains the full document.
+                    // Keep the receipt compact so long articles do not bury the saved ID.
+                    let text = if output["ok"] == true
+                        && matches!(
+                            call.tool.as_str(),
+                            "create_canvas"
+                                | "update_canvas"
+                        ) {
+                        let doc = &output["result"];
+                        serde_json::to_string(
+                            &json!({"ok":true,"result":{
+                                "id":doc["id"], "title":doc["title"], "kind":doc["kind"]
+                            }}),
+                        )?
+                    } else {
+                        serde_json::to_string(&output)?
+                    };
                     let _ = context.events.send(
                         Event::ToolResult {
                             tool: call.tool.clone(),

@@ -70,11 +70,11 @@ module.exports = async function workbench({
     fs.writeFileSync(path.join(project, md), markdown);
 
     async function createProject(name, folder) {
-        await click('Рабочие пространства');
+        await click('Открыть меню'); await click('Рабочие пространства'); await click('Все проекты');
         await click('Новое пространство');
-        await input('.workspaces-form input:not([placeholder])', name);
+        await input('.workspaces-form input[required]', name);
         await input('.workspaces-form input[placeholder="/home/user/project"]', folder);
-        await click('Сохранить проект');
+        await click('Создать пространство');
         await until(`return document.querySelector('.workspaces-context code')?.textContent === ${q(folder)};`, `Не подключена папка «${name}»`);
     }
     async function openWorkbench(name) {
@@ -115,7 +115,7 @@ module.exports = async function workbench({
     await input('#chat-prompt', chatDraft);
     await evaluate(`window.workbenchPrompt = document.querySelector('#chat-prompt');
         window.workbenchFeed = document.querySelector('.chat-body'); return true;`);
-    await click('Рабочие пространства');
+    await click('Открыть меню'); await click('Рабочие пространства'); await click('Все проекты');
     await click(first, '.dialog');
     await click('Чаты', '.workspaces-sections');
     await until("return document.querySelectorAll('.workspaces-chat').length === 1 && !!document.querySelector('.workspaces-chat[aria-current=true]');", 'Каталог не показывает текущий чат первого проекта');
@@ -198,7 +198,7 @@ module.exports = async function workbench({
     await until(`return document.querySelector(${q(`${doc(rust)} [role=alert]`)})?.textContent.includes('Файл изменён извне');`, 'Сохранение не обнаружило конфликт');
     assert.equal(fs.readFileSync(rustPath, 'utf8'), external, 'Конфликт перезаписал внешнюю правку!');
     await click('Скрыть сравнение', doc(rust));
-    await click('Рабочие пространства');
+    await click('Открыть меню'); await click('Рабочие пространства'); await click('Все проекты');
     await step('Грязная вкладка блокирует смену проекта, но не закрытие каталога', `
         [...document.querySelectorAll('.workspaces-grid button')].some(button => button.textContent.includes(${q(first)}) && button.disabled)
         && [...document.querySelectorAll('.workspaces-ui button')].some(button => button.textContent.includes('Новое пространство') && button.disabled)`);
@@ -235,7 +235,7 @@ module.exports = async function workbench({
         && (${singleChat}) && !document.querySelector('.message')`);
     await openFile(rust, other);
     await step('Одноимённый Rust-файл открывается из второго проекта, без буфера первого', `${tabsAre(rust)} && ${valueIs(field(rust), other)}`);
-    await click('Рабочие пространства');
+    await click('Открыть меню'); await click('Рабочие пространства'); await click('Все проекты');
     await click(first, '.dialog');
     await openWorkbench(first);
     const restored = `${draftIsKept} && ${oneMessage(firstMessage)} && ${tabsAre(md, rust)} && ${active} === ${q(rust)}

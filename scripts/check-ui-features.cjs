@@ -19,8 +19,8 @@ async function checkChatMenu({evaluate,wait,click,check,until,resize}) {
 
 async function checkAgentActivity({root,evaluate,wait,click,input,close,check,until,screenshot}) {
     const project=path.join(root,'agent-project');fs.mkdirSync(project);fs.writeFileSync(path.join(project,'example.txt'),'До действий агента');
-    await click('Рабочие пространства');await click('Новое пространство');
-    await input('.dialog input:not([placeholder])','Проект агента');await input('.dialog input[placeholder="/home/user/project"]',project);await click('Сохранить проект');await click('Чаты','.workspaces-sections');await click('Привязать текущий чат');await close();
+    await click('Открыть меню'); await click('Рабочие пространства'); await click('Все проекты');await click('Новое пространство');
+    await input('.workspaces-form input[required]','Проект агента');await input('.dialog input[placeholder="/home/user/project"]',project);await click('Создать пространство');await click('Чаты','.workspaces-sections');await click('Привязать текущий чат');await close();
     await click('Агентность');
     await until("return !!document.querySelector('#agent-mode-menu[data-positioned]');", 'WebKit не разместил меню агента');
     await check('Меню агента помещается в экран',"const r=document.querySelector('#agent-mode-menu').getBoundingClientRect();return r.left>=0&&r.top>=0&&r.right<=innerWidth&&r.bottom<=innerHeight;");

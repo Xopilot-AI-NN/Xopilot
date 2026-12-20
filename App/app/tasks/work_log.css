@@ -2,7 +2,7 @@
     --work-indent: 24px;
     --work-radius: 12px;
     min-inline-size: 0;
-    inline-size: 100%;
+    inline-size: calc(100% - 40px);
     margin-inline: auto;
     color: var(--text);
     font-size: 13px;
@@ -425,6 +425,7 @@
 }
 
 @media (max-width: 460px) {
+    .chat-work-activity { inline-size: 100%; }
     .work-entry-header { gap: 6px; }
     .work-log-header { flex-wrap: wrap; gap: 5px; }
     .work-log-heading { flex-basis: 100px; }
