@@ -128,7 +128,7 @@
     display: grid;
     place-items: center;
     min-width: 0;
-    height: clamp(120px, 22dvh, 220px);
+    height: clamp(182px, 22dvh, 230px);
     border-radius: 18px;
     background: radial-gradient(ellipse at 50% 55%, var(--selection), transparent 70%);
 }
@@ -167,14 +167,42 @@
         border-radius: 16px;
         z-index: 3;
     }
-    .live-visual { position: relative; border-radius: 18px; }
-    .live-visual-bar { position: absolute; bottom: 10px; inset-inline: 10px; background: var(--raised); border-radius: 12px; }
-    .live-preview { height: 100%; max-height: none; }
-    .live-avatar { height: 100%; }
-    .live-actions { padding: 8px; border-radius: 22px; background: var(--raised); }
-    .live-tools, .live-start { flex-basis: 100%; }
-    .live-start { border-radius: 16px; }
-    .live-tool { min-height: 54px; border-radius: 14px; }
+    /* Only the side panel has an explicit, flexible row for the stage. */
+    :where(.layout:not(:has(.modal-backdrop[data-docked=true]))) .live-panel {
+        & .live-visual { position: relative; border-radius: 18px; }
+        & .live-visual-bar { position: absolute; bottom: 10px; inset-inline: 10px; background: var(--raised); border-radius: 12px; }
+        & .live-preview { height: 100%; max-height: none; }
+        & .live-avatar { height: auto; align-self: stretch; }
+        & .live-actions { padding: 8px; border-radius: 22px; background: var(--raised); }
+        & .live-tools, & .live-start { flex-basis: 100%; }
+        & .live-start { border-radius: 16px; }
+        & .live-tool { min-height: 54px; border-radius: 14px; }
+        & .live-privacy { text-align: center; }
+    }
+}
+
+/* Inline calls share the composer with the chat. Use its available width. */
+.layout:has(.modal-backdrop[data-docked=true]) .composer-tools:has(.live-panel) {
+    container: inline-live / inline-size;
+}
+@media (width < 980px), (height < 580px) {
+    .composer-tools:has(.live-panel) { container: inline-live / inline-size; }
+}
+@container inline-live (min-width: 620px) {
+    .live-panel {
+        grid-template-columns: minmax(270px, 38%) minmax(0, 1fr);
+        gap: 8px 16px;
+        align-items: center;
+    }
+    .live-panel > * { grid-column: 2; }
+    .live-panel > :is(.live-avatar, .live-visual) {
+        grid-column: 1;
+        grid-row: 1 / span 5;
+    }
+    .live-avatar { min-height: 230px; height: auto; align-self: stretch; }
+    .live-actions { gap: 6px; }
+    .live-start, .live-tools { flex-basis: 100%; }
+    .live-tools { background: var(--raised); border-radius: 12px; padding: 4px; }
     .live-privacy { text-align: center; }
 }
 .live-avatar { position: relative; overflow: hidden; }

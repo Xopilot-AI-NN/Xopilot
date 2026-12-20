@@ -328,6 +328,20 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
             await check('Жест ИИ', "return window.lastLive.dataset.gesture==='nod';");
             await click('Помахать');
             await check('Взмах лапой', "return window.lastLive.dataset.gesture==='wave';");
+            if (i===0 && await evaluate("return innerWidth>=980 && innerHeight>=580;")) {
+                await click('Открыть Canvas рядом');
+                await until("return !!document.querySelector('.dialog-canvas[role=complementary]');", 'Canvas не закрепился рядом с Live');
+                await check('При открытом Canvas видны питомец и его кнопки', `
+                    const stage=document.querySelector('.live-avatar');
+                    const canvas=stage.querySelector('canvas').getBoundingClientRect();
+                    const buttons=stage.querySelector('.live-avatar-tools').getBoundingClientRect();
+                    const box=stage.getBoundingClientRect();
+                    return canvas.height>=128 && buttons.top>=canvas.bottom-1 &&
+                        buttons.bottom<=box.bottom && buttons.left>=box.left && buttons.right<=box.right;
+                `);
+                await close();
+                await until("return !document.querySelector('.dialog-canvas') && !!document.querySelector('.live-avatar[data-ready=true]');", 'Питомец исчез после закрытия Canvas');
+            }
             await click('Закрыть панель Live');
             await until("return !document.querySelector('.live-panel');",'Панель не закрылась');
             await check('Освобождение сцены', "const done=!window.lastLive.avatar;delete window.lastLive;return done;");
