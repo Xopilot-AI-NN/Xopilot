@@ -72,6 +72,7 @@ function hideFlare() {
 function update() {
     frame = 0;
     if (!host.isConnected) { dispose(); return; }
+    const writing = tailChanged;
     tailChanged = false;
     const next = target?.isConnected && target.matches(selector) ? target : scope.querySelector(selector);
     if (next !== target) {
@@ -100,6 +101,9 @@ function update() {
     const y = point.y - bounds.top;
     const position = `translate3d(${x}px, ${y}px, 0)`;
     if (!previous || Math.abs(x - previous.x) > 0.5 || Math.abs(y - previous.y) > 0.5) {
+        // Ease short advances only. Wraps and scrolls must snap to the new line.
+        const glide = writing && previous && Math.abs(y-previous.y)<2 && Math.abs(x-previous.x)<100;
+        flare.style.transition = glide ? 'transform 85ms cubic-bezier(.16,.76,.27,1)' : 'none';
         flare.style.transform = position;
         previous = { x, y };
     }

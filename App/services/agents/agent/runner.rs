@@ -94,6 +94,65 @@ fn live_gestures_are_restricted_to_valid_prefixes() {
     );
 }
 
+// Preview only the reply body. Never interpret a partial object as an action.
+fn visible_reply(raw: &str) -> Option<String> {
+    let raw = raw.trim_start();
+    if raw.starts_with('{') {
+        for suffix in ["", "}", "\"}"] {
+            if let Ok(value) = serde_json::from_str::<Value>(
+                &format!("{raw}{suffix}"),
+            ) {
+                let fields = value.as_object()?;
+                if !fields.keys().all(|key| {
+                    matches!(
+                        key.as_str(),
+                        "final" | "gesture"
+                    )
+                }) {
+                    return None;
+                }
+                let text = fields.get("final")?.as_str()?;
+                if text.trim_start().starts_with(['{', '<'])
+                {
+                    return None;
+                }
+                return Some(text.to_owned());
+            }
+        }
+        None
+    } else if raw.starts_with(['[', '<', '`'])
+        || raw.contains("<|tool_call>")
+        || raw.contains("{\"tool")
+    {
+        None
+    } else {
+        Some(raw.to_owned())
+    }
+}
+
+#[test]
+fn preview_decodes_text_without_exposing_commands() {
+    assert_eq!(
+        visible_reply(
+            r#"{"gesture":"wave","final":"Привет!\nКак"#
+        )
+        .as_deref(),
+        Some("Привет!\nКак")
+    );
+    assert_eq!(
+        visible_reply("Текст").as_deref(),
+        Some("Текст")
+    );
+    for input in [
+        r#"{"tool":"create_canvas","arguments":{"content":"draft"#,
+        r#"{"final":"a\"#,
+        r#"{"final":"ok","tool":"x"}"#,
+        "<|tool_call>call:read_canvas{",
+    ] {
+        assert!(visible_reply(input).is_none());
+    }
+}
+
 // Preview only. Never execute a repaired or incomplete call.
 fn canvas_draft(raw: &str) -> Option<String> {
     let raw = raw.trim_start();
@@ -268,9 +327,16 @@ pub async fn run(
             let (internal, mut chunks) =
                 mpsc::unbounded_channel::<String>();
             let events = context.events.clone();
+            let preview = !context.settings.enabled
+                && !context.settings.read_only
+                && !compose;
+            if preview && (step > 0 || empty_retries > 0) {
+                let _ = events.send(Event::ResetText);
+            }
             let collector = tokio::spawn(async move {
                 let mut raw = String::new();
                 let mut animated = false;
+                let mut shown = 0;
                 let mut last = None::<std::time::Instant>;
                 while let Some(chunk) = chunks.recv().await
                 {
@@ -294,6 +360,19 @@ pub async fn run(
                     }) {
                         last =
                             Some(std::time::Instant::now());
+                        if preview
+                            && let Some(text) =
+                                visible_reply(&raw)
+                            && let Some(delta) =
+                                text.get(shown..)
+                            && !delta.is_empty()
+                        {
+                            shown = text.len();
+                            let _ =
+                                events.send(Event::Text(
+                                    delta.to_owned(),
+                                ));
+                        }
                         if let Some(text) = if compose
                             && raw
                                 .trim_start()

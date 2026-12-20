@@ -265,6 +265,15 @@ const server = http.createServer(async (request, response) => {
         jsonReply(JSON.stringify(read?{final:'Проверенный список документов прочитан'}:{tool:'list_canvases',arguments:{}}));return;
     }
     if(String(message.messages.filter(m=>m.role==='user').at(-1)?.content).includes('Задача нового режима')){jsonReply(JSON.stringify({final:'Ответ расширенного режима'}));return;}
+    if (process.env.XOPILOT_COMPOSER_STATUS_ONLY && latest === 'Проверка этапов ответа') {
+        response.writeHead(200, {'Content-Type':'text/event-stream'});
+        await wait(300);
+        if (response.destroyed) return;
+        response.write('data: ' + JSON.stringify({choices:[{delta:{content:'{"final":"Начало ответа.'}}]}) + '\n\n');
+        await wait(1800);
+        if (!response.destroyed) response.end('data: '+JSON.stringify({choices:[{delta:{content:' **Markdown** и окончание ответа."}'}}],usage:{prompt_tokens:120,completion_tokens:30}})+'\n\ndata: [DONE]\n\n');
+        return;
+    }
     if(message.messages[0]?.content?.includes('Xopilot tool protocol')){
         const turn=agentRequests++,step=turn%3,run=Math.floor(turn/3);
         const answer=step===0?{tool:'read_project_file',arguments:{path:'example.txt'}}:
@@ -273,15 +282,6 @@ const server = http.createServer(async (request, response) => {
         await wait(450);
         response.writeHead(200,{'Content-Type':'application/json'});
         response.end(JSON.stringify({choices:[{message:{content:JSON.stringify(answer)}}]}));return;
-    }
-    if (process.env.XOPILOT_COMPOSER_STATUS_ONLY && latest === 'Проверка этапов ответа') {
-        response.writeHead(200, {'Content-Type':'text/event-stream'});
-        await wait(300);
-        if (response.destroyed) return;
-        response.write('data: ' + JSON.stringify({choices:[{delta:{content:'Начало ответа.'}}]}) + '\n\n');
-        await wait(1800);
-        if (!response.destroyed) response.end('data: '+JSON.stringify({choices:[{delta:{content:' **Markdown** и окончание ответа.'}}],usage:{prompt_tokens:120,completion_tokens:30}})+'\n\ndata: [DONE]\n\n');
-        return;
     }
     response.writeHead(200, {'Content-Type':'text/event-stream'});
     response.write('data: ' + JSON.stringify({choices:[{delta:{content:JSON.stringify(message.messages).includes('Уточнение пользователя')?'Уточнение учтено.\n\n':'Потоковый ответ.\n\n'}}]}) + '\n\n');
@@ -894,7 +894,7 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
             await click('Отправить сообщение');
             await until("return !!document.querySelector('button[title=\"Остановить ответ\"]') && !document.querySelector('.composer-tools .live-toggle');", 'Во время ответа Live не заменена остановкой');
             await until("return document.querySelector('.agent-inline-label')?.textContent.includes('Жду ответ модели') && !document.querySelector('.reply-in-flight article');", 'Статус ожидания модели не виден');
-            await until("return document.querySelector('.agent-inline-label')?.textContent.includes('Получаю ответ') && document.querySelector('.reply-in-flight article')?.textContent.includes('Начало ответа');", 'Первый SSE-фрагмент не обновил статус');
+            await until("return document.querySelector('.agent-inline-label')?.textContent.includes('Получаю ответ') && document.querySelector('.reply-in-flight article')?.textContent.trim()==='Начало ответа.';", 'Первый SSE-фрагмент не обновил статус');
             await check('Поток виден до завершения запроса', "return document.querySelector('.agent-inline-label')?.dataset.working==='true' && !!document.querySelector('.work-service-step[data-tool=model_step_v1][data-state=running]') && !document.querySelector('.reasoning-trace');");
             await until("return document.querySelector('.chat-work-log:not([open])') && !document.querySelector('.agent-inline-label');", 'Журнал ответа не свернулся');
             await evaluate("document.querySelector('.chat-work-log summary').click();return true;");
@@ -911,7 +911,7 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
                 const [context,request,session]=[...panel.children].map(node=>node.textContent);
                 const rect=panel.getBoundingClientRect();
                 return request.includes('Вход: 160 ток.') && request.includes('Ответ: 35 ток.') && request.includes('Всего: 195 ток.') && request.includes('Точность: точный подсчёт')
-                    && context.includes('Лимит контекста: 1\u202f000\u202f000') && context.includes('Свободно до ответа: 999\u202f880') && context.includes('Клиент не задаёт резерв')
+                    && context.includes('Лимит контекста: 1\u202f000\u202f000') && request.includes('Вход для основного ответа: 120') && context.includes('Свободно до ответа: ≈') && context.includes('Клиент не задаёт резерв')
                     && session.includes('Запросов: 1 · Вызовов модели: 2') && session.includes('Вход: 160 · Ответ: 35')
                     && context.includes('<1%') && rect.left>=0 && rect.right<=innerWidth && rect.top>=header.getBoundingClientRect().bottom
                     && !document.querySelector('.composer .chat-generation-metrics');
