@@ -69,6 +69,19 @@ export function mount(host) {
   function pose(name,x,y,z) { bone(name)?.rotation.set(x,y,z,'YXZ'); }
   const actions=['wave','nod','shake','bow','cheer','smile','wink','laugh','surprise','sad','angry','think','shrug','dance','clap','look_left','look_right','stretch'];
   const weights=new Map();
+  // Work in the normalized humanoid frame. The forearm must compensate
+  // for the shoulder rotation to bring both palms to the centre plane.
+  const axis=new T.Vector3(), direction=new T.Vector3();
+  const shoulder=new T.Quaternion(), forearm=new T.Quaternion();
+  function clapPose(side,s,weight,contact){
+    const upper=bone(side+'UpperArm'), lower=bone(side+'LowerArm');
+    if(!upper || !lower)return;
+    axis.set(s,0,0);
+    shoulder.setFromUnitVectors(axis,direction.set(s*(.36-.36*contact),-.54,.84).normalize());
+    forearm.setFromUnitVectors(axis,direction.set(-s*(.25+.55*contact),.34,.83-.33*contact).normalize());
+    upper.quaternion.slerp(shoulder,weight);
+    lower.quaternion.slerp(shoulder.invert().multiply(forearm),weight);
+  }
   let attention=0, pondering=0, speech=0;
   function play(action) {
     if (!vrm) return;
@@ -124,12 +137,13 @@ export function mount(host) {
     for(const side of ['left','right']){
       const s=side==='right'?-1:1, w=s<0?wave:0;
       const lift=s<0?talk*(.5+.5*groove):0;
-      const palms=clap*(.5+.5*Math.cos(t*12));
-      pose(side+'UpperArm',0,-s*(.13+.45*clap+.09*lift),
-        s*(-1.32+w*1.46+amount('cheer')*2.35+stretch*2.66+shrug*.48+dance*(1.18+s*.52*groove)+.26*lift+.23*clap));
-      pose(side+'LowerArm',0,-s*(.12+w*.12+shrug*.65+.42*lift+clap*1.38+.39*palms),
-        s*(w*(1.32+.34*beat)+amount('cheer')*.21+shrug*1.62+dance*.8+.3*lift+clap*1.42));
+      const palms=.5+.5*Math.cos(t*12);
+      pose(side+'UpperArm',0,-s*(.13+.09*lift),
+        s*(-1.32+w*1.46+amount('cheer')*2.35+stretch*2.66+shrug*.48+dance*(1.18+s*.52*groove)+.26*lift));
+      pose(side+'LowerArm',0,-s*(.12+w*.12+shrug*.65+.42*lift),
+        s*(w*(1.32+.34*beat)+amount('cheer')*.21+shrug*1.62+dance*.8+.3*lift));
       pose(side+'Hand',0,s*shrug*.7,s*(w*(.19+.23*beat)+dance*.27*groove));
+      if(clap)clapPose(side,s,clap,palms);
       if(builtin) {
         const eye=vrm.scene.getObjectByName('eye'+side);
         const closed=Math.max(blink,s<0?amount('wink'):0,.8*laugh);
