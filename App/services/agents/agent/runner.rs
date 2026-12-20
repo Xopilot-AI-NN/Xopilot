@@ -60,6 +60,27 @@ fn explicit_canvas_article_uses_a_single_text_call() {
     );
 }
 
+const GESTURES: &[&str] = &[
+    "wave",
+    "nod",
+    "shake",
+    "bow",
+    "cheer",
+    "smile",
+    "wink",
+    "laugh",
+    "surprise",
+    "sad",
+    "angry",
+    "think",
+    "shrug",
+    "dance",
+    "clap",
+    "look_left",
+    "look_right",
+    "stretch",
+];
+
 // A single optional prefix in Live responses, never arbitrary code or tool arguments.
 fn live_gesture(raw: &str) -> Option<&'static str> {
     let tail = raw
@@ -72,13 +93,16 @@ fn live_gesture(raw: &str) -> Option<&'static str> {
         .trim_start()
         .strip_prefix('"')?;
     let (name, _) = tail.split_once('"')?;
-    ["wave", "nod", "shake", "bow", "cheer", "smile"]
-        .into_iter()
-        .find(|action| *action == name)
+    GESTURES.iter().copied().find(|action| *action == name)
 }
 
 #[test]
 fn live_gestures_are_restricted_to_valid_prefixes() {
+    for &action in GESTURES {
+        let raw = serde_json::json!({"gesture":action})
+            .to_string();
+        assert_eq!(live_gesture(&raw), Some(action));
+    }
     assert_eq!(
         live_gesture(r#"{"gesture": "wave", "final":"Hi"#),
         Some("wave")
@@ -228,7 +252,7 @@ pub async fn run(
     let live_avatar = context.settings.live_avatar
         && !context.settings.read_only;
     if live_avatar {
-        messages[0]["content"] = format!("{}\nLive 3D companion: for a requested gesture or a natural nonverbal reaction, put gesture FIRST in a final JSON, e.g. {{\"gesture\":\"wave\",\"final\":\"Привет!\"}}. Allowed: wave, nod, shake, bow, cheer, smile. No gesture for unrelated tasks. Never describe tool syntax aloud.",messages[0]["content"].as_str().unwrap_or_default()).into();
+        messages[0]["content"] = format!("{}\nLive 3D companion: for a requested gesture or a natural nonverbal reaction, put gesture FIRST in a final JSON, e.g. {{\"gesture\":\"wave\",\"final\":\"Привет!\"}}. Choose from {}. Match requested motions, emotion, humor or emphasis when appropriate. Skip for neutral replies. Never describe tool syntax aloud.",messages[0]["content"].as_str().unwrap_or_default(),GESTURES.join(", ")).into();
     }
     let _lifetime = context.control.close_on_drop();
     let mut logical = messages.clone();

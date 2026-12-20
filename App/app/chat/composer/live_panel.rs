@@ -623,6 +623,8 @@ pub fn LiveButton(visible: bool) -> Element {
                     }
                 }
                 div { class:"live-avatar", hidden: source != Source::Off, "data-speaking": speaking.to_string(),
+                    "data-listening": (stage==Some(Phase::Listening)).to_string(),
+                    "data-thinking": matches!(stage,Some(Phase::Recognizing | Phase::Answering)).to_string(),
                     if *avatar.read() {
                         canvas { "aria-label":"3D-питомец Live",
                             onmounted:move |_| {

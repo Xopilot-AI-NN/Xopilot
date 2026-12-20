@@ -67,9 +67,12 @@ export function mount(host) {
   });
   const bone=name=>vrm.humanoid.getNormalizedBoneNode(name);
   function pose(name,x,y,z) { bone(name)?.rotation.set(x,y,z,'YXZ'); }
+  const actions=['wave','nod','shake','bow','cheer','smile','wink','laugh','surprise','sad','angry','think','shrug','dance','clap','look_left','look_right','stretch'];
+  const weights=new Map();
+  let attention=0, pondering=0, speech=0;
   function play(action) {
     if (!vrm) return;
-    if(!['wave','nod','shake','bow','cheer','smile'].includes(action))return;
+    if(!actions.includes(action))return;
     gesture=action;
     start=performance.now();
     host.dataset.gesture=action;
@@ -87,36 +90,61 @@ export function mount(host) {
     if(dt<1/(gesture || speaking?30:18)){draw();return;}
     last=now;
     const t=now/1000, elapsed=(now-start)/1000;
-    const progress=Math.min(1,elapsed/2.1);
+    const progress=Math.min(1,elapsed/(gesture==="dance"?4:2.1));
     const blend=Math.min(1,progress*5,(1-progress)*5);
     const strength=blend*blend*(3-2*blend);
     if(progress===1){gesture='';delete host.dataset.gesture;}
-    const amount=name=>gesture===name?strength:0;
-    const sway=reduce.matches?0:Math.sin(t*1.95);
-    const blink=reduce.matches?0:Math.max(0,1-Math.abs(t%4.17-2)*12);
-    const voice=speaking ? .22+.46*Math.abs(Math.sin(t*13)*Math.cos(t*7)):0;
-    const happy=Math.max(amount('smile'),amount('cheer'),amount('wave')*.65);
-    const wave=amount('wave'), beat=Math.sin(elapsed*9);
-    pose('spine',.36*amount('bow')+.014*sway,0,.032*wave);
-    pose('head',.025*sway+.21*amount('nod')*Math.sin(elapsed*7)+.22*amount('bow'),
-      .035*sway+.32*amount('shake')*beat,.075*happy);
+    // Fade the previous gesture out even when a new reaction interrupts it.
+    const smooth=(from,to)=>T.MathUtils.damp(from,to,13,Math.min(dt,.1));
+    for(const action of actions){
+      const value=smooth(weights.get(action)||0,gesture===action?strength:0);
+      weights.set(action,value<.001?0:value);
+    }
+    const amount=name=>weights.get(name);
+    const motion=reduce.matches?0:1;
+    attention=smooth(attention,motion*Number(host.dataset.listening==='true'));
+    pondering=smooth(pondering,motion*Number(host.dataset.thinking==='true'));
+    speech=smooth(speech,Number(speaking));
+    const sway=motion*Math.sin(t*1.95);
+    const blink=motion*Math.max(0,1-Math.abs((t+.25*Math.sin(t))%4.17-2)*10);
+    const voice=speech*(.14+.62*Math.abs(Math.sin(t*13)*Math.cos(t*7)));
+    const laugh=amount('laugh'), dance=amount('dance'), clap=amount('clap');
+    const surprise=amount('surprise'), sad=amount('sad'), angry=amount('angry');
+    const happy=Math.max(amount('smile'),amount('cheer'),amount('wave')*.65,laugh,clap*.7,dance*.7);
+    const wave=amount('wave'), beat=Math.sin(t*9), groove=Math.sin(t*5);
+    const think=Math.max(amount('think'),.45*pondering);
+    const shrug=amount('shrug'), stretch=amount('stretch');
+    const talk=motion*speech;
+    const look=.55*(amount('look_left')-amount('look_right'));
+    pose('spine',.36*amount('bow')+.014*sway+.06*attention+.09*sad-.1*stretch,
+      dance*.21*groove,.032*wave+dance*.12*groove);
+    pose('chest',.04*beat*laugh-.05*surprise,.05*talk*groove,.06*think);
+    pose('head',.025*sway+.21*amount('nod')*Math.sin(t*7)+.22*amount('bow')+.18*sad-.14*surprise-.1*think+.04*talk*groove,
+      .035*sway+.32*amount('shake')*beat+look+.18*think,.075*happy-.16*think+.08*attention+.13*shrug+.11*dance*groove);
     for(const side of ['left','right']){
       const s=side==='right'?-1:1, w=s<0?wave:0;
-      pose(side+'UpperArm',0,-s*.13,s*(-1.32+w*1.46+amount('cheer')*2.35));
-      pose(side+'LowerArm',0,-s*(.12+w*.12),s*(w*(1.32+.34*beat)+amount('cheer')*.21));
-      pose(side+'Hand',0,0,s*w*(.19+.23*beat));
+      const lift=s<0?talk*(.5+.5*groove):0;
+      const palms=clap*(.5+.5*Math.cos(t*12));
+      pose(side+'UpperArm',0,-s*(.13+.45*clap+.09*lift),
+        s*(-1.32+w*1.46+amount('cheer')*2.35+stretch*2.66+shrug*.48+dance*(1.18+s*.52*groove)+.26*lift+.23*clap));
+      pose(side+'LowerArm',0,-s*(.12+w*.12+shrug*.65+.42*lift+clap*1.38+.39*palms),
+        s*(w*(1.32+.34*beat)+amount('cheer')*.21+shrug*1.62+dance*.8+.3*lift+clap*1.42));
+      pose(side+'Hand',0,s*shrug*.7,s*(w*(.19+.23*beat)+dance*.27*groove));
       if(builtin) {
         const eye=vrm.scene.getObjectByName('eye'+side);
-        eye.scale.y=.064*(1-.93*blink-.15*happy*(1-blink));
-        vrm.scene.getObjectByName('shine'+side).visible=blink<.5;
+        const closed=Math.max(blink,s<0?amount('wink'):0,.8*laugh);
+        eye.scale.y=.064*(1-.93*closed+(.23*surprise-.18*happy-.3*angry-.22*sad)*(1-closed));
+        eye.rotation.z=s*(.32*angry-.26*sad);
+        vrm.scene.getObjectByName('shine'+side).visible=closed<.5;
       }
     }
-    if(builtin) vrm.scene.getObjectByName('muzzle').scale.y=.014+.052*voice;
-    for(const [name,value] of [['aa',voice],['blink',blink],['happy',happy]]) vrm.expressionManager?.setValue(name,value);
+    if(builtin) vrm.scene.getObjectByName('muzzle').scale.y=.014+.052*voice+.022*surprise+.018*laugh;
+    for(const [name,value] of [['aa',Math.max(voice,.45*laugh)],['blink',blink],['blinkRight',amount('wink')*(1-blink)],
+      ['happy',happy],['sad',sad],['angry',angry],['surprised',surprise]]) vrm.expressionManager?.setValue(name,value);
     vrm.update(Math.min(.05,dt));
     camera.position.set(0,height*.55,height*Math.max(2.18,1.96/camera.aspect));
     renderer.render(scene,camera);
-    if(!reduce.matches || speaking || gesture) draw();
+    if(!reduce.matches || speaking || gesture || speech>.001 || [...weights.values()].some(Boolean)) draw();
   }
   async function load(file) {
     if(loading)return;

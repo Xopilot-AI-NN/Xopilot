@@ -321,6 +321,16 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
                     return true;
                 `);
                 await until("return document.querySelector('.live-avatar')?.dataset.model==='custom';",'Локальная VRM не загружена');
+                const runner=fs.readFileSync(path.join(repository,'App/services/agents/agent/runner.rs'),'utf8');
+                const gestures=runner.match(/const GESTURES:[^=]+= &\[([^\]]+)\]/)[1].match(/[a-z_]+/g);
+                assert.ok(gestures.includes('wave'));
+                for(const name of gestures) {
+                    assert.ok(await evaluate(`
+                        const host=document.querySelector('.live-avatar');
+                        host.dispatchEvent(new CustomEvent('live-gesture',{detail:${JSON.stringify(name)}}));
+                        return host.dataset.gesture===${JSON.stringify(name)};
+                    `),name);
+                }
                 await click('Рыжик');
                 await until("return document.querySelector('.live-avatar')?.dataset.model==='cat';",'Не восстановлен питомец');
             }
