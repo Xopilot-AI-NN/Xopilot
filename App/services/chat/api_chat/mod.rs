@@ -50,8 +50,8 @@ pub(crate) use registry::{
     CatalogModel, ConnectResult, ProviderSummary,
     catalog_models, connect_provider, disconnect_provider,
     discover_migrated_catalogs, providers,
-    refresh_provider, selected_context_cache,
-    set_model_hidden,
+    refresh_provider, saved_configuration,
+    selected_context_cache, set_model_hidden,
 };
 pub use registry::{
     KEY, SavedApiModel, configuration, is_api_selected,

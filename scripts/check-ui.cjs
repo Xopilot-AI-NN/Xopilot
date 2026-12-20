@@ -349,6 +349,26 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
         }
         return;
     }
+    if (process.env.XOPILOT_LIVE_MODEL_UI_ONLY) {
+        await openModelCatalog();
+        await click('Подключить API');
+        const apiRoot = `http://127.0.0.1:${server.address().port}`;
+        await connectApi(apiRoot + '/beta/v1', {key:'fixture-beta'});
+        await click('Новое подключение');
+        await connectApi(apiRoot + '/alpha/v1', {key:'fixture-alpha'});
+        await selectCatalogModel('alpha-model-id');
+        for (let pass=0; pass<2; pass++) {
+            await click('Настройки');
+            await click('Персонализация');
+            if (!pass) {
+                await click('Модель Live');
+                await evaluate("const row=[...document.querySelectorAll('[role=option]')].find(el=>el.textContent.includes('beta-model-id'));setTimeout(()=>row.click(),0);return !!row;");
+            }
+            await until("return document.querySelector('#live-model-choice')?.textContent.includes('beta-model-id') && document.body.innerText.includes('alpha-model-id');",'Выбор моделей Live и чата не сохранён');
+            if (!pass) { await close(); await wait(600); await stop(); await start(); }
+        }
+        return;
+    }
     if (process.env.XOPILOT_CACHE_UI_ONLY) {
         await openModelCatalog();
         await click('Подключить API');

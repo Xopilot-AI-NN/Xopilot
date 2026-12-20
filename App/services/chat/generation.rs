@@ -94,7 +94,14 @@ pub fn selected(store: &Store) -> Result<Configuration> {
                 .unwrap_or_else(|| "auto".into()),
         ))
     })?;
-    let spec = model_installer::model(&filename)
+    local(&filename, backend)
+}
+
+fn local(
+    filename: &str,
+    backend: String,
+) -> Result<Configuration> {
+    let spec = model_installer::model(filename)
         .context("Выберите модель перед отправкой")?;
     ensure!(
         super::litert::available(),
@@ -111,21 +118,77 @@ pub fn selected(store: &Store) -> Result<Configuration> {
         backend,
     })
 }
+pub fn live_choice(store: &Store) -> Result<String> {
+    store.with(|db| {
+        Ok(db
+            .get_setting("live_model")?
+            .unwrap_or_else(|| "chat".into()))
+    })
+}
+
+fn audio_local(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    name.contains("e2b")
+        || name.contains("e4b")
+        || name.contains("12b")
+}
+
+pub fn live_models(
+    store: &Store,
+) -> Result<Vec<(String, String)>> {
+    let mut choices = Vec::new();
+    if super::litert::available() {
+        for spec in model_installer::MODELS {
+            if audio_local(spec.filename)
+                && model_installer::installed_path(*spec)
+                    .is_ok()
+            {
+                choices.push((
+                    format!("local:{}", spec.filename),
+                    format!("LiteRT · {}", spec.name),
+                ));
+            }
+        }
+    }
+    for m in api_chat::saved_models(store)? {
+        choices.push((
+            format!("api:{}", m.id),
+            format!("API · {} · {}", m.model, m.url),
+        ));
+    }
+    Ok(choices)
+}
+
 /// Проверяю аудиовозможности до открытия микрофона. Крупные текстовые Gemma не получают WAV.
 pub fn audio_configuration(
     store: &Store,
 ) -> Result<Configuration> {
-    let config = selected(store)?;
+    let choice = live_choice(store)?;
+    let config = if choice == "chat" {
+        selected(store)?
+    } else if let Some(id) = choice.strip_prefix("api:") {
+        let config =
+            api_chat::saved_configuration(store, id)?;
+        api_chat::require_chat(&config)?;
+        Configuration::Api(config)
+    } else {
+        let filename = choice
+            .strip_prefix("local:")
+            .context("Выберите модель Live заново")?;
+        let backend = store.with(|db| {
+            Ok(db
+                .get_setting("llm_backend")?
+                .unwrap_or_else(|| "auto".into()))
+        })?;
+        local(filename, backend)?
+    };
     if let Configuration::Local { path, .. } = &config {
         let name = path
             .file_name()
             .and_then(|n| n.to_str())
-            .unwrap_or_default()
-            .to_ascii_lowercase();
+            .unwrap_or_default();
         ensure!(
-            name.contains("e2b")
-                || name.contains("e4b")
-                || name.contains("12b"),
+            audio_local(name),
             "Для диктовки и Live выберите аудиомодель Gemma E2B, E4B или 12B Unified"
         );
     }

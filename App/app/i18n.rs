@@ -725,8 +725,12 @@ pub fn english(label: &str) -> &str {
             "Default model for chat messages."
         }
         "Модель Live" => "Live model",
-        "Используется выбранная модель чата. Для диктовки и Live нужна поддержка аудиовложений." => {
-            "Live uses your chat model. Dictation and Live require audio input support."
+        "Как в чате" => "Same as chat",
+        "Модель недоступна" => {
+            "Model unavailable"
+        }
+        "Для звонков и диктовки выберите установленную или подключённую модель с поддержкой аудио. Выбор применяется со следующего звонка." => {
+            "Choose an installed or connected audio-capable model for calls and dictation. Changes apply to the next call."
         }
         "Выберите аудиомодель" => {
             "Choose an audio model"

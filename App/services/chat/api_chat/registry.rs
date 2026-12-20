@@ -656,6 +656,26 @@ pub fn saved_models(
         .collect())
 }
 
+pub(crate) fn saved_configuration(
+    store: &Store,
+    id: &str,
+) -> Result<ApiConfig> {
+    store.with(|db| {
+        let settings = Settings::load(db)?;
+        let registry = &settings.registry;
+        let model =
+            &registry.models[registry.model_index(id)?];
+        ensure!(
+            !model.hidden && !model.unavailable,
+            "Модель Live недоступна"
+        );
+        registry
+            .provider(&model.provider)?
+            .config(&model.model)
+            .validate()
+    })
+}
+
 pub fn select_saved_model(
     store: &Store,
     id: &str,

@@ -572,6 +572,42 @@ fn live_pinned_configuration_ignores_subsequent_provider_switch()
     )
     .unwrap();
 
+    assert!(
+        generation::audio_configuration(&store).unwrap()
+            == generation::selected(&store).unwrap()
+    );
+    let choice = generation::live_models(&store)
+        .unwrap()
+        .into_iter()
+        .find(|(_, title)| title.contains("live-model-a"))
+        .unwrap()
+        .0;
+    store
+        .with(|db| {
+            db.set_setting("live_model", &choice)?;
+            Ok(())
+        })
+        .unwrap();
+    drop(store);
+    let store = Store::new(
+        Database::open(
+            dir.path().join("live.db"),
+            &"c".repeat(64),
+        )
+        .unwrap(),
+    );
+    assert!(
+        generation::audio_configuration(&store).unwrap()
+            == pinned
+    );
+    api_chat::remove_saved_model(
+        &store,
+        choice.strip_prefix("api:").unwrap(),
+    )
+    .unwrap();
+    assert!(
+        generation::audio_configuration(&store).is_err()
+    );
     let current = generation::selected(&store).unwrap();
     match (&pinned, &current) {
         (
