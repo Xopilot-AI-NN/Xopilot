@@ -61,6 +61,15 @@ struct Proposal {
 #[derive(Clone)]
 pub struct Session(Arc<Grant>);
 
+// libc inode widths vary by Linux ABI. Compare in MetadataExt's lossless units.
+#[cfg(all(target_os = "linux", feature = "desktop"))]
+fn directory_identity(
+    device: impl Into<u64>,
+    inode: impl Into<u64>,
+) -> (u64, u64) {
+    (device.into(), inode.into())
+}
+
 struct Grant {
     owner: Store,
     chat: i64,
@@ -147,7 +156,10 @@ impl Session {
         let identity = {
             use std::os::unix::fs::MetadataExt;
             let metadata = root.metadata()?;
-            (metadata.dev(), metadata.ino())
+            directory_identity(
+                metadata.dev(),
+                metadata.ino(),
+            )
         };
         if let Some(previous) = previous {
             ensure!(
@@ -357,7 +369,7 @@ impl Session {
                 let mut metadata = std::mem::MaybeUninit::<libc::stat>::uninit();
                 if libc::stat(c".".as_ptr(), metadata.as_mut_ptr()) != 0 { return Err(std::io::Error::last_os_error()); }
                 let metadata = metadata.assume_init();
-                if (metadata.st_dev as u64, metadata.st_ino as u64) != identity { return Err(std::io::Error::from_raw_os_error(libc::EACCES)); }
+                if directory_identity(metadata.st_dev, metadata.st_ino) != identity { return Err(std::io::Error::from_raw_os_error(libc::EACCES)); }
                 Ok(())
             });
             }
@@ -570,10 +582,10 @@ pub(super) fn open_app(
             .spawn()
             .with_context(|| format!("Приложение «{target}» не найдено или не удалось запустить"))?;
         let _ = child;
-        return Ok(serde_json::json!({
+        Ok(serde_json::json!({
             "target": target,
             "status": "launched",
-        }));
+        }))
     }
     #[cfg(not(all(
         target_os = "linux",
@@ -679,13 +691,13 @@ pub(super) async fn run_command(
         if err_buf.len() > CMD_OUTPUT_LIMIT {
             err.push_str("\n[вывод усечён]");
         }
-        return Ok(serde_json::json!({
+        Ok(serde_json::json!({
             "exit_code": status.code(),
             "success": status.success(),
             "cwd": workdir.display().to_string(),
             "stdout": out,
             "stderr": err,
-        }));
+        }))
     }
     #[cfg(not(all(
         target_os = "linux",

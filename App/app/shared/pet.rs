@@ -441,7 +441,7 @@ fn desktop_reason(
         LayerShellProtocol => {
             "Композитор не поддерживает layer-shell"
         }
-        MonitorUnavailable => "Монитор недоступен",
+        NoMonitor => "Монитор недоступен",
         NoRgbaVisual => {
             "Система не предоставляет прозрачную поверхность"
         }

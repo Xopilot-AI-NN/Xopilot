@@ -41,7 +41,7 @@ pub enum Unavailable {
     NotWayland,
     LayerShellLibrary,
     LayerShellProtocol,
-    MonitorUnavailable,
+    NoMonitor,
     NoRgbaVisual,
 }
 
@@ -155,7 +155,7 @@ impl DesktopPet {
         if !(0..display.n_monitors()).any(|i| {
             display.monitor(i).as_ref() == Some(monitor)
         }) {
-            return Err(Unavailable::MonitorUnavailable);
+            return Err(Unavailable::NoMonitor);
         }
         let visual = display
             .default_screen()
