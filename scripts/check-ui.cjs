@@ -296,6 +296,45 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
 (async () => {
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     await start();
+    if (process.env.XOPILOT_AVATAR_UI_ONLY) {
+        for (let i=0; i<6; i++) {
+            await click('Live — голосовой разговор');
+            await until("return !!document.querySelector('.live-avatar[data-ready=true]');", 'Модель не открылась').catch(async error=>{
+                console.error(await evaluate("return [typeof window.xopilotAvatar, document.querySelector('.live-avatar output')?.textContent, !!document.createElement('canvas').getContext('webgl2')];"));
+                throw error;
+            });
+            await check('Размер и положение Live', `
+                const rect=document.querySelector('.live-panel').getBoundingClientRect();
+                const canvas=document.querySelector('.live-avatar canvas');
+                return canvas.width>0 && canvas.height>0 && rect.right<=innerWidth &&
+                    (innerWidth<980 || innerHeight<580 || rect.left>=document.querySelector('.main').getBoundingClientRect().right);
+            `);
+            if (i===0) {
+                const {cat}=await import('../tools/live-avatar/cat.mjs');
+                const model=await cat();
+                await evaluate(`
+                    const input=document.querySelector('.live-avatar input');
+                    const files=new DataTransfer();
+                    files.items.add(new File([Uint8Array.from(atob('${model}'), c=>c.charCodeAt(0))],'local.vrm'));
+                    input.files=files.files;
+                    input.dispatchEvent(new Event('change'));
+                    return true;
+                `);
+                await until("return document.querySelector('.live-avatar')?.dataset.model==='custom';",'Локальная VRM не загружена');
+                await click('Рыжик');
+                await until("return document.querySelector('.live-avatar')?.dataset.model==='cat';",'Не восстановлен питомец');
+            }
+            await evaluate("const host=document.querySelector('.live-avatar');window.lastLive=host;host.dispatchEvent(new CustomEvent('live-gesture',{detail:'nod'}));return true;");
+            await check('Жест ИИ', "return window.lastLive.dataset.gesture==='nod';");
+            await click('Помахать');
+            await check('Взмах лапой', "return window.lastLive.dataset.gesture==='wave';");
+            await click('Закрыть панель Live');
+            await until("return !document.querySelector('.live-panel');",'Панель не закрылась');
+            await check('Освобождение сцены', "const done=!window.lastLive.avatar;delete window.lastLive;return done;");
+            console.log(fs.readFileSync('/proc/'+child.pid+'/status','utf8').match(/VmRSS:.*/)[0]);
+        }
+        return;
+    }
     if (process.env.XOPILOT_CACHE_UI_ONLY) {
         await openModelCatalog();
         await click('Подключить API');

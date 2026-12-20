@@ -284,6 +284,14 @@ impl Client for LiveClient {
             return Ok(String::new());
         }
         self.state.write().live_transcript = None;
+        let command = text.to_lowercase();
+        if self.state.peek().live_avatar
+            && ["помаши", "помахай", "wave"]
+                .iter()
+                .any(|key| command.starts_with(key))
+        {
+            services::live::animate("wave");
+        }
         let heard = if *self.duplex.peek() {
             self.start_recording()
         } else {
@@ -385,6 +393,8 @@ pub fn LiveButton(visible: bool) -> Element {
     let mut panel_chat = use_signal(|| None::<i64>);
     let mut phase = use_signal(|| None::<Phase>);
     let mut muted = use_signal(|| false);
+    let mut avatar = use_signal(|| true);
+    let mut library_loaded = use_signal(|| false);
     let mut duplex = use_signal(|| true);
     let mut cancellation =
         use_signal(|| None::<CancellationToken>);
@@ -542,6 +552,13 @@ pub fn LiveButton(visible: bool) -> Element {
         }
     };
     let voice_on = !*muted.read();
+    let speaking =
+        stage == Some(Phase::Speaking) && voice_on;
+    use_effect(use_reactive((&speaking,), |_| {
+        document::eval(
+            "document.querySelector('.live-avatar')?.dispatchEvent(new Event('live-phase'));",
+        );
+    }));
 
     rsx! {
         style { {include_str!("live_panel.css")} }
@@ -576,7 +593,7 @@ pub fn LiveButton(visible: bool) -> Element {
                         }
                     }
                     div { class: "live-header-actions",
-                        span { class: "live-badge", "Live" }
+                        button { class:"live-tool", disabled:running, "aria-pressed":*avatar.read(), title:"3D-питомец", onclick:move |_| avatar.toggle(), "3D" }
                         button {
                             class: "message-action",
                             title: tr("Открыть Canvas рядом"),
@@ -605,7 +622,25 @@ pub fn LiveButton(visible: bool) -> Element {
                         button { class: "live-source-stop", "data-live-source": "off", {tr("Отключить захват")} }
                     }
                 }
-                div { class:"live-avatar", hidden: source != Source::Off, span { class:"live-orb", icons::build_icon { name:"graphic_eq" } } }
+                div { class:"live-avatar", hidden: source != Source::Off, "data-speaking": speaking.to_string(),
+                    if *avatar.read() {
+                        canvas { "aria-label":"3D-питомец Live",
+                            onmounted:move |_| {
+                                if !*library_loaded.peek() {
+                                    document::eval(concat!(include_str!("../../../assets/live-avatar.js"), "\nwindow.xopilotAvatar = XopilotLiveAvatar;"));
+                                    library_loaded.set(true);
+                                }
+                                document::eval("requestAnimationFrame(()=>window.xopilotAvatar?.mount(document.querySelector('.live-avatar:has(canvas)')));");
+                            }
+                        }
+                        output { role:"status" }
+                        div { class:"live-avatar-tools",
+                            button { class:"live-tool", "data-wave":"", "Помахать" }
+                            label { class:"live-tool", "Загрузить VRM", input { r#type:"file",accept:".vrm", "aria-label":"Загрузить VRM" } }
+                            button { class:"live-tool", "data-reset":"", "Рыжик" }
+                        }
+                    } else { span { class:"live-orb", icons::build_icon { name:"graphic_eq" } } }
+                }
                 if !error.read().is_empty() { p { class: "live-error", role: "alert", "{error}" } }
                 div { class: "live-actions",
                     button { class: "live-start", "data-running": running, disabled: stopping || (!running && (state.read().busy || state.read().uploading || !state.read().message_queue.is_empty())),
@@ -627,6 +662,7 @@ pub fn LiveButton(visible: bool) -> Element {
 
                             let token = CancellationToken::new();
                             cancellation.set(Some(token.clone()));
+                            state.write().live_avatar = *avatar.peek();
                             state.write().live_active = true;
                             phase.set(Some(Phase::Listening));
                             spawn(async move {

@@ -60,6 +60,40 @@ fn explicit_canvas_article_uses_a_single_text_call() {
     );
 }
 
+// A single optional prefix in Live responses, never arbitrary code or tool arguments.
+fn live_gesture(raw: &str) -> Option<&'static str> {
+    let tail = raw
+        .trim_start()
+        .strip_prefix('{')?
+        .trim_start()
+        .strip_prefix("\"gesture\"")?
+        .trim_start()
+        .strip_prefix(':')?
+        .trim_start()
+        .strip_prefix('"')?;
+    let (name, _) = tail.split_once('"')?;
+    ["wave", "nod", "shake", "bow", "cheer", "smile"]
+        .into_iter()
+        .find(|action| *action == name)
+}
+
+#[test]
+fn live_gestures_are_restricted_to_valid_prefixes() {
+    assert_eq!(
+        live_gesture(r#"{"gesture": "wave", "final":"Hi"#),
+        Some("wave")
+    );
+    assert_eq!(live_gesture(r#"{"gesture":"wave"#), None);
+    assert_eq!(
+        live_gesture(r#"{"gesture":"unknown"}"#),
+        None
+    );
+    assert_eq!(
+        live_gesture(r#"{"arguments":{"gesture":"wave"}}"#),
+        None
+    );
+}
+
 // Preview only. Never execute a repaired or incomplete call.
 fn canvas_draft(raw: &str) -> Option<String> {
     let raw = raw.trim_start();
@@ -132,6 +166,11 @@ pub async fn run(
         &context.settings,
         computer_granted(&context),
     );
+    let live_avatar = context.settings.live_avatar
+        && !context.settings.read_only;
+    if live_avatar {
+        messages[0]["content"] = format!("{}\nLive 3D companion: for a requested gesture or a natural nonverbal reaction, put gesture FIRST in a final JSON, e.g. {{\"gesture\":\"wave\",\"final\":\"Привет!\"}}. Allowed: wave, nod, shake, bow, cheer, smile. No gesture for unrelated tasks. Never describe tool syntax aloud.",messages[0]["content"].as_str().unwrap_or_default()).into();
+    }
     let _lifetime = context.control.close_on_drop();
     let mut logical = messages.clone();
     if !context.settings.read_only {
@@ -231,6 +270,7 @@ pub async fn run(
             let events = context.events.clone();
             let collector = tokio::spawn(async move {
                 let mut raw = String::new();
+                let mut animated = false;
                 let mut last = None::<std::time::Instant>;
                 while let Some(chunk) = chunks.recv().await
                 {
@@ -239,6 +279,16 @@ pub async fn run(
                         continue;
                     }
                     raw.push_str(&chunk);
+                    if live_avatar
+                        && !animated
+                        && let Some(action) =
+                            live_gesture(&raw)
+                    {
+                        let _ = events.send(
+                            Event::LiveGesture(action),
+                        );
+                        animated = true;
+                    }
                     if last.is_none_or(|t| {
                         t.elapsed().as_millis() >= 100
                     }) {
@@ -259,6 +309,7 @@ pub async fn run(
                         }
                     }
                 }
+                animated
             });
             let mut input = messages.clone();
             if compose {
@@ -276,7 +327,16 @@ pub async fn run(
                     ),
                 )
                 .await;
-            let _ = collector.await;
+            let animated = collector.await?;
+            if live_avatar
+                && !animated
+                && let Ok(text) = &result
+                && let Some(action) = live_gesture(text)
+            {
+                let _ = context
+                    .events
+                    .send(Event::LiveGesture(action));
+            }
             match result {
                 Ok(text) => break text,
                 Err(err)

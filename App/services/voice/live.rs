@@ -10,6 +10,13 @@ pub enum Phase {
     Speaking,
 }
 
+pub fn animate(action: &str) {
+    let detail = serde_json::json!(action);
+    dioxus::document::eval(&format!(
+        "document.querySelector('.live-avatar')?.dispatchEvent(new CustomEvent('live-gesture',{{detail:{detail}}}));"
+    ));
+}
+
 pub trait Client {
     fn active(&self) -> bool;
     fn phase(&mut self, phase: Phase);

@@ -70,6 +70,7 @@ pub struct AppState {
     pub busy: bool,
     pub uploading: bool,
     pub live_active: bool,
+    pub live_avatar: bool,
     pub live_transcript: Option<(i64, String)>,
     pub streaming: String,
     /// Presentation state only; it is never saved with the chat.

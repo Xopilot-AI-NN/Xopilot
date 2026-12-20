@@ -177,3 +177,17 @@
     .live-tool { min-height: 54px; border-radius: 14px; }
     .live-privacy { text-align: center; }
 }
+.live-avatar { position: relative; overflow: hidden; }
+.live-avatar canvas { position: absolute; inset: 0 0 42px; width: 100%; height: calc(100% - 42px); }
+.live-avatar output { position: relative; padding: 10px; text-align: center; color: var(--muted); }
+.live-avatar-tools {
+    position: absolute; bottom: 3px; display: flex; padding: 3px;
+    background: var(--raised); border-radius: 20px; max-width: 100%;
+}
+.live-avatar-tools .live-tool, .live-header-actions .live-tool {
+    border-radius: 18px; padding: 5px 10px; min-height: 32px; color: var(--accent);
+}
+.live-avatar-tools .live-tool:hover { background: var(--selection); }
+.live-avatar-tools label { position: relative; overflow: hidden; }
+.live-avatar-tools label:focus-within { outline: 2px solid var(--accent); }
+.live-avatar-tools input { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }

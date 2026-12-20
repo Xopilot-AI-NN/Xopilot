@@ -437,7 +437,8 @@ async fn send_one(
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         let request_token = token.clone();
         let (events, mut event_rx) = tokio::sync::mpsc::unbounded_channel();
-        let worker_settings = agent_settings.clone();
+        let mut worker_settings = agent_settings.clone();
+        worker_settings.live_avatar = pinned_config.is_some() && state.peek().live_active && state.peek().live_avatar;
         let workspace_id = workspace.id.clone();
         let context = services::agent::ContextData {
             store: store.clone(),
@@ -602,6 +603,12 @@ async fn send_one(
                             value.with_run_mut(id, |run| *run.approval = Some(approval));
                             if value.active != Some(id) {
                                 value.unread_chats.insert(id);
+                            }
+                        }
+                        Some(services::agent::Event::LiveGesture(action)) => {
+                            let app = state.peek();
+                            if app.live_active && app.active == Some(id) && !token.is_cancelled() {
+                                services::live::animate(action);
                             }
                         }
                         Some(services::agent::Event::CanvasDraft(text)) => {

@@ -29,6 +29,7 @@ impl Approval {
 }
 pub enum Event {
     CanvasDraft(String),
+    LiveGesture(&'static str),
     Deliberation {
         id: usize,
         title: String,

@@ -53,6 +53,8 @@ pub struct Settings {
     pub read_only: bool,
     #[serde(skip)]
     pub verify_canvas_count: bool,
+    #[serde(skip)]
+    pub live_avatar: bool,
 }
 
 impl Default for Settings {
@@ -68,6 +70,7 @@ impl Default for Settings {
             reasoning_effort: None,
             read_only: false,
             verify_canvas_count: false,
+            live_avatar: false,
         }
     }
 }
