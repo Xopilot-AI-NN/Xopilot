@@ -62,6 +62,7 @@ module.exports = async function offline({
       await click("Сохранить запись");
       await check("Правка памяти сохранена", "return document.querySelector('.dialog').innerText.includes('Предпочитаю подробные ответы');");
       await close();
+      await until("return document.querySelector('#dialog-title')?.textContent==='Персонализация' && !document.querySelector('.dialog [aria-label^=Изменить][aria-label$=запись]');", "Редактор памяти не закрылся");
     }
     if (section === "Модели")
       await check(

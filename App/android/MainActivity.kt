@@ -14,6 +14,7 @@ import android.net.Uri
 import android.provider.Settings
 import android.provider.DocumentsContract
 import android.view.KeyEvent
+import android.view.WindowInsets
 import android.webkit.WebView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
@@ -100,6 +101,32 @@ class MainActivity : WryActivity() {
         val script = buildSystemThemeScript()
         if (script != null && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             WebViewCompat.addDocumentStartJavaScript(webView, script, setOf("*"))
+        }
+        // Edge-to-edge on Android 15 may leave the WebView behind the IME.
+        // Use an absolute visible bottom so an already resized parent isn't inset twice.
+        if (Build.VERSION.SDK_INT >= 35) {
+            val location = IntArray(2)
+            var originalHeight: Int? = null
+            webView.viewTreeObserver.addOnGlobalLayoutListener {
+                val insets = webView.rootWindowInsets ?: return@addOnGlobalLayoutListener
+                val params = webView.layoutParams ?: return@addOnGlobalLayoutListener
+                val ime = insets.getInsets(WindowInsets.Type.ime()).bottom
+                val height = if (ime > 0 && insets.isVisible(WindowInsets.Type.ime())) {
+                    webView.getLocationInWindow(location)
+                    val available = webView.rootView.height - ime - location[1]
+                    if (available <= 0) return@addOnGlobalLayoutListener
+                    if (originalHeight == null) originalHeight = params.height
+                    available
+                } else {
+                    val restore = originalHeight ?: return@addOnGlobalLayoutListener
+                    originalHeight = null
+                    restore
+                }
+                if (params.height != height) {
+                    params.height = height
+                    webView.layoutParams = params
+                }
+            }
         }
         applySystemThemeColors(webView)
         scheduleInputRestore()

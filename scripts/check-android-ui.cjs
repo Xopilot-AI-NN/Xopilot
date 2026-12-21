@@ -288,11 +288,12 @@ function screenshot(name) {
   await tapMenuAfterResume();
   results.push("Касание кнопки меню работает после возврата из фона");
   await ui.click("Настройки");
+  await ui.until("return !!document.querySelector('.settings-dialog') && !document.querySelector('.drawer-layer.open');", "Настройки не открылись после возврата");
   androidInput("keyevent", "KEYCODE_BACK");
   await wait(300);
   await ui.check(
     "Android Back закрывает окно",
-    "return !document.querySelector('.dialog');",
+    "return !document.querySelector('.dialog, .drawer-layer.open, .floating-scrim') && document.hasFocus();",
   );
   androidInput("keyevent", "KEYCODE_BACK");
   await ui.until("return document.hidden;", "Корневой Back не свернул приложение");
