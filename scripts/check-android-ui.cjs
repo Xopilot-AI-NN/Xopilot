@@ -242,6 +242,14 @@ function screenshot(name) {
   await ui.check("Свайп от левого края открывает меню", "return !!document.querySelector('.drawer-layer.open');");
   androidInput('keyevent', 'KEYCODE_BACK');
   await ui.until("return !document.querySelector('.drawer-layer.open');", "Android Back не закрыл меню после свайпа");
+  await ui.click("Открыть меню");
+  await ui.click("Настройки");
+  await ui.click("Интеграции");
+  await ui.until("return !!document.querySelector('.web-tools select');","Нет настроек внешних инструментов");
+  await ui.check("На телефоне можно искать без подключения OneFast", "const s=document.querySelector('.web-tools select');return s.value==='duck' && s.options[1].disabled;");
+  await ui.check("Карточки поиска и MCP помещаются по ширине", "const cards=[...document.querySelectorAll('.web-tools')];return cards.length===2 && cards.every(c=>c.scrollWidth<=c.clientWidth+1 && c.getBoundingClientRect().right<=innerWidth+1);");
+  screenshot("integrations");
+  await ui.close();
   await require("./ui/offline.cjs")(ui);
   if(process.env.XOPILOT_TEST_SPEECH === "1"){
     await ui.click("Открыть меню");await ui.click("Настройки");await ui.click("Персонализация");

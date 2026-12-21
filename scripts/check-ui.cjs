@@ -374,6 +374,25 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
         }
         return;
     }
+    if (process.env.XOPILOT_WEB_TOOLS_ONLY) {
+        for (let pass=0; pass<2; pass++) {
+            await click('Настройки'); await click('Интеграции');
+            await until("return !!document.querySelector('.web-tools select');",'Нет поисковых настроек');
+            await check('MCP без ключа не влияет на поиск', "const el=document.querySelector('.web-tools select');return el.value==='duck' && el.options[1].disabled;");
+            if (pass) {
+                await check('Ручной режим поиска сохранился', "return !document.querySelector('.web-tools input[type=checkbox]').checked;");
+                break;
+            }
+            await check('Интеграции помещаются на узком экране', `
+                const node=document.querySelector('.integrations-list'),width=node.style.width;
+                try {node.style.width='285px';return [...node.querySelectorAll('.web-tools')].every(x=>x.scrollWidth<=x.clientWidth+1);}
+                finally {node.style.width=width;}`);
+            await evaluate("document.querySelector('.web-tools input[type=checkbox]').click();return true;");
+            await wait(500);
+            await close(); await stop(); await start();
+        }
+        return;
+    }
     if (process.env.XOPILOT_LIVE_MODEL_UI_ONLY) {
         await openModelCatalog();
         await click('Подключить API');

@@ -143,7 +143,8 @@ pub(crate) fn classify(
             OperationKind::ProjectRead,
             RiskLevel::Low,
         )),
-        "search_web"
+        "onefast_mcp"
+        | "search_web"
         | "search_web_advanced"
         | "read_website" => Some((
             OperationKind::ExternalRead,
@@ -243,6 +244,52 @@ pub(crate) fn evaluate(
 
     let mode = context.settings.effective_approval_mode();
 
+    if matches!(kind, OperationKind::ExternalRead) {
+        let Ok(settings) =
+            crate::services::onefast_mcp::settings(
+                &context.store,
+            )
+        else {
+            return PermissionDecision::Deny(
+                "Не удалось прочитать настройки сети"
+                    .into(),
+            );
+        };
+        if tool == "onefast_mcp"
+            && !arguments["name"]
+                .as_str()
+                .and_then(|n| settings.tools.get(n))
+                .is_some_and(|t| t.enabled)
+        {
+            return PermissionDecision::Deny("Инструмент OneFast MCP не подключён или отключён".into());
+        }
+        let mcp = tool == "onefast_mcp"
+            || (settings.onefast
+                && matches!(
+                    tool,
+                    "search_web" | "search_web_advanced"
+                ));
+        if ((tool != "onefast_mcp"
+            || arguments["name"] == "web_search"
+            || arguments["name"] == "web_reader")
+            && settings.confirm_web)
+            || (mcp && !settings.auto_mcp)
+        {
+            if context.settings.read_only {
+                return PermissionDecision::Deny("Для запроса требуется подтверждение у координатора".into());
+            }
+            return PermissionDecision::Confirm {
+                title: if mcp {
+                    "Платный запрос OneFast MCP"
+                } else {
+                    "Запрос к внешним ресурсам"
+                },
+                details: format_details(
+                    tool, arguments, context,
+                ),
+            };
+        }
+    }
     // Специалисты всегда работают в режиме чтения и не могут получать больше прав, чем координатор.
     if context.settings.read_only {
         return match kind {
@@ -412,6 +459,7 @@ fn format_details(
             "Проект: {}",
             context.workspace.folder
         ),
+        "onefast_mcp" => format!("OneFast MCP\n{arguments}"),
         "search_web" => format!(
             "Поисковый запрос: {}",
             arguments["query"].as_str().unwrap_or("")

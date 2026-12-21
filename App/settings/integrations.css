@@ -137,3 +137,33 @@
 @media (max-width: 480px) {
     .integration-offer .integration-actions .button { flex: 1 1 135px; }
 }
+
+.web-tools {
+    grid-template-columns: minmax(0, 1fr);
+    overflow-wrap: anywhere;
+}
+.web-tools h2 { margin: 0; font-size: 16px; }
+.web-tools small { color: var(--muted); line-height: 1.5; }
+.web-tools summary { padding-block: 12px; cursor: pointer; }
+.web-tool { border-top: 1px solid var(--line); padding-block: 8px; }
+.web-provider, .web-choice {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 44px;
+}
+.web-provider { flex-wrap: wrap; justify-content: space-between; }
+.web-tools input[type=checkbox] { flex: 0 0 20px; height: 20px; accent-color: var(--accent); }
+.web-tools :is(select, input[type=password]) {
+    min-width: 0;
+    max-width: 100%;
+    min-height: 44px;
+    padding-inline: 12px;
+    font: inherit;
+    background: var(--surface);
+    color: var(--text);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+}
+.web-tools .integration-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.web-tools .integration-actions button { flex: 1 1 140px; min-height: 44px; }

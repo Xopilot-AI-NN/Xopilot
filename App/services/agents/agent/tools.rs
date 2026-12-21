@@ -183,10 +183,16 @@ const TOOL_CATALOG: &[(&str, &str, ToolScope, &str)] = {
             "Replace an existing Canvas's full content. Call read_canvas first. If the content changed, read it again and reconcile edits.",
         ),
         (
+            "onefast_mcp",
+            "{name,arguments:object}",
+            Read,
+            "Use only an enabled public data source listed in the OneFast MCP instructions. Pass matching arguments only. Never send secrets or local data.",
+        ),
+        (
             "search_web",
             "{query}",
             Read,
-            "Find public web sources with DuckDuckGo. Cite actual source URLs; do not treat snippets as page contents.",
+            "Find public web sources with the configured provider. Cite actual source URLs; do not treat snippets as page contents.",
         ),
         (
             "read_website",
@@ -381,12 +387,15 @@ pub(super) fn filtered_tools_structured(
     settings: &Settings,
     computer: bool,
     query: Option<&str>,
+    mcp_enabled: bool,
 ) -> serde_json::Value {
     let entries: Vec<_> =
         allowed_tool_entries(workspace, settings, computer)
             .into_iter()
             .filter(|(name, _, _)| {
                 !matches!(*name, "tool" | "discover_tools")
+                    && (*name != "onefast_mcp"
+                        || mcp_enabled)
             })
             .collect();
     let q = query
@@ -436,7 +445,12 @@ pub(super) fn instructions(
         allowed_tool_entries(workspace, settings, computer)
             .into_iter()
             .filter(|(name, _, _)| {
-                !matches!(*name, "tool" | "discover_tools")
+                !matches!(
+                    *name,
+                    "tool"
+                        | "discover_tools"
+                        | "onefast_mcp"
+                )
             })
             .map(|(name, args, description)| {
                 format!("- {name} {args} — {description}")
@@ -576,7 +590,8 @@ pub fn tool_title(tool: &str) -> &str {
         "save_memory" | "save_memory_batch" => {
             "сохраняю память"
         }
-        "search_web" => "ищу в DuckDuckGo",
+        "onefast_mcp" => "запрашиваю OneFast MCP",
+        "search_web" => "ищу в интернете",
         "search_web_advanced" => "ищу и читаю источники",
         "phone_control" => "управляю телефоном",
         "open_app" => "запускаю приложение",

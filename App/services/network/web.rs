@@ -40,7 +40,7 @@ pub(crate) struct SearchSource {
 }
 
 /// Разрешает веб-адрес без учётных данных и сетевых протоколов других служб.
-fn address(value: &str) -> Result<Url> {
+pub(super) fn address(value: &str) -> Result<Url> {
     let mut url = Url::parse(value.trim())
         .context("Нужен полный адрес сайта")?;
     ensure!(
@@ -443,6 +443,7 @@ async fn search_url(
 
 /// Поиск с фильтрами и чтением первых публичных источников.
 pub(crate) async fn search_advanced(
+    store: &super::db::Store,
     query: &str,
     site: Option<&str>,
     period: Option<&str>,
@@ -501,7 +502,17 @@ pub(crate) async fn search_advanced(
         }
     }
 
-    let results = search_url(url, token).await?;
+    let results =
+        if super::onefast_mcp::settings(store)?.onefast {
+            ensure!(
+                period.is_none_or(|p| p.is_empty()),
+                "Фильтр периода доступен в DuckDuckGo"
+            );
+            super::onefast_mcp::search(store, &query, token)
+                .await?
+        } else {
+            search_url(url, token).await?
+        };
     let sources = futures_util::stream::iter(
         results.into_iter().enumerate(),
     )

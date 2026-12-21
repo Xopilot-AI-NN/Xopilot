@@ -9,6 +9,7 @@ use crate::{
 use anyhow::Result;
 use dioxus::prelude::*;
 
+use crate::services::onefast_mcp as mcp;
 const OFFERS_KEY: &str = "integration_offers_hidden_v1";
 
 #[derive(Clone, Copy, PartialEq)]
@@ -41,16 +42,9 @@ impl IntegrationId {
     async fn balance(
         self,
         store: Store,
-    ) -> Result<Option<(f64, Option<f64>)>> {
+    ) -> Result<Option<onefast::Balance>> {
         match self {
-            Self::OneFast => Ok(onefast::balance(store)
-                .await?
-                .map(|balance| {
-                    (
-                        balance.available_usd,
-                        balance.frozen_usd,
-                    )
-                })),
+            Self::OneFast => onefast::balance(store).await,
         }
     }
 
@@ -110,6 +104,7 @@ pub(super) fn Integrations() -> Element {
         style { {include_str!("integrations.css")} }
         div { class: "integrations-list",
             if let Some(hide) = hide_offers {
+                WebTools {}
                 for partner in INTEGRATIONS.iter().copied() {
                     PartnerCard { key: "{partner.name}", partner, hide_offer: hide }
                 }
@@ -244,11 +239,12 @@ fn ConnectedPartner(
                 span { class: "integration-status", role: "status", "Подключён" }
             }
             match balance.read().as_ref() {
-                Some(Ok(Some((available, frozen)))) => rsx! {
+                Some(Ok(Some(info))) => rsx! {
                     p { class: "integration-balance",
-                        small { "Доступно по ключу" }
-                        strong { "{available:.2} USD" }
-                        if let Some(frozen) = frozen.filter(|amount| *amount > 0.0) {
+                        small { if info.account_wide {"Доступно на аккаунте"}else{"Доступно по ключу"} }
+                        strong { "{info.available_usd:.4} USD" }
+                        if let Some(used)=info.used_usd { small {"Использовано по данным OneFast · {used:.4} USD"} }
+                        if let Some(frozen) = info.frozen_usd.filter(|amount| *amount > 0.0) {
                             small { "Зарезервировано {frozen:.2} USD" }
                         }
                     }
@@ -322,4 +318,171 @@ fn ConnectedPartner(
             }
         }
     }
+}
+
+#[component]
+fn WebTools() -> Element {
+    let app = use_context::<Signal<AppState>>();
+    let mut draft = use_signal(String::new);
+    let mut busy = use_signal(|| false);
+    let mut balance = use_signal(String::new);
+    let mut confirm = use_signal(|| false);
+    let mut data = use_resource(move || async move {
+        let store = state::store(app)?;
+        services::runtime::blocking(move || {
+            mcp::settings(&store)
+        })
+        .await
+    });
+    let Some(view) = data
+        .read()
+        .as_ref()
+        .and_then(|v| v.as_ref().ok())
+        .cloned()
+    else {
+        return rsx! {if data.finished(){button{class:"button",onclick:move |_|data.restart(),"Повторить загрузку настроек сети"}}};
+    };
+    let connected = !view.id.is_empty();
+    let searchable = view
+        .tools
+        .get("web_search")
+        .is_some_and(|t| t.enabled);
+    let locked = busy()
+        || app.read().any_busy()
+        || app.read().live_active;
+    let mut edit = move |change: Change| {
+        let result = state::store(app).and_then(|store| {
+            let read = data.read();
+            let id = read
+                .as_ref()
+                .and_then(|v| v.as_ref().ok())
+                .map(|v| v.id.as_str())
+                .ok_or_else(|| {
+                    anyhow::anyhow!("Обновите настройки")
+                })?;
+            if matches!(change, Change::Disconnect) {
+                return mcp::disconnect(&store, id);
+            }
+            mcp::update(&store, id, |v| match change {
+                Change::Provider(flag) => v.onefast = flag,
+                Change::AutoWeb(flag) => {
+                    v.confirm_web = !flag
+                }
+                Change::AutoMcp(flag) => v.auto_mcp = flag,
+                Change::Toggle(name) => {
+                    if let Some(t) = v.tools.get_mut(&name)
+                    {
+                        t.enabled = !t.enabled;
+                    }
+                }
+                Change::Limit(name, n) => {
+                    if let Some(t) = v.tools.get_mut(&name)
+                    {
+                        t.limit = n;
+                    }
+                }
+                Change::Disconnect => {}
+            })
+        });
+        if result.is_ok() {
+            data.restart();
+        }
+        state::report(app, result);
+    };
+    rsx! {
+        section {class:"integration-card web-tools",
+            h2 {"Веб-поиск и инструменты"}
+            label {class:"web-provider", "Поисковый сервис"
+                select {disabled:locked, value:if view.onefast{"onefast"}else{"duck"},
+                    onchange:move |e|edit(Change::Provider(e.value()=="onefast")),
+                    option {value:"duck","DuckDuckGo"}
+                    option {value:"onefast",disabled:!searchable,"OneFast MCP"}
+                }
+            }
+            label {class:"web-choice",
+                input {r#type:"checkbox",checked:!view.confirm_web,disabled:locked,onchange:move|e|edit(Change::AutoWeb(e.checked()))}
+                "Автоматический веб-поиск и чтение сайтов"
+            }
+            if !searchable {small {"Для поиска через OneFast подключите MCP и включите web_search."}}
+        }
+        section {class:"integration-card web-tools",
+            h2 {"OneFast MCP"}
+            if !connected {
+                small {"Отдельное подключение для поиска и сбора открытых данных. Работает с локальными и облачными моделями. Вызовы могут быть платными."}
+                input {r#type:"password", autocomplete:"off", maxlength:"512", placeholder:"API-ключ OneFast", "aria-label":"Ключ OneFast MCP", value:"{draft}", disabled:locked,oninput:move|e|draft.set(e.value())}
+                button {class:"button primary",disabled:locked||draft.read().trim().is_empty(),onclick:move |_|{
+                    if busy(){return;}
+                    let key=draft.take();
+                    busy.set(true);
+                    spawn(async move{
+                        let res=async{
+                            let store=state::store(app)?;
+                            services::runtime::background(mcp::connect(store,key)).await
+                        }.await;
+                        busy.set(false);
+                        state::report(app,res);
+                        data.restart();
+                    });
+                },if busy(){"Получаю каталог…"}else{"Подключить MCP"}}
+            }else{
+                small {role:"status", if view.failed {"Последний вызов завершился ошибкой"}else{"Подключено · инструментов {view.tools.len()}"}}
+                label {class:"web-choice",
+                    input {r#type:"checkbox",checked:view.auto_mcp,disabled:locked,onchange:move|e|edit(Change::AutoMcp(e.checked()))}
+                    "Разрешить агентам платные вызовы MCP без запроса в автоматическом режиме"
+                }
+                details {
+                    summary {"Инструменты и статистика"}
+                    small {"Число результатов за вызов можно ограничить, если инструмент поддерживает лимит. Счётчики ведутся на этом устройстве."}
+                    for (name,tool) in view.tools {
+                        div {class:"web-tool",key:"{name}",
+                            label {class:"web-choice",
+                                input {r#type:"checkbox",checked:tool.enabled,disabled:locked,
+                                    onchange:{let name=name.clone();move |_|edit(Change::Toggle(name.clone()))}}
+                                "{name}"
+                            }
+                            small {"Вызовы · {tool.calls}   Ошибки · {tool.errors}"}
+                            if tool.count_field().is_some(){
+                                label {class:"web-provider","Результатов"
+                                    select {disabled:locked||!tool.enabled,value:"{tool.limit}", onchange:{let name=name.clone();move|e:FormEvent|if let Ok(n)=e.value().parse(){edit(Change::Limit(name.clone(),n))}},
+                                        for n in [1,3,5,10] {option {value:"{n}","{n}"}}
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if !balance.read().is_empty(){small {role:"status","{balance}"}}
+                div {class:"integration-actions",
+                    button {class:"button",disabled:locked,onclick:move |_|{
+                        busy.set(true);balance.set(String::new());
+                        spawn(async move{
+                            let result=async{
+                                let store=state::store(app)?;
+                                let amount=services::runtime::background(mcp::balance(store)).await?;
+                                balance.set(amount.map(|v|format!("Доступно · {:.4} USD{}",v.available_usd,v.used_usd.map(|used|format!(" · использовано по данным OneFast {used:.4} USD")).unwrap_or_default())).unwrap_or_else(||"Баланс не передан".into()));
+                                Ok(())
+                            }.await;
+                            busy.set(false);state::report(app,result);data.restart();
+                        });
+                    },"Проверить баланс"}
+                    button {class:"button",disabled:locked,onclick:move |_|{
+                        if confirm(){edit(Change::Disconnect);balance.set(String::new());confirm.set(false);}else{confirm.set(true);}
+                    },if confirm(){"Удалить привязку и статистику"}else{"Отключить MCP"}}
+                    if confirm(){button{class:"button",onclick:move |_|confirm.set(false),"Отмена"}}
+                }
+            }
+            div {class:"integration-actions",
+                button {class:"button",onclick:move |_|state::report(app,services::platform_links::open("https://platform.onefast.ai/console/token")),"Ключи OneFast ↗"}
+                button {class:"button",onclick:move |_|state::report(app,services::platform_links::open("https://platform.onefast.ai/console/personal?tab=api")),"Console API ↗"}
+            }
+        }
+    }
+}
+enum Change {
+    Provider(bool),
+    AutoWeb(bool),
+    AutoMcp(bool),
+    Toggle(String),
+    Limit(String, u8),
+    Disconnect,
 }

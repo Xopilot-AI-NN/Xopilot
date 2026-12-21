@@ -153,7 +153,7 @@ module.exports = async function offline({
   await click("Сохранить");
   for (const format of ["docx", "xlsx"]) {
     await click("Действия Canvas");
-    await click("Экспорт " + format);
+    await click("Экспорт ." + format);
     await until(
       `return document.querySelector('.dialog [role=status]')?.innerText.includes('.${format}');`,
       "Экспорт не завершился",
@@ -163,9 +163,8 @@ module.exports = async function offline({
       `return document.querySelector('.dialog [role=status]').innerText.includes('.${format}');`,
     );
   }
-  await click("Документ");
-  await click("Новый документ");
-  await click("Документ");
+  await click("Новый Canvas");
+  await until("return document.querySelector('.canvas-list .canvas-item[aria-current=true]')?.textContent.includes('Новый документ') && !document.querySelector('.dialog textarea')?.value;", "Новый документ не открылся");
   await click("Общий UI Canvas");
   await check(
     "Canvas сохранён и открыт повторно",
@@ -198,7 +197,7 @@ module.exports = async function offline({
   await click("Сохранить");
   await until("return document.querySelector('.dialog [role=status]')?.innerText==='Canvas сохранён';", "Рисунок не сохранился");
   await click("Новый Canvas");
-  await click("Документ");
+  await until("return !!document.querySelector('.canvas-list .canvas-item[title^=Рисунок]');", "Сохранённого рисунка нет в списке Canvas");
   await click("Рисунок UI-проверки");
   await check("Сохранённые штрихи Canvas открываются повторно", hasInk);
   await click("Экспорт PNG");

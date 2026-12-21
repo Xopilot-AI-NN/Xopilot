@@ -28,6 +28,7 @@ module.exports = function client(evaluate, results = []) {
     await wait(180);
   }
   async function input(selector, value) {
+    await until(`const el=document.querySelector(${JSON.stringify(selector)});return !!el&&!el.disabled;`, "Нет доступного поля " + selector);
     await evaluate(
       `const f=document.querySelector(${JSON.stringify(selector)});if(!f)throw Error('Нет поля '+${JSON.stringify(selector)});f.value=${JSON.stringify(value)};f.dispatchEvent(new Event('input',{bubbles:true}));return true;`,
     );

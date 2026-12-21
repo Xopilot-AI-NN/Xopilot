@@ -813,6 +813,41 @@ mod research_tests {
 
         // Safe: reads allowed, writes & privileged actions require confirmation.
         ctx.settings.approval_mode = ApprovalMode::Safe;
+        use crate::services::onefast_mcp;
+        assert!(matches!(
+            permissions::evaluate(
+                "onefast_mcp",
+                &json!({"name":"web_search"}),
+                &ctx
+            ),
+            PermissionDecision::Deny(_)
+        ));
+        onefast_mcp::update(&ctx.store, "", |s| {
+            s.confirm_web = true
+        })
+        .unwrap();
+        assert!(matches!(
+            permissions::evaluate(
+                "search_web",
+                &json!({"query":"rust"}),
+                &ctx
+            ),
+            PermissionDecision::Confirm { .. }
+        ));
+        ctx.settings.read_only = true;
+        assert!(matches!(
+            permissions::evaluate(
+                "search_web_advanced",
+                &json!({"query":"rust"}),
+                &ctx
+            ),
+            PermissionDecision::Deny(_)
+        ));
+        ctx.settings.read_only = false;
+        onefast_mcp::update(&ctx.store, "", |s| {
+            s.confirm_web = false
+        })
+        .unwrap();
         assert!(matches!(
             permissions::evaluate(
                 "read_project_file",

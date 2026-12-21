@@ -302,6 +302,7 @@ pub(super) async fn execute(
                 arguments
                     .get("query")
                     .and_then(Value::as_str),
+                !crate::services::onefast_mcp::prompt(&context.store)?.is_empty(),
             ))
         }
         #[cfg(target_os = "android")]
@@ -426,12 +427,14 @@ pub(super) async fn execute(
                 .await?
             ))
         }
+        "onefast_mcp" => crate::services::onefast_mcp::call(&context.store,string(arguments,"name")?,arguments["arguments"].clone(),token).await,
         "search_web" => Ok(json!(
-            web::search(string(arguments, "query")?, token)
+            crate::services::onefast_mcp::search(&context.store,string(arguments, "query")?, token)
                 .await?
         )),
         "search_web_advanced" => Ok(json!(
             web::search_advanced(
+                &context.store,
                 string(arguments, "query")?,
                 arguments["site"].as_str(),
                 arguments["period"].as_str(),
