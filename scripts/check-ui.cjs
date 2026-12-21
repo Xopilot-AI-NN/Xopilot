@@ -383,9 +383,18 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
                 await check('Ручной режим поиска сохранился', "return !document.querySelector('.web-tools input[type=checkbox]').checked;");
                 break;
             }
+            await check('Выбор поиска подписан, переключатель доступен с клавиатуры', `
+                const toggle=document.querySelector('.web-choice input');
+                return document.querySelector('.search-service select').ariaLabel==='Поисковый сервис'
+                    && toggle.labels.length===1 && toggle.tabIndex===0 && toggle.offsetWidth>=36;`);
             await check('Интеграции помещаются на узком экране', `
                 const node=document.querySelector('.integrations-list'),width=node.style.width;
-                try {node.style.width='285px';return [...node.querySelectorAll('.web-tools')].every(x=>x.scrollWidth<=x.clientWidth+1);}
+                try {
+                    return [260, 285, 360, 480].every(w=>{
+                        node.style.width=w+'px';
+                        return [...node.querySelectorAll('.web-tools,.web-choice,.search-service')].every(x=>x.scrollWidth<=x.clientWidth+1);
+                    });
+                }
                 finally {node.style.width=width;}`);
             await evaluate("document.querySelector('.web-tools input[type=checkbox]').click();return true;");
             await wait(500);
