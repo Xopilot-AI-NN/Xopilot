@@ -28,6 +28,8 @@ run.sh
 *.env
 key.properties
 .codex/
+log.*
+BUG_AUDIT.md
 
 # Прежние локальные окружения и кэш не входят в Rust-приложение.
 /python/
