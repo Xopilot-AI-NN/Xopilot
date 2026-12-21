@@ -387,6 +387,13 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
                 const toggle=document.querySelector('.web-choice input');
                 return document.querySelector('.search-service select').ariaLabel==='Поисковый сервис'
                     && toggle.labels.length===1 && toggle.tabIndex===0 && toggle.offsetWidth>=36;`);
+            await check('Анимации учитывают системное ограничение движения', `
+                const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
+                const page=getComputedStyle(document.querySelector('.integrations-list'));
+                const knob=getComputedStyle(document.querySelector('.web-choice input'),'::before');
+                return page.animationName===(reduced?'none':'fade-in')
+                    && (reduced?parseFloat(knob.transitionDuration)===0:
+                        knob.transitionProperty==='transform' && parseFloat(knob.transitionDuration)>0);`);
             await check('Интеграции помещаются на узком экране', `
                 const node=document.querySelector('.integrations-list'),width=node.style.width;
                 try {

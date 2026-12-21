@@ -645,6 +645,17 @@
         .verification-control,
         .api-preset-btn,
         .api-reset-btn,
+        .message-action,
+        .rail-group button,
+        .drawer-account-button,
+        .drawer-settings-button,
+        .canvas-view,
+        .canvas-toolbar button,
+        .workspaces-sections button,
+        .live-tool,
+        .live-start,
+        .integration-more summary,
+        .service-link,
         .api-load-btn
     ) {
         transition:
@@ -665,6 +676,17 @@
         .verification-control,
         .api-preset-btn,
         .api-reset-btn,
+        .message-action,
+        .rail-group button,
+        .drawer-account-button,
+        .drawer-settings-button,
+        .canvas-view,
+        .canvas-toolbar button,
+        .workspaces-sections button,
+        .live-tool,
+        .live-start,
+        .integration-more summary,
+        .service-link,
         .api-load-btn
     ):not(:disabled):active {
         scale: .96;
@@ -677,6 +699,8 @@
         .popup-item,
         .drawer-item,
         .recent-chat,
+        .canvas-item,
+        .workspaces-link,
         .catalog-row,
         .model-card,
         .chat-list-row
@@ -693,6 +717,8 @@
         .popup-item,
         .drawer-item,
         .recent-chat,
+        .canvas-item,
+        .workspaces-link,
         .catalog-row,
         .model-card,
         .chat-list-row
@@ -702,9 +728,60 @@
         transition-duration: var(--motion-press);
     }
 
-    .api-card,
-    .settings-navigation-row,
-    .model-card {
-        animation: surface-enter var(--motion-surface) var(--motion-out);
+    /* Одна анимация на раздел, независимо от числа моделей и инструментов. */
+    .model-catalog,
+    .settings-navigation,
+    .integrations-list,
+    .live-panel,
+    .canvas-sidebar,
+    .workspaces-panel,
+    .chat-code-overlay-panel {
+        animation: fade-in var(--motion-surface) var(--motion-out);
+    }
+
+    .api-fields-card,
+    .tool-catalog,
+    .integration-more[open] .integration-menu,
+    .integration-models[open] ul,
+    .integration-confirm,
+    .chat-approval,
+    .message-edit-actions,
+    .live-error {
+        --motion-offset: 4px;
+        --motion-scale: 1;
+        animation: surface-enter var(--motion-quick) var(--motion-out);
+    }
+
+    .integration-more summary .material-icons,
+    .catalog-toggle .material-icons,
+    .web-choice input::before {
+        transition: transform var(--motion-quick) var(--motion-out);
+    }
+
+    .preference-switch-track,
+    .web-choice input,
+    .web-tools select,
+    .app :where(input:not([type=range]), textarea) {
+        transition: border-color var(--motion-quick) ease, background-color var(--motion-quick) ease;
+    }
+
+    /* Базовая реакция для остальных кнопок, включая панели расширений. */
+    :where(.app button:not(:disabled)) {
+        transition: scale var(--motion-quick) var(--motion-out), background-color var(--motion-quick) ease;
+    }
+    :where(.app button:not(:disabled):active) {
+        scale: .98;
+        transition-duration: var(--motion-press);
+    }
+
+    @media (hover: hover) and (pointer: fine) {
+        :is(.settings-navigation-row, .drawer-item, .popup-item) .material-icons:first-child,
+        .rail-group button .material-icons {
+            transition: translate var(--motion-quick) var(--motion-out);
+        }
+        :is(.settings-navigation-row, .drawer-item, .popup-item):not(:disabled):hover .material-icons:first-child,
+        .rail-group button:not(:disabled):hover .material-icons {
+            translate: 0 -2px;
+        }
     }
 }
