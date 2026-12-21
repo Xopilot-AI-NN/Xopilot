@@ -1114,6 +1114,7 @@ async fn temporary_503_is_retried_before_streaming() {
         &client,
         request,
         true,
+        true,
         &CancellationToken::new(),
     )
     .await

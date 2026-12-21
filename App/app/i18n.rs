@@ -1032,9 +1032,10 @@ pub fn english(label: &str) -> &str {
         "API-ключи провайдера" => {
             "Provider API keys"
         }
+        "мин" => "min",
         "Автопереключение" => "Auto switch",
-        "При 429 / 401 / 403 переходит на следующий ключ" => {
-            "Switches to the next key on 429 / 401 / 403"
+        "Пробует доступные ключи по очереди и запоминает рабочий" => {
+            "Tries available keys in order and remembers the working one"
         }
         "Вручную" => "Manual",
         "Используется только выбранный ключ" => {

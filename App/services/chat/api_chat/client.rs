@@ -106,6 +106,7 @@ pub(super) async fn send_request(
     client: &reqwest::Client,
     request: reqwest::Request,
     retry_google_503: bool,
+    retry_429: bool,
     cancelled: &CancellationToken,
 ) -> Result<reqwest::Response> {
     let mut backoffs = [1, 2].into_iter();
@@ -116,7 +117,7 @@ pub(super) async fn send_request(
             response = client.execute(request.try_clone().context("Не удалось подготовить запрос API")?) =>
                 response.map_err(|error| anyhow::anyhow!("Не удалось подключиться к API: {}", connect_reason(&error)))?,
         };
-        let should_retry = response.status()
+        let should_retry = retry_429 && response.status()
             == reqwest::StatusCode::TOO_MANY_REQUESTS
             || (retry_google_503
                 && response.status()
@@ -427,6 +428,100 @@ pub(super) enum ReplyKind {
     FollowUps,
 }
 
+#[derive(PartialEq, Eq)]
+enum BadRequest {
+    Key,
+    Context,
+    Thinking,
+    Other,
+}
+
+// Only inspect a short JSON error. Never expose the provider body or retry arbitrary 400s.
+async fn classify_bad_request(
+    response: &mut reqwest::Response,
+    cancelled: &CancellationToken,
+) -> Result<BadRequest> {
+    let read = async {
+        let mut body = Vec::new();
+        while let Some(chunk) =
+            response.chunk().await.ok()?
+        {
+            if body.len() + chunk.len() > 16384 {
+                return None;
+            }
+            body.extend_from_slice(&chunk);
+        }
+        serde_json::from_slice::<Value>(&body).ok()
+    };
+    let value = tokio::select! {
+        biased;
+        _=cancelled.cancelled()=>bail!("Запрос отменён"),
+        result=tokio::time::timeout(Duration::from_secs(2),read)=>result.ok().flatten(),
+    };
+    let Some(value) = value else {
+        return Ok(BadRequest::Other);
+    };
+    Ok(bad_request_kind(&value))
+}
+
+fn bad_request_kind(value: &Value) -> BadRequest {
+    let value = match value.as_array().map(Vec::as_slice) {
+        Some([item]) => item,
+        _ => value,
+    };
+    let err = value.get("error").unwrap_or(value);
+    let invalid_key = |v: &Value| {
+        matches!(
+            v.as_str(),
+            Some(
+                "invalid_api_key"
+                    | "API_KEY_INVALID"
+                    | "API_KEY_EXPIRED"
+                    | "API_KEY_SERVICE_BLOCKED"
+            )
+        )
+    };
+    let message = err["message"]
+        .as_str()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if invalid_key(&err["code"])
+        || invalid_key(&err["type"])
+        || err["details"].as_array().is_some_and(|items| {
+            items
+                .iter()
+                .any(|item| invalid_key(&item["reason"]))
+        })
+        || message.starts_with("api key expired.")
+        || message.starts_with("api key not valid.")
+        || message.starts_with("invalid api key")
+    {
+        BadRequest::Key
+    } else if err["code"] == "context_length_exceeded"
+        || message.contains("maximum context length")
+        || message.contains(
+            "exceeds the maximum number of tokens",
+        )
+    {
+        BadRequest::Context
+    } else if [
+        "thinking_config",
+        "thinkingconfig",
+        "thinking budget",
+        "thinking_budget",
+        "thinking level",
+        "thinking_level",
+        "include_thoughts",
+    ]
+    .iter()
+    .any(|field| message.contains(field))
+    {
+        BadRequest::Thinking
+    } else {
+        BadRequest::Other
+    }
+}
+
 pub(super) async fn receive_chat_reply(
     config: ApiConfig,
     messages: Vec<Value>,
@@ -499,48 +594,107 @@ pub(super) async fn receive_chat_reply(
                 .flatten()
                 .any(|part| part["type"] == "input_audio")
         });
-    let mut request = client.post(url).json(&body);
+    let request = client.post(url).json(&body).build()?;
     drop(body);
-    if !config.key.is_empty() {
-        request = request.bearer_auth(&config.key);
-    }
-    let request = request.build()?;
     let google = is_google_ai_studio(request.url());
     let started = Instant::now();
-    let mut response = send_request(
-        &client,
-        request
-            .try_clone()
-            .context("Не удалось подготовить запрос API")?,
-        google && !follow_ups,
-        &cancelled,
-    )
-    .await?;
-    if matches!(response.status().as_u16(), 401 | 403 | 429)
-        && !cancelled.is_cancelled()
+    let (mut rotation, mut key) = if !config.key.is_empty()
         && let Ok(store) =
             super::REQUEST_STORE.try_with(Clone::clone)
-        && let Some(key) =
-            crate::services::runtime::blocking(move || {
-                super::registry::rotate_key_for_config(
-                    &store, &config,
-                )
-            })
-            .await?
     {
-        let mut retry = request;
-        let mut auth =
-            reqwest::header::HeaderValue::from_str(
-                &format!("Bearer {key}"),
-            )?;
-        auth.set_sensitive(true);
-        retry
-            .headers_mut()
-            .insert(reqwest::header::AUTHORIZATION, auth);
-        response =
-            send_request(&client, retry, false, &cancelled)
-                .await?;
-    }
+        crate::services::runtime::blocking(move || {
+            super::registry::Rotation::begin(store, &config)
+        })
+        .await?
+    } else {
+        (None, config.key)
+    };
+    let mut attempts = 0;
+    let response = loop {
+        let mut next = request
+            .try_clone()
+            .context("Не удалось подготовить запрос API")?;
+        if !key.is_empty() {
+            let mut auth =
+                reqwest::header::HeaderValue::from_str(
+                    &format!("Bearer {key}"),
+                )
+                .context("Недопустимый формат API-ключа")?;
+            auth.set_sensitive(true);
+            next.headers_mut().insert(
+                reqwest::header::AUTHORIZATION,
+                auth,
+            );
+        }
+        attempts += 1;
+        let mut response = send_request(
+            &client,
+            next,
+            google && !follow_ups,
+            rotation.is_none(),
+            &cancelled,
+        )
+        .await?;
+        let status = response.status().as_u16();
+        if response.status().is_success() {
+            break response;
+        }
+        let pause = match status {
+            400 => match classify_bad_request(
+                &mut response,
+                &cancelled,
+            )
+            .await?
+            {
+                BadRequest::Key => 300,
+                BadRequest::Context => bail!(
+                    "API вернул HTTP 400. Превышен размер контекста модели. Сократите историю или вложения."
+                ),
+                BadRequest::Thinking => bail!(
+                    "API вернул HTTP 400. Модель отклонила параметры размышления. Выберите автоматический уровень или другую модель."
+                ),
+                BadRequest::Other => break response,
+            },
+            401 => 300,
+            // Permission may be specific to this model, so do not block other models.
+            403 => 0,
+            429 => response
+                .headers()
+                .get(reqwest::header::RETRY_AFTER)
+                .and_then(|value| {
+                    value
+                        .to_str()
+                        .ok()?
+                        .trim()
+                        .parse::<u64>()
+                        .ok()
+                })
+                .unwrap_or(60)
+                .clamp(1, 86400),
+            _ => break response,
+        };
+        ensure!(
+            !cancelled.is_cancelled(),
+            "Запрос отменён"
+        );
+        let Some(pool) = rotation else {
+            if status == 400 {
+                bail!(
+                    "API вернул HTTP 400. Провайдер отклонил API-ключ. Проверьте ключ в настройках подключения."
+                )
+            }
+            break response;
+        };
+        drop(response);
+        let (pool, next_key) = pool.advance(pause).await?;
+        let Some(next_key) = next_key else {
+            bail!(
+                "API вернул HTTP {status}. Проверено ключей: {attempts}. Нет других доступных ключей. Проверьте лимиты и права доступа к модели."
+            );
+        };
+        rotation = Some(pool);
+        key = next_key;
+    };
     let status = response.status();
     if audio_input
         && matches!(status.as_u16(), 400 | 415 | 422)
@@ -593,6 +747,14 @@ pub(super) async fn receive_chat_reply(
         gemini,
     )
     .await?;
+    if let Some(pool) = rotation
+        && !cancelled.is_cancelled()
+        && pool.accept().await.is_err()
+    {
+        tracing::warn!(
+            "Не удалось сохранить активный ключ после успешного ответа API"
+        );
+    }
     if let Some((accumulator, estimate)) = measured {
         let context = usage.prompt.map_or(
             ContextTokens::EstimatedText(estimate),

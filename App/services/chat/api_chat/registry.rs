@@ -61,12 +61,15 @@ pub(crate) struct ProviderKeySummary {
     pub label: String,
     pub preview: String,
     pub active: bool,
+    pub retry_at: u64,
 }
 
 #[derive(
     Clone, Debug, PartialEq, Eq, Serialize, Deserialize,
 )]
 struct ProviderKey {
+    #[serde(default)]
+    retry_at: u64,
     id: String,
     #[serde(default)]
     label: String,
@@ -134,6 +137,7 @@ impl Provider {
         if self.keys.is_empty() && !self.key.is_empty() {
             let id = uuid::Uuid::new_v4().to_string();
             self.keys.push(ProviderKey {
+                retry_at: 0,
                 id: id.clone(),
                 label: "Ключ 1".into(),
                 key: self.key.clone(),
@@ -169,6 +173,7 @@ impl Provider {
             } else {
                 vec![ProviderKeySummary {
                     id: "default".into(),
+                    retry_at: 0,
                     label: "Ключ 1".into(),
                     preview: mask_key(&self.key),
                     active: true,
@@ -191,6 +196,7 @@ impl Provider {
             .iter()
             .map(|entry| ProviderKeySummary {
                 id: entry.id.clone(),
+                retry_at: entry.retry_at,
                 label: if entry.label.trim().is_empty() {
                     "Ключ".into()
                 } else {
@@ -306,6 +312,7 @@ impl Registry {
             let key_id = uuid::Uuid::new_v4().to_string();
             (
                 vec![ProviderKey {
+                    retry_at: 0,
                     id: key_id.clone(),
                     label: "Ключ 1".into(),
                     key: config.key.clone(),
@@ -1080,6 +1087,7 @@ pub(crate) fn add_provider_key(
         };
         let id = uuid::Uuid::new_v4().to_string();
         provider.keys.push(ProviderKey {
+            retry_at: 0,
             id: id.clone(),
             label,
             key: key.clone(),
@@ -1187,42 +1195,161 @@ pub(crate) fn set_provider_key_mode(
     })
 }
 
-/// В режиме автопереключения переходит на следующий ключ того же провайдера.
-pub(super) fn rotate_key_for_config(
-    store: &Store,
-    config: &ApiConfig,
-) -> Result<Option<String>> {
-    store.with(|db| {
-        let mut settings = Settings::load(db)?;
-        let Some(provider) = settings
-            .registry
-            .providers
-            .iter_mut()
-            .find(|p| p.matches(config))
-        else {
-            return Ok(None);
-        };
-        if provider.key_mode != KeyRotationMode::Auto {
-            return Ok(None);
-        }
-        provider.sync_keys();
-        if provider.keys.len() < 2 {
-            return Ok(None);
-        }
-        let current = provider
+fn unix_seconds() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+
+/// One chat completion, bound to one account and one version of its settings.
+/// Never carry the entire key list across an await.
+pub(super) struct Rotation {
+    store: Store,
+    provider: String,
+    revision: u64,
+    tried: Vec<String>,
+    initial: Option<String>,
+}
+
+impl Rotation {
+    pub(super) fn begin(
+        store: Store,
+        config: &ApiConfig,
+    ) -> Result<(Option<Self>, String)> {
+        store.with(|db| {
+            let settings = Settings::load(db)?;
+            let mut matches = settings.registry.providers.iter().filter(|p| p.matches(config));
+            let Some(provider) = matches.next() else {
+                return Ok((None, config.key.clone()));
+            };
+            // Two connections may share the same base URL and credential.
+            if matches.next().is_some() {
+                return Ok((None, config.key.clone()));
+            }
+            if provider.key_mode == KeyRotationMode::Manual || provider.keys.len() < 2 {
+                return Ok((None, provider.key.clone()));
+            }
+            let mut pool = Self {
+                store: store.clone(),
+                provider: provider.id.clone(),
+                revision: provider.revision,
+                tried: Vec::new(),
+                initial: provider.active_key_id.clone(),
+            };
+            let key = pool.next(provider).ok_or_else(|| {
+                let wait = provider.keys.iter().map(|k| k.retry_at).min().unwrap_or_default().saturating_sub(unix_seconds());
+                anyhow::anyhow!("Все ключи этого подключения на паузе. Повторите через {wait} с или проверьте ключи в настройках API.")
+            })?;
+            Ok((Some(pool), key))
+        })
+    }
+
+    fn next(
+        &mut self,
+        provider: &Provider,
+    ) -> Option<String> {
+        let start = provider
             .keys
             .iter()
-            .position(|k| k.key == config.key)
-            .unwrap_or(0);
-        let next = (current + 1) % provider.keys.len();
-        let entry = provider.keys[next].clone();
-        provider.active_key_id = Some(entry.id);
-        provider.key = entry.key.clone();
-        provider.revision =
-            provider.revision.saturating_add(1);
-        settings.persist(db, None)?;
-        Ok(Some(entry.key))
-    })
+            .position(|k| k.key == provider.key)?;
+        let now = unix_seconds();
+        let entry = provider.keys[start..]
+            .iter()
+            .chain(&provider.keys[..start])
+            .find(|k| {
+                k.retry_at <= now
+                    && !self.tried.contains(&k.id)
+            })?;
+        self.tried.push(entry.id.clone());
+        Some(entry.key.clone())
+    }
+
+    fn provider_mut<'a>(
+        &self,
+        settings: &'a mut Settings,
+    ) -> Option<&'a mut Provider> {
+        settings.registry.providers.iter_mut().find(|p| {
+            p.id == self.provider
+                && p.revision == self.revision
+                && !p.disconnected
+                && p.key_mode == KeyRotationMode::Auto
+        })
+    }
+
+    pub(super) async fn advance(
+        mut self,
+        pause: u64,
+    ) -> Result<(Self, Option<String>)> {
+        runtime::blocking(move || {
+            let store = self.store.clone();
+            let key = store.with(|db| {
+                let mut settings = Settings::load(db)?;
+                let Some(provider) =
+                    self.provider_mut(&mut settings)
+                else {
+                    return Ok(None);
+                };
+                if pause > 0 {
+                    let Some(entry) = provider
+                        .keys
+                        .iter_mut()
+                        .find(|k| {
+                            Some(&k.id) == self.tried.last()
+                        })
+                    else {
+                        return Ok(None);
+                    };
+                    entry.retry_at = entry.retry_at.max(
+                        unix_seconds()
+                            .saturating_add(pause),
+                    );
+                }
+                let next = self.next(provider);
+                if pause > 0 {
+                    settings.persist(db, None)?;
+                }
+                Ok(next)
+            })?;
+            Ok((self, key))
+        })
+        .await
+    }
+
+    pub(super) async fn accept(self) -> Result<()> {
+        if self.initial.as_ref() == self.tried.last() {
+            return Ok(());
+        }
+        runtime::blocking(move || {
+            self.store.with(|db| {
+                let mut settings = Settings::load(db)?;
+                let Some(provider) =
+                    self.provider_mut(&mut settings)
+                else {
+                    return Ok(());
+                };
+                let Some(entry) =
+                    provider.keys.iter().find(|k| {
+                        Some(&k.id) == self.tried.last()
+                    })
+                else {
+                    return Ok(());
+                };
+                if entry.retry_at > unix_seconds()
+                    || provider.key == entry.key
+                {
+                    return Ok(());
+                }
+                provider.active_key_id =
+                    Some(entry.id.clone());
+                provider.key = entry.key.clone();
+                provider.revision =
+                    provider.revision.saturating_add(1);
+                settings.persist(db, None)
+            })
+        })
+        .await
+    }
 }
 
 pub(super) fn provider_key(
@@ -1452,6 +1579,7 @@ async fn probe_and_save(
                     .find(|k| k.id == active_id)
             {
                 entry.key = provider.key.clone();
+                entry.retry_at = 0;
             } else {
                 provider.sync_keys();
             }

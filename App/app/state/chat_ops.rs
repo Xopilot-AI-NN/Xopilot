@@ -382,13 +382,17 @@ pub(super) async fn spawn_chat_title_generation(
         return;
     };
     let token = CancellationToken::new();
-    match services::chat_title::generate_title(
-        config,
-        &history,
-        Some(&answer),
-        token,
-    )
-    .await
+    match services::api_chat::REQUEST_STORE
+        .scope(
+            store.clone(),
+            services::chat_title::generate_title(
+                config,
+                &history,
+                Some(&answer),
+                token,
+            ),
+        )
+        .await
     {
         Ok(title) => {
             let save_store = store.clone();

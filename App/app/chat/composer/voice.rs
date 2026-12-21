@@ -52,8 +52,8 @@ pub fn build_voice_button() -> Element {
                     token.cancel();
                     return;
                 }
-                let config = match state::store(state)
-                    .and_then(|store| services::generation::audio_configuration(&store))
+                let (store, config) = match state::store(state)
+                    .and_then(|store| services::generation::audio_configuration(&store).map(|config| (store,config)))
                 {
                     Ok(config) => config,
                     Err(error) => {
@@ -77,7 +77,7 @@ pub fn build_voice_button() -> Element {
                         cancellation.set(Some(token.clone()));
                         phase.set(2);
                         let text = services::runtime::background(
-                                services::voice::transcribe(config, bytes, token),
+                                services::api_chat::REQUEST_STORE.scope(store, services::voice::transcribe(config, bytes, token)),
                             )
                             .await?;
                         if disposed.load(Ordering::Relaxed) || state.read().active != chat {

@@ -378,7 +378,7 @@ pub fn build_api_settings() -> Element {
                                 }
                             },
                             strong { {tr("Автопереключение")} }
-                            small { {tr("При 429 / 401 / 403 переходит на следующий ключ")} }
+                            small { {tr("Пробует доступные ключи по очереди и запоминает рабочий")} }
                         }
                         button {
                             class: if provider.key_mode == api_chat::KeyRotationMode::Manual { "api-preset-btn active" } else { "api-preset-btn" },
@@ -412,7 +412,12 @@ pub fn build_api_settings() -> Element {
                                     key: "{entry.id}",
                                     class: if entry.active { "api-preset-btn active" } else { "api-preset-btn" },
                                     strong { "{entry.label}" }
-                                    small { "{entry.preview}" }
+                                    small {
+                                        "{entry.preview}"
+                                        if provider.key_mode == api_chat::KeyRotationMode::Auto && provider.keys.len() > 1 && entry.retry_at > 0 {
+                                            KeyPause {key: "{entry.retry_at}", until: entry.retry_at}
+                                        }
+                                    }
                                     if entry.active {
                                         small { {tr("Активный")} }
                                     } else {
@@ -571,6 +576,45 @@ pub fn build_api_settings() -> Element {
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+#[component]
+fn KeyPause(until: u64) -> Element {
+    let remaining = move || {
+        until.saturating_sub(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs(),
+        )
+    };
+    let mut seconds = use_signal(remaining);
+    use_future(move || async move {
+        while *seconds.peek() > 0 {
+            let delay = if *seconds.peek() > 60 {
+                (*seconds.peek() - 1) % 60 + 1
+            } else {
+                1
+            };
+            services::runtime::background(async move {
+                tokio::time::sleep(
+                    std::time::Duration::from_secs(delay),
+                )
+                .await;
+            })
+            .await;
+            seconds.set(remaining());
+        }
+    });
+    let left = seconds();
+    rsx! {
+        if left > 0 {
+            span { class:"api-key-pause",
+                " · " {tr("Пауза")}
+                if left>60 {" {left.div_ceil(60)} " {tr("мин")}} else {" {left} " {tr("с")}}
             }
         }
     }

@@ -729,6 +729,7 @@
     }
 }
 
+.api-key-pause { color: var(--muted); font-variant-numeric: tabular-nums; }
 .api-key-list {
     display: grid;
     gap: 8px;

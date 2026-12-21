@@ -1186,10 +1186,11 @@ async fn send_follow_ups(
     }
     let (history, messages) = prepared?;
     let request_token = token.clone();
+    let request_store = store.clone();
     let (answers, call_totals) = services::runtime::background(async move {
         let usage = generation::metrics::Accumulator::default();
         let output = match config {
-            generation::Configuration::Api(api) => services::api_chat::generate_follow_ups(api, messages, request_token, Some(&usage)).await,
+            generation::Configuration::Api(api) => services::api_chat::REQUEST_STORE.scope(request_store, services::api_chat::generate_follow_ups(api, messages, request_token, Some(&usage))).await,
             local => {
                 let (tx, _) = tokio::sync::mpsc::unbounded_channel();
                 generation::reply_measured(local, messages, request_token, tx, Some(&usage)).await

@@ -831,6 +831,15 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
         const apiRoot = `http://127.0.0.1:${server.address().port}`;
         await connectApi(apiRoot + '/beta/v1', {key:'fixture-beta'});
         await until("return !!document.querySelector('.api-key-list');", 'Список ключей не появился');
+        for (const count of [2,3]) {
+            await input('.api-settings input[placeholder="Вставьте секретный ключ"]', 'fixture-beta-'+count);
+            await click('Добавить ключ');
+            await until(`return document.querySelectorAll('.api-key-list > div').length===${count};`, 'Не появился дополнительный ключ');
+        }
+        await click('Вручную');
+        await until("return document.querySelector('.api-modes [aria-pressed=true]')?.innerText.includes('Вручную');", 'Не включился ручной режим');
+        await click('Автопереключение');
+        await until("return document.querySelector('.api-modes [aria-pressed=true]')?.innerText.includes('Автопереключение');", 'Не включилось автопереключение');
         await check('Ключи помещаются в мобильную карточку', `
             const panel=document.querySelector('.api-settings'), initial=panel.style.width;
             try {

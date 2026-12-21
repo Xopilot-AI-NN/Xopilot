@@ -131,6 +131,7 @@ struct Recording {
 async fn record_turn(
     mut state: Signal<AppState>,
     chat: i64,
+    store: services::db::Store,
     config: services::generation::Configuration,
     stop: CancellationToken,
     heard: CancellationToken,
@@ -160,10 +161,13 @@ async fn record_turn(
             let token = stop.child_token();
             let _guard = token.clone().drop_guard();
             let partial = services::runtime::background(
-                services::voice::transcribe(
-                    config.clone(),
-                    bytes,
-                    token,
+                services::api_chat::REQUEST_STORE.scope(
+                    store.clone(),
+                    services::voice::transcribe(
+                        config.clone(),
+                        bytes,
+                        token,
+                    ),
                 ),
             )
             .await;
@@ -185,6 +189,7 @@ async fn record_turn(
 }
 
 struct LiveClient {
+    store: services::db::Store,
     state: Signal<AppState>,
     phase: Signal<Option<Phase>>,
     muted: Signal<bool>,
@@ -203,6 +208,7 @@ impl LiveClient {
         let recording = record_turn(
             self.state,
             self.chat,
+            self.store.clone(),
             self.config.clone(),
             self.session.child_token(),
             heard.clone(),
@@ -262,10 +268,13 @@ impl Client for LiveClient {
         token: CancellationToken,
     ) -> Result<String> {
         services::runtime::background(
-            services::voice::transcribe(
-                self.config.clone(),
-                audio,
-                token,
+            services::api_chat::REQUEST_STORE.scope(
+                self.store.clone(),
+                services::voice::transcribe(
+                    self.config.clone(),
+                    audio,
+                    token,
+                ),
             ),
         )
         .await
@@ -655,9 +664,9 @@ pub fn LiveButton(visible: bool) -> Element {
                                 let store = state::store(state)?;
                                 anyhow::ensure!(services::pc_session::find(&store, chat).is_none(), "Остановите управление ПК перед запуском Live");
                                 let pinned = services::generation::audio_configuration(&store).context("Для Live выберите модель с поддержкой аудио")?;
-                                Ok((chat, pinned))
+                                Ok((chat, pinned, store))
                             })();
-                            let (chat, pinned_config) = match config {
+                            let (chat, pinned_config, store) = match config {
                                 Ok(value) => value,
                                 Err(cause) => { error.set(format!("{cause:#}")); return; }
                             };
@@ -674,7 +683,7 @@ pub fn LiveButton(visible: bool) -> Element {
                             phase.set(Some(Phase::Listening));
                             spawn(async move {
                                 let session = token.child_token();
-                                let mut client = LiveClient { state, phase, muted, duplex, next:None,session:session.clone(), media, config: pinned_config, chat };
+                                let mut client = LiveClient { store, state, phase, muted, duplex, next:None,session:session.clone(), media, config: pinned_config, chat };
                                 let result = services::live::run(&mut client, token.clone()).await;
                                 session.cancel();
                                 { let mut value = state.write();

@@ -290,6 +290,7 @@ pub(crate) async fn propose_changes(
             && request.chars().count() <= 1000,
         "Введите от 1 до 1000 символов"
     );
+    let request_store = store.clone();
     let (config, entries) =
         super::runtime::blocking(move || {
             let memory = read(&store)?;
@@ -342,10 +343,14 @@ pub(crate) async fn propose_changes(
     ];
     let (tx, _) = tokio::sync::mpsc::unbounded_channel();
     let answer = super::runtime::background(async move {
-        super::generation::reply(
-            config, messages, token, tx,
-        )
-        .await
+        super::api_chat::REQUEST_STORE
+            .scope(
+                request_store,
+                super::generation::reply(
+                    config, messages, token, tx,
+                ),
+            )
+            .await
     })
     .await?;
     let json = answer.find('{').zip(answer.rfind('}'))
