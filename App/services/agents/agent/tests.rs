@@ -580,6 +580,31 @@ mod research_tests {
         assert_eq!(arr.len(), 1);
         assert_eq!(arr[0]["chat_id"], chat_a);
 
+        assert!(execute(&Call{tool:"search_chats".into(),arguments:json!({"chat_id":chat_b,"query":""})},&read_only_ctx,&token,&mut HashMap::new()).await.is_err());
+        for i in 0..9 {
+            read_only_ctx.store.with(|db| {
+                Ok(db.add_message_full(
+                    chat_a,
+                    "user",
+                    &format!(
+                        "{}Искомое {i}",
+                        "я".repeat(450)
+                    ),
+                    None,
+                    None,
+                    &[],
+                    None,
+                )?)
+            })?;
+        }
+        let compact=execute(&Call{tool:"search_chats".into(),arguments:json!({"chat_id":chat_a,"query":"искомое"})},&read_only_ctx,&token,&mut HashMap::new()).await?;
+        assert_eq!(compact.as_array().unwrap().len(), 6);
+        assert!(
+            compact[0]["excerpt"]
+                .as_str()
+                .unwrap()
+                .ends_with("Искомое 3")
+        );
         // В read_only запрещён выход за пределы текущего чата.
         let err = execute(
             &Call { tool: "search_chats".into(), arguments: json!({"query": "бета", "include_other_chats": true}) },

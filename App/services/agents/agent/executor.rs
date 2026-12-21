@@ -754,40 +754,35 @@ pub(super) async fn execute(
             ))
         }),
         "search_chats" => {
-            let query =
-                string(arguments, "query")?.to_lowercase();
-            let include_other = arguments
-                .get("include_other_chats")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false);
-            if include_other {
-                context.store.with(|db| {
-                    let mut hits = Vec::new();
-                    for (id, title, _) in
-                        db.list_chats()?.into_iter().take(200)
-                    {
-                        for message in db.get_messages(id)? {
-                            if message.content.to_lowercase().contains(&query) {
-                                hits.push(json!({"chat_id": id, "title": title, "excerpt": message.content.chars().take(400).collect::<String>()}));
-                                if hits.len() >= 20 { return Ok(json!(hits)); }
-                            }
-                        }
+            let query=string(arguments,"query")?.trim().to_lowercase();
+            ensure!(query.chars().count()<=120,"Сократите запрос до 120 символов");
+            let other=arguments["include_other_chats"].as_bool()==Some(true);
+            let target=arguments.get("chat_id").map(|id|id.as_i64().filter(|v|*v>0).context("Неверный номер чата")).transpose()?;
+            ensure!(other||target.is_none_or(|id|id==context.chat),"Для другого чата нужно подтверждение");
+            ensure!(!query.is_empty()||target.is_some(),"Укажите запрос или конкретный чат");
+            let chat=if other {target} else {Some(context.chat)};
+            let store=context.store.clone();
+            let token=token.clone();
+            runtime::blocking(move||store.with(|db|{
+                let mut hits=Vec::new();
+                db.visit_chat_text(chat,|id,title,mid,role,text|{
+                    if token.is_cancelled(){return false;}
+                    if let Some(pos)=text.to_lowercase().find(&query){
+                        // A Unicode lowercase mapping can expand into multiple characters.
+                        let mut bytes=0;
+                        let start=text.chars().take_while(|c|{
+                            if bytes>=pos{return false;}
+                            bytes+=c.to_lowercase().map(char::len_utf8).sum::<usize>();true
+                        }).count().saturating_sub(90);
+                        let excerpt=text.chars().skip(start).take(320).collect::<String>();
+                        hits.push(json!({"chat_id":id,"message_id":mid,"role":role,"title":title.chars().take(64).collect::<String>(),"excerpt":excerpt}));
                     }
-                    Ok(json!(hits))
-                })
-            } else {
-                context.store.with(|db| {
-                    let title = db.list_chats()?.into_iter().find(|(id, _, _)| *id == context.chat).map(|(_, title, _)| title).unwrap_or_default();
-                    let mut hits = Vec::new();
-                    for message in db.get_messages(context.chat)? {
-                        if message.content.to_lowercase().contains(&query) {
-                            hits.push(json!({"chat_id": context.chat, "title": title, "excerpt": message.content.chars().take(400).collect::<String>()}));
-                            if hits.len() >= 20 { return Ok(json!(hits)); }
-                        }
-                    }
-                    Ok(json!(hits))
-                })
-            }
+                    hits.len()<6
+                })?;
+                ensure!(!token.is_cancelled(),"Задача остановлена");
+                hits.reverse();
+                Ok(json!(hits))
+            })).await
         }
         "run_code" => {
             let code =

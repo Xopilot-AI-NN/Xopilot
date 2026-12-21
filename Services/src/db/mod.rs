@@ -597,6 +597,40 @@ impl Database {
         )? > 0)
     }
 
+    /// Stream recent text only. The caller stops once the context budget is full.
+    pub fn visit_chat_text(
+        &self,
+        chat: Option<i64>,
+        mut visit: impl FnMut(
+            i64,
+            &str,
+            i64,
+            &str,
+            &str,
+        ) -> bool,
+    ) -> Result<()> {
+        let mut stmt = self.conn.prepare(
+            "SELECT c.id, c.title, m.id, m.role, m.content FROM messages m
+             JOIN chats c ON c.id=m.chat_id
+             WHERE (?1 IS NULL OR m.chat_id=?1) AND m.role IN ('user','assistant','ai')
+             ORDER BY m.id DESC LIMIT 2000",
+        )?;
+        let mut rows = stmt.query([chat])?;
+        while let Some(row) = rows.next()? {
+            if !visit(
+                row.get(0)?,
+                &row.get::<_, Option<String>>(1)?
+                    .unwrap_or_default(),
+                row.get(2)?,
+                &row.get::<_, String>(3)?,
+                &row.get::<_, String>(4)?,
+            ) {
+                break;
+            }
+        }
+        Ok(())
+    }
+
     /// Загружает сообщения чата в порядке истории со всеми вложениями.
     pub fn get_messages(
         &self,
