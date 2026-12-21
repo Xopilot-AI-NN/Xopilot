@@ -188,6 +188,11 @@ const server = http.createServer(async (request, response) => {
     const system=message.messages[0]?.content || '';
     const jsonReply=content=>{response.writeHead(200,{'Content-Type':'application/json'});response.end(JSON.stringify({choices:[{message:{content}}]}));};
     const latest = String(message.messages.filter(item => item.role === 'user').at(-1)?.content || '');
+    if (process.env.XOPILOT_CANCEL_ONLY) {
+        response.writeHead(200, {'Content-Type':'text/event-stream'});
+        response.write('data: {"choices":[{"delta":{"content":"Начало"}}]}\n\n');
+        return;
+    }
     if (process.env.XOPILOT_DESKTOP_FEATURES_ONLY && system.includes('Propose one read-only action')) {
         if (latest === 'PC запоздалый вызов') await wait(1800);
         if (!response.destroyed) jsonReply(JSON.stringify(latest === 'PC запрещённое действие' ? {command:'delete'} : {command:'list'}));
@@ -1030,6 +1035,18 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
         console.log(`${results.length} проверок агента. Артефакты: ${root}`);
         return;
     }
+    if (process.env.XOPILOT_CANCEL_ONLY) {
+        await openModelCatalog(); await click('Подключить API');
+        await connectApi(`http://127.0.0.1:${server.address().port}/v1`);
+        await selectCatalogModel('interface-test');
+        await input('#chat-prompt','Длинный запрос'); await click('Отправить сообщение');
+        await until("return document.body.innerText.includes('Начало');", 'Поток не начался');
+        await input('#chat-prompt','Черновик');
+        await click('Остановить ответ');
+        await wait(700);
+        await check('Зависший поток остановлен, черновик сохранён', `return !document.querySelector('button[title="Остановить ответ"]') && document.querySelector('#chat-prompt').value==='Черновик';`);
+        return;
+    }
     if (process.env.XOPILOT_CHAT_CONTROLS_ONLY) {
         await openModelCatalog(); await click('Подключить API');
         await connectApi(`http://127.0.0.1:${server.address().port}/v1`);
@@ -1213,7 +1230,7 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
     fs.writeFileSync(path.join(project, 'example.txt'), 'Внешняя правка');
     await click('Сохранить файл');
     await check('Конфликт файла показан пользователю', "return !!document.querySelector('.snackbar.error');");
-    await check('Вне чата уведомление находится сверху справа, вне диалога', "const item=document.querySelector('.activity-corner .snackbar.error'),r=item?.getBoundingClientRect();return !!r&&!item.closest('.dialog')&&r.top<100&&r.right<=innerWidth&&r.left>innerWidth/2;");
+    await check('Вне чата уведомление находится снизу справа, вне диалога', "const item=document.querySelector('.activity-corner .snackbar.error'),r=item?.getBoundingClientRect();return !!r&&!item.closest('.dialog')&&r.bottom>innerHeight-100&&r.bottom<=innerHeight&&r.right<=innerWidth&&r.left>innerWidth/2;");
     assert.equal(fs.readFileSync(path.join(project, 'example.txt'), 'utf8'), 'Внешняя правка');
     await evaluate("setTimeout(()=>document.querySelector('.snackbar button').click(),0);return true;");
     await click('Закрыть редактор'); await click('Отбросить');

@@ -477,7 +477,11 @@ async fn send_one(
         let allow_inline = !agent_settings.enabled && !state.peek().live_active;
         let meter = usage.clone();
         let task = services::runtime::runtime().spawn(async move {
-            let result = services::agent_modes::run_reply(first_config, messages, request_token, tx, context, allow_inline).await;
+            let result = tokio::select! {
+                biased;
+                _ = request_token.cancelled() => Err(anyhow::anyhow!("Ответ остановлен")),
+                result = services::agent_modes::run_reply(first_config, messages, request_token.clone(), tx, context, allow_inline) => result,
+            };
             let (metrics, totals) = usage.snapshot();
             (result, metrics, totals)
         });
@@ -496,6 +500,7 @@ async fn send_one(
         sample.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         while text_open || events_open {
             tokio::select! {
+                _ = token.cancelled() => break,
                 _ = sample.tick() => {
                     if let Some(count) = meter.live()
                         && state.peek().live_tokens.get(&request_id) != Some(&count) {
@@ -701,10 +706,10 @@ async fn send_one(
             Ok(measured) => measured,
             Err(error) => (Err(error.into()), None, Default::default()),
         };
-        let services::api_chat::ChatReply { text: answer, image } = outcome?;
         if token.is_cancelled() {
             return Ok(None);
         }
+        let services::api_chat::ChatReply { text: answer, image } = outcome?;
         let repair_reply = title_history.iter().find(|item| item.id == request_id).filter(|item| {
             item.reply_to_id().is_some() && services::code_blocks::repair_index(&item.content).is_some()
         }).map(|item| item.id);
