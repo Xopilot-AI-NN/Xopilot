@@ -5,7 +5,7 @@
     flex-direction: column;
     background: var(--surface);
     border-radius: 22px;
-    box-shadow: 0 18px 50px #0003;
+    box-shadow: 0 6px 16px #0002;
     outline: 0;
     overflow: hidden;
 }

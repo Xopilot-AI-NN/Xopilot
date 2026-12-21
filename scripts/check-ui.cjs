@@ -1035,6 +1035,11 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
             await until("return !!document.querySelector('button[title=\"Остановить ответ\"]') && !document.querySelector('.composer-tools .live-toggle');", 'Во время ответа Live не заменена остановкой');
             await until("return document.querySelector('.agent-inline-label')?.textContent.includes('Жду ответ модели') && !document.querySelector('.reply-in-flight article');", 'Статус ожидания модели не виден');
             await until("return document.querySelector('.agent-inline-label')?.textContent.includes('Получаю ответ') && document.querySelector('.reply-in-flight article')?.textContent.trim()==='Начало ответа.';", 'Первый SSE-фрагмент не обновил статус');
+            await check('Индикатор набора встроен в последнюю строку и учитывает ограничение движения', `
+                const end=document.querySelector('[data-reply-tail] > p:last-child');
+                const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
+                return !!end && getComputedStyle(end,'::after').animationName===(reduced?'none':'reply-tail-glimmer')
+                    && !document.querySelector('#chat-reply-effects');`);
             await check('Поток виден до завершения запроса', "return document.querySelector('.agent-inline-label')?.dataset.working==='true' && !!document.querySelector('.work-service-step[data-tool=model_step_v1][data-state=running]') && !document.querySelector('.reasoning-trace');");
             await until("return document.querySelector('.chat-work-log:not([open])') && !document.querySelector('.agent-inline-label');", 'Журнал ответа не свернулся');
             await evaluate("document.querySelector('.chat-work-log summary').click();return true;");

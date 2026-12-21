@@ -511,7 +511,11 @@ fn DrawerHistory(
             .chats
             .iter()
             .filter(|chat| {
-                chat.title.to_lowercase().contains(&needle)
+                needle.is_empty()
+                    || chat
+                        .title
+                        .to_lowercase()
+                        .contains(&needle)
             })
             .map(|chat| {
                 (
@@ -523,9 +527,12 @@ fn DrawerHistory(
             })
             .collect::<Vec<_>>();
         let pinned = pins.read();
-        rows.sort_by_key(|(chat, ..)| {
-            !pinned.contains(&format!("chat:{}", chat.id))
-        });
+        if !pinned.is_empty() {
+            rows.sort_by_cached_key(|(chat, ..)| {
+                !pinned
+                    .contains(&format!("chat:{}", chat.id))
+            });
+        }
         rows
     });
     let changing_chat =

@@ -72,35 +72,31 @@ function installDrawerSwipe(onOpen, onEdgeChange, onClose) {
         commitTimer = setTimeout(clearDragStyles, 260);
     };
 
-    const applyDrag = (mode, dx) => {
-        if (commitTimer) {
-            clearTimeout(commitTimer);
-            commitTimer = 0;
-        }
-        const {layer, drawer, scrim} = drawerElements();
-        if (!layer || !drawer) return;
-        const width = Math.max(220, drawer.getBoundingClientRect().width || 280);
-        if (mode === 'open') {
-            const offset = Math.min(0, Math.max(-width, -width + dx));
-            const progress = Math.max(0, Math.min(1, 1 + offset / width));
-            layer.style.visibility = 'visible';
-            layer.style.transition = 'none';
-            drawer.style.transition = 'none';
-            drawer.style.transform = `translate3d(${offset}px, 0, 0)`;
-            if (scrim) {
-                scrim.style.transition = 'none';
-                scrim.style.opacity = `${progress}`;
+    // Coalesce touch samples. Never measure layout after writing the previous offset.
+    const scheduleDrag = (gesture, dx) => {
+        gesture.dx = dx;
+        if (gesture.queued) return;
+        gesture.queued = true;
+        window.requestAnimationFrame(() => {
+            gesture.queued = false;
+            if (gesture !== swipe) return;
+            if (!gesture.elements) {
+                if (commitTimer) clearDragStyles();
+                const {layer, drawer, scrim} = drawerElements();
+                if (!layer || !drawer) return;
+                const width = Math.max(220, drawer.getBoundingClientRect().width || 280);
+                gesture.elements = {drawer, scrim, width};
+                layer.style.visibility = 'visible';
+                layer.style.transition = 'none';
+                drawer.style.transition = 'none';
+                if (scrim) scrim.style.transition = 'none';
             }
-        } else {
-            const offset = Math.min(0, Math.max(-width, dx));
-            const progress = Math.max(0, Math.min(1, 1 + offset / width));
-            drawer.style.transition = 'none';
+            const {drawer, scrim, width} = gesture.elements;
+            const start = gesture.mode === 'open' ? -width : 0;
+            const offset = Math.min(0, Math.max(-width, start + gesture.dx));
             drawer.style.transform = `translate3d(${offset}px, 0, 0)`;
-            if (scrim) {
-                scrim.style.transition = 'none';
-                scrim.style.opacity = `${progress}`;
-            }
-        }
+            if (scrim) scrim.style.opacity = String(1 + offset / width);
+        });
     };
 
     const reset = () => {
@@ -210,7 +206,7 @@ function installDrawerSwipe(onOpen, onEdgeChange, onClose) {
             }
         }
         if (swipe.horizontal) {
-            applyDrag(swipe.mode, dx);
+            scheduleDrag(swipe, dx);
         }
     }, passive);
 

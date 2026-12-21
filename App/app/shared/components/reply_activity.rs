@@ -29,24 +29,13 @@ pub(in crate::app) fn ReplySparks() -> Element {
 }
 
 #[component]
-pub(in crate::app) fn ReplyTailEffects() -> Element {
-    use_effect(|| {
-        document::eval(include_str!("reply_tail.js"));
-    });
-    use_drop(|| {
-        document::eval(
-            "requestAnimationFrame(() => { const tail = window.xopilotReplyTail; if (tail && !tail.host.isConnected) tail.dispose(); });",
-        );
-    });
-    rsx! { div { id: "chat-reply-effects", class: "reply-tail-effects", "aria-hidden": "true" } }
-}
-
-#[component]
 pub fn build_reply_activity(
-    text: String,
     #[props(!optional)] request: Option<(i64, i64)>,
 ) -> Element {
     let mut state = use_context::<Signal<AppState>>();
+    let text =
+        use_memo(move || state.read().streaming.clone());
+    let text = text.read();
     let started = use_memo(move || {
         let value = state.read();
         if request == value.active.zip(value.active_request)

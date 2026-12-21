@@ -100,8 +100,7 @@
 }
 
 .reply-ink-shell { position: relative; }
-.reply-ink-sparks,
-.reply-tail-effects { display: none; }
+.reply-ink-sparks { display: none; }
 
 @media (prefers-reduced-motion: no-preference) {
     .reply-wait {
@@ -138,56 +137,26 @@
         to { opacity: 1; transform: translate3d(0, 0, 0); }
     }
 
-    .reply-tail-effects {
-        display: block;
-        position: absolute;
-        inset: 0;
-        z-index: 1;
-        overflow: hidden;
-        contain: strict;
-        pointer-events: none;
-    }
-
-    .reply-tail-flare {
-        position: absolute;
-        top: 0;
-        left: 0;
-        opacity: 0;
-    }
-
-    .reply-tail-effects[data-live] .reply-tail-flare {
-        opacity: 1;
-    }
-
-    .reply-tail-flare::before,
-    .reply-tail-flare::after {
+    /* Inline cursor follows line wrapping and scrolling without measuring glyphs.
+       Zero net advance keeps it from pushing the last word onto another line. */
+    [data-reply-tail] > :is(p, h1, h2, h3, h4, h5, h6):last-child::after,
+    [data-reply-tail] > :is(ul, ol):last-child > li:last-child::after,
+    [data-reply-tail] > blockquote:last-child > p:last-child::after,
+    [data-reply-tail] > pre:last-child > code::after {
         content: "";
-        position: absolute;
-    }
-
-    .reply-tail-flare::before {
-        inset: -10px;
-        background: radial-gradient(
-            circle,
-            color-mix(in srgb, var(--accent) 62%, #fff),
-            color-mix(in srgb, var(--accent) 32%, transparent) 42%,
-            transparent 72%
-        );
-    }
-
-    .reply-tail-flare::after {
-        inset: -4px;
+        display: inline-block;
+        vertical-align: .05em;
+        width: 7px;
+        height: 7px;
+        margin-inline: 4px -11px;
         border-radius: 50%;
-        background: color-mix(in srgb, var(--accent) 78%, #fff);
-    }
-
-    .reply-tail-effects[data-live] .reply-tail-flare::after {
-        animation: reply-tail-glimmer 1.1s ease-in-out infinite alternate;
+        background: var(--accent);
+        animation: reply-tail-glimmer 1s ease-in-out infinite alternate;
     }
 
     @keyframes reply-tail-glimmer {
-        from { opacity: .55; transform: scale(.86); }
-        to { opacity: 1; transform: scale(1.06); }
+        from { opacity: 1; transform: scale(1); }
+        to { opacity: .48; transform: scale(.78); }
     }
 
     /* Decorations stay outside the text mask and never affect the size of the bubble. */
@@ -563,8 +532,8 @@
 
     .dialog,
     .confirmation {
-        --motion-offset: 10px;
-        --motion-scale: .985;
+        --motion-offset: 6px;
+        --motion-scale: 1;
         animation: surface-enter var(--motion-surface) var(--motion-out);
     }
 
@@ -633,7 +602,7 @@
     }
 
     .composer {
-        transition: border-color 180ms ease, box-shadow var(--motion-surface) var(--motion-out), background-color 180ms ease;
+        transition: border-color var(--motion-quick) ease;
     }
 
     :is(
@@ -660,10 +629,6 @@
     ) {
         transition:
             scale var(--motion-quick) var(--motion-out),
-            background-color 160ms ease,
-            border-color 160ms ease,
-            color 160ms ease,
-            box-shadow 180ms ease,
             opacity 150ms ease;
     }
 
@@ -707,8 +672,6 @@
     ) {
         transition:
             scale var(--motion-quick) var(--motion-out),
-            background-color 160ms ease,
-            border-color 160ms ease,
             opacity 150ms ease;
     }
 
@@ -730,10 +693,8 @@
 
     /* Одна анимация на раздел, независимо от числа моделей и инструментов. */
     .model-catalog,
-    .settings-navigation,
     .integrations-list,
     .live-panel,
-    .canvas-sidebar,
     .workspaces-panel,
     .chat-code-overlay-panel {
         animation: fade-in var(--motion-surface) var(--motion-out);
@@ -759,29 +720,16 @@
     }
 
     .preference-switch-track,
-    .web-choice input,
-    .web-tools select,
-    .app :where(input:not([type=range]), textarea) {
-        transition: border-color var(--motion-quick) ease, background-color var(--motion-quick) ease;
+    .web-choice input {
+        transition: background-color var(--motion-quick) ease;
     }
 
-    /* Базовая реакция для остальных кнопок, включая панели расширений. */
-    :where(.app button:not(:disabled)) {
-        transition: scale var(--motion-quick) var(--motion-out), background-color var(--motion-quick) ease;
+    /* Keep generic press feedback off full-screen scrims and overlay controls. */
+    :where(.app button:not(:disabled, .drawer-scrim)) {
+        transition: scale var(--motion-quick) var(--motion-out);
     }
-    :where(.app button:not(:disabled):active) {
+    :where(.app button:not(:disabled, .drawer-scrim):active) {
         scale: .98;
         transition-duration: var(--motion-press);
-    }
-
-    @media (hover: hover) and (pointer: fine) {
-        :is(.settings-navigation-row, .drawer-item, .popup-item) .material-icons:first-child,
-        .rail-group button .material-icons {
-            transition: translate var(--motion-quick) var(--motion-out);
-        }
-        :is(.settings-navigation-row, .drawer-item, .popup-item):not(:disabled):hover .material-icons:first-child,
-        .rail-group button:not(:disabled):hover .material-icons {
-            translate: 0 -2px;
-        }
     }
 }

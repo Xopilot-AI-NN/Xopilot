@@ -170,6 +170,22 @@ pub fn build_app_ui() -> Element {
     }
 }
 
+// Keep the static stylesheet out of window and dialog updates.
+#[component]
+fn AppStyles() -> Element {
+    rsx! {
+        style {
+            {
+                format!(
+                    "@font-face{{font-family:GoogleSans;src:url('{FONT}')}}@font-face{{font-family:MaterialIcons;src:url('{}')}}{}",
+                    icons::FONT,
+                    palette::STYLES,
+                )
+            }
+        }
+    }
+}
+
 /// Компоновка отдельно от инициализации: её можно проверить на тестовой базе.
 #[component]
 pub fn build_window() -> Element {
@@ -325,15 +341,7 @@ pub fn build_window() -> Element {
         }
         super::shared::session_lifecycle::build_session_lifecycle {
         }
-        style {
-            {
-                format!(
-                    "@font-face{{font-family:GoogleSans;src:url('{FONT}')}}@font-face{{font-family:MaterialIcons;src:url('{}')}}{}",
-                    icons::FONT,
-                    palette::STYLES,
-                )
-            }
-        }
+        AppStyles {}
         document::Link {
             rel: "icon",
             href: super::shared::static_assets::ICON,

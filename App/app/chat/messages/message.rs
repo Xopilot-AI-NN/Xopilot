@@ -31,17 +31,18 @@ fn render_markdown(
         }
         other => Some(other),
     });
-    let mut html = String::new();
+    let mut html = String::with_capacity(text.len());
     html::push_html(&mut html, events);
     // Удалённые картинки не подгружаем автоматически из ответа провайдера.
-    ammonia::Builder::default()
-        .rm_tags(&[
-            "img", "audio", "video", "source", "track",
-            "iframe",
-        ])
-        .url_relative(ammonia::UrlRelative::Deny)
-        .clean(&html)
-        .to_string()
+    thread_local! {
+        static CLEANER: ammonia::Builder<'static> = {
+            let mut builder = ammonia::Builder::default();
+            builder.rm_tags(&["img", "audio", "video", "source", "track", "iframe"])
+                .url_relative(ammonia::UrlRelative::Deny);
+            builder
+        };
+    }
+    CLEANER.with(|cleaner| cleaner.clean(&html).to_string())
 }
 
 /// Текст цитаты берётся из оригинала. Пустое сообщение может содержать только вложения.

@@ -601,7 +601,6 @@
     border: 0;
     background: #0004;
     opacity: 0;
-    will-change: opacity;
     transition: opacity var(--motion-drawer) var(--motion-out);
 }
 
@@ -624,7 +623,6 @@
     background: var(--drawer);
     /* The border and scrim provide depth without repainting a blurred edge during travel. */
     transform: translate3d(-105%, 0, 0);
-    will-change: transform;
     contain: layout style paint;
     transition: transform var(--motion-drawer) var(--motion-out);
     overflow: hidden;
@@ -632,6 +630,12 @@
 
 .open .drawer {
     transform: translate3d(0, 0, 0);
+}
+
+/* Opening settings from the drawer should not animate two overlapping scrims. */
+.modal-backdrop:not([data-docked]) ~ .drawer-layer:not(.open),
+.modal-backdrop:not([data-docked]) ~ .drawer-layer:not(.open) :is(.drawer, .drawer-scrim) {
+    transition: none;
 }
 
 .drawer-navigation {

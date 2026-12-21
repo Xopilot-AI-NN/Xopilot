@@ -25,6 +25,7 @@ function setup(platform = 'android') {
         documentElement: {dataset: {}, style: {setProperty() {}}},
         querySelector(selector) {
             if (selector === '.floating-scrim') return options.scrim;
+            if (selector === '.drawer-layer') return options.layer;
             if (selector === '.app') return app;
             if (selector === '.app main.main') return main;
             if (selector.startsWith('.drawer-layer') && options.overlay) return {};
@@ -165,4 +166,28 @@ test('resume cancels a stale finger and restores the gesture zone', () => {
     event('touchstart', [finger(42, 200)]);
     event('touchend', [], [finger(170, 216)]);
     assert.deepEqual(sent, [{kind: 'open_drawer'}]);
+});
+
+test('drawer coalesces touch samples, measures once and drops pending frames on cancel', () => {
+    const {window, options, event, finger} = setup();
+    const frames = [];
+    window.requestAnimationFrame = fn => frames.push(fn);
+    let measures = 0;
+    const drawer = {style: {}, getBoundingClientRect() { measures++; return {width: 280}; }};
+    const scrim = {style: {}};
+    options.layer = {style: {}, querySelector: name => name === '.drawer' ? drawer : scrim};
+    event('touchstart', [finger(20, 200)]);
+    for (const x of [40, 65, 90]) event('touchmove', [finger(x, 200)]);
+    assert.equal(frames.length, 1);
+    frames.shift()();
+    assert.equal(drawer.style.transform, 'translate3d(-210px, 0, 0)');
+    assert.equal(scrim.style.opacity, '0.25');
+    event('touchmove', [finger(120, 200)]);
+    frames.shift()();
+    assert.equal(measures, 1);
+    event('touchmove', [finger(150, 200)]);
+    event('touchcancel', []);
+    frames.shift()();
+    assert.equal(drawer.style.transform, '');
+    assert.equal(scrim.style.opacity, '');
 });

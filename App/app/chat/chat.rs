@@ -169,9 +169,10 @@ pub fn build_chat() -> Element {
             })
             .map(|(_, text)| text.clone())
     })();
-    let streaming =
-        use_memo(move || state.read().streaming.clone())();
-    let has_stream_text = !streaming.trim().is_empty();
+    // Only the reply bubble subscribes to individual chunks.
+    let has_stream_text = use_memo(move || {
+        !state.read().streaming.trim().is_empty()
+    })();
     let mut previous_chat = use_signal(|| active);
     use_effect(use_reactive(
         (&active,),
@@ -479,7 +480,6 @@ pub fn build_chat() -> Element {
         }
         div {
             class: "chat-body",
-            crate::app::shared::components::reply_activity::ReplyTailEffects {}
             if *searching.read() && filtered.is_empty() && !busy {
                 div {
                     class: "empty search-empty",
@@ -535,7 +535,7 @@ pub fn build_chat() -> Element {
                     }
                     if busy && active_request.is_none() && has_stream_text {
                         crate::app::shared::components::reply_activity::build_reply_activity {
-                            text: streaming.clone(), request: None,
+                            request: None,
                         }
                     }
                     for item in filtered {
@@ -571,7 +571,7 @@ pub fn build_chat() -> Element {
                             if stream_after == Some(item.id) {
                                 crate::app::shared::components::reply_activity::build_reply_activity {
                                     key: "{active_request:?}",
-                                    text: streaming.clone(), request: active.zip(active_request),
+                                    request: active.zip(active_request),
                                 }
                             }
                         }
