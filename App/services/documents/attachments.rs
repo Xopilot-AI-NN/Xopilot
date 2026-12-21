@@ -11,6 +11,62 @@ use std::{
 pub const MAX_TEXT_CHARS: usize = 20_000;
 pub const MAX_FILE_BYTES: u64 = 32 * 1024 * 1024;
 pub const MAX_IMAGE_SIDE: u32 = 1024;
+pub const THUMBNAIL_SIDE: u32 = 160;
+
+const IMAGE_EXTENSIONS: &[&str] =
+    &["jpg", "jpeg", "png", "webp", "bmp", "gif"];
+
+pub fn is_image_name(name: &str) -> bool {
+    Path::new(name)
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| {
+            IMAGE_EXTENSIONS.contains(
+                &ext.to_ascii_lowercase().as_str(),
+            )
+        })
+}
+
+/// Читает локальное изображение с диска и формирует компактный JPEG data URL для миниатюры.
+pub fn thumbnail_data_url(path: &Path) -> Result<String> {
+    use base64::{Engine, prelude::BASE64_STANDARD};
+    ensure!(path.is_file(), "Файл недоступен на диске");
+    ensure!(
+        path.metadata()?.len() <= MAX_FILE_BYTES,
+        "Размер вложения превышает 32 МиБ"
+    );
+    let mut raw = Vec::new();
+    std::fs::File::open(path)?
+        .take(MAX_FILE_BYTES + 1)
+        .read_to_end(&mut raw)?;
+    ensure!(
+        raw.len() as u64 <= MAX_FILE_BYTES,
+        "Файл увеличился сверх лимита"
+    );
+    let mut reader = ImageReader::new(Cursor::new(&raw))
+        .with_guessed_format()?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(16_384);
+    limits.max_image_height = Some(16_384);
+    limits.max_alloc = Some(128 * 1024 * 1024);
+    reader.limits(limits);
+    let image = reader.decode()?;
+    let thumb = if image.width() > THUMBNAIL_SIDE
+        || image.height() > THUMBNAIL_SIDE
+    {
+        image.thumbnail(THUMBNAIL_SIDE, THUMBNAIL_SIDE)
+    } else {
+        image
+    };
+    let rgb = thumb.to_rgb8();
+    let mut bytes = Vec::new();
+    JpegEncoder::new_with_quality(&mut bytes, 82)
+        .encode_image(&rgb)?;
+    Ok(format!(
+        "data:image/jpeg;base64,{}",
+        BASE64_STANDARD.encode(bytes)
+    ))
+}
 
 #[derive(Default, Debug)]
 pub struct AttachmentParts {

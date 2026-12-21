@@ -459,9 +459,13 @@ pub(super) async fn receive_chat_reply(
     if let Some(key) = prompt_cache_key(&url, &body) {
         body["prompt_cache_key"] = Value::String(key);
     }
-    let gemini = if !follow_ups
-        && generation::ReasoningSummary::enabled()
-    {
+    let gemini = if follow_ups {
+        if let Some(control)=super::reasoning::Control::for_chat(&url,&config.model)
+            && let Some(level)=control.levels().iter().find(|level| matches!(level,super::reasoning::Effort::Off|super::reasoning::Effort::Low|super::reasoning::Effort::Minimal)) {
+            control.apply(&mut body,*level);
+        }
+        None
+    } else if generation::ReasoningSummary::enabled() {
         configure_chat_reasoning(
             &url,
             &mut body,
@@ -503,13 +507,40 @@ pub(super) async fn receive_chat_reply(
     let request = request.build()?;
     let google = is_google_ai_studio(request.url());
     let started = Instant::now();
-    let response = send_request(
+    let mut response = send_request(
         &client,
-        request,
+        request
+            .try_clone()
+            .context("Не удалось подготовить запрос API")?,
         google && !follow_ups,
         &cancelled,
     )
     .await?;
+    if matches!(response.status().as_u16(), 401 | 403 | 429)
+        && !cancelled.is_cancelled()
+        && let Ok(store) =
+            super::REQUEST_STORE.try_with(Clone::clone)
+        && let Some(key) =
+            crate::services::runtime::blocking(move || {
+                super::registry::rotate_key_for_config(
+                    &store, &config,
+                )
+            })
+            .await?
+    {
+        let mut retry = request;
+        let mut auth =
+            reqwest::header::HeaderValue::from_str(
+                &format!("Bearer {key}"),
+            )?;
+        auth.set_sensitive(true);
+        retry
+            .headers_mut()
+            .insert(reqwest::header::AUTHORIZATION, auth);
+        response =
+            send_request(&client, retry, false, &cancelled)
+                .await?;
+    }
     let status = response.status();
     if audio_input
         && matches!(status.as_u16(), 400 | 415 | 422)

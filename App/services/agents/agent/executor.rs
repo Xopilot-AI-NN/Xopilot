@@ -645,6 +645,11 @@ pub(super) async fn execute(
             )
         }
         "save_memory" => {
+            let id = arguments
+                .get("id")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .unwrap_or("");
             let input = string(arguments, "text")?;
             let requested_category = arguments
                 .get("category")
@@ -660,8 +665,6 @@ pub(super) async fn execute(
                     "fact",
                     input.trim().to_owned(),
                 ));
-            let category = requested_category
-                .unwrap_or(inferred_category);
             let lower = text.to_lowercase();
             ensure!(
                 ![
@@ -681,17 +684,53 @@ pub(super) async fn execute(
                 text.chars().count() <= 1000,
                 "Факт слишком длинный"
             );
-            user_memory::save(
-                &context.store,
-                "",
-                "",
-                &text,
-                category,
-                false,
-            )?;
-            Ok(
-                json!({"saved": true, "category": category, "text": text}),
-            )
+            if id.is_empty() {
+                let category = requested_category
+                    .unwrap_or(inferred_category);
+                user_memory::save(
+                    &context.store,
+                    "",
+                    "",
+                    &text,
+                    category,
+                    false,
+                )?;
+                Ok(
+                    json!({"saved": true, "updated": false, "category": category, "text": text}),
+                )
+            } else {
+                let current = user_memory::read(&context.store)?;
+                let existing = current["items"]
+                    .as_array()
+                    .and_then(|items| {
+                        items.iter().find(|item| item["id"] == id)
+                    })
+                    .context("Запись памяти с таким id не найдена")?;
+                let original = arguments
+                    .get("original")
+                    .and_then(|v| v.as_str())
+                    .map(ToOwned::to_owned)
+                    .unwrap_or_else(|| {
+                        existing["text"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .to_owned()
+                    });
+                let category = requested_category
+                    .or_else(|| existing["category"].as_str())
+                    .unwrap_or(inferred_category);
+                user_memory::save(
+                    &context.store,
+                    id,
+                    &original,
+                    &text,
+                    category,
+                    false,
+                )?;
+                Ok(
+                    json!({"saved": true, "updated": true, "id": id, "category": category, "text": text}),
+                )
+            }
         }
         "rename_chat" => {
             let raw = string(arguments, "title")?;

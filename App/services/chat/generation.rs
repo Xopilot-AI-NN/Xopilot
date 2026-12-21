@@ -158,7 +158,14 @@ pub fn live_models(
         }
         choices.push((
             format!("api:{}", m.id),
-            format!("API · {} · {}", m.model, m.url),
+            if m.account.is_empty() {
+                format!("API · {} · {}", m.model, m.url)
+            } else {
+                format!(
+                    "API · {} · {} · {}",
+                    m.account, m.model, m.url
+                )
+            },
         ));
     }
     Ok(choices)

@@ -47,11 +47,14 @@ use messages::{
     request_gemini_summaries,
 };
 pub(crate) use registry::{
-    CatalogModel, ConnectResult, ProviderSummary,
-    catalog_models, connect_provider, disconnect_provider,
+    CatalogModel, ConnectResult, KeyRotationMode,
+    ProviderSummary, add_provider_key, catalog_models,
+    connect_provider, disconnect_provider,
     discover_migrated_catalogs, providers,
-    refresh_provider, saved_configuration,
+    refresh_provider, remove_provider_key,
+    saved_configuration, select_provider_key,
     selected_context_cache, set_model_hidden,
+    set_provider_key_mode,
 };
 pub use registry::{
     KEY, SavedApiModel, configuration, is_api_selected,
@@ -65,3 +68,7 @@ use registry::{PROVIDER_KEY, SAVED_MODELS_KEY};
 use serde_json::{Value, json};
 #[cfg(test)]
 use tokio_util::sync::CancellationToken;
+
+tokio::task_local! {
+    pub(crate) static REQUEST_STORE: crate::services::db::Store;
+}

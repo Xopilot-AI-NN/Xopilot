@@ -15,5 +15,9 @@ pub fn builder() -> Result<reqwest::ClientBuilder> {
             })
             .collect::<reqwest::Result<Vec<_>>>()?;
     Ok(reqwest::Client::builder()
+        .user_agent(concat!(
+            "Xopilot/",
+            env!("CARGO_PKG_VERSION")
+        ))
         .tls_certs_only(certificates))
 }

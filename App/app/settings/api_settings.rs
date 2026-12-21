@@ -25,6 +25,7 @@ pub(crate) const PROVIDERS: &[(&str, &str, &str)] = &[
         "Облако",
         "https://openrouter.ai/api/v1",
     ),
+    ("Groq", "Облако", "https://api.groq.com/openai/v1"),
     ("OneFast", "Облако", onefast::ENDPOINT),
     (
         "llama-server",
@@ -38,7 +39,10 @@ pub(crate) const PROVIDERS: &[(&str, &str, &str)] = &[
 pub fn build_api_settings() -> Element {
     let mut state = use_context::<Signal<AppState>>();
     let mut url = use_signal(String::new);
+    let mut account = use_signal(String::new);
     let mut key = use_signal(String::new);
+    let mut new_key_label = use_signal(String::new);
+    let mut new_key_value = use_signal(String::new);
     let mut show_key = use_signal(|| false);
     let mut trust = use_signal(|| false);
     let mut manual = use_signal(String::new);
@@ -63,6 +67,12 @@ pub fn build_api_settings() -> Element {
         ProviderSummary,
     >| {
         url.set(endpoint);
+        account.set(
+            provider
+                .as_ref()
+                .map(|p| p.account.clone())
+                .unwrap_or_default(),
+        );
         key.set(String::new());
         show_key.set(false);
         trust.set(
@@ -74,6 +84,8 @@ pub fn build_api_settings() -> Element {
         manual_allowed.set(provider.as_ref().is_some_and(
             |provider| provider.catalog == Some(false),
         ));
+        new_key_value.set(String::new());
+        new_key_label.set(String::new());
         editing.set(provider.map(|provider| provider.id));
         confirming.set(false);
         error.set(String::new());
@@ -149,19 +161,24 @@ pub fn build_api_settings() -> Element {
             model: manual.peek().clone(),
         };
         let id = editing.peek().clone();
+        let name = account.peek().clone();
         working.set(true);
         error.set(String::new());
         status.set(String::new());
         spawn(async move {
             let result = async {
                 let store = state::store(state)?;
-                let result = services::runtime::background(api_chat::connect_provider(store.clone(), id, config)).await?;
+                let result = services::runtime::background(api_chat::connect_provider(store.clone(), id, name, config)).await?;
                 match result {
                     ConnectResult::Unsupported(reason) => {
                         manual_allowed.set(true);
                         status.set(format!("{reason}. Можно добавить модель вручную."));
                     }
                     ConnectResult::Connected { id, catalog, model_count } => {
+                        let db=store.clone();
+                        let target=id.clone();
+                        let saved=services::runtime::blocking(move || Ok(api_chat::providers(&db)?.into_iter().find(|p|p.id==target))).await?;
+                        if let Some(saved)=saved {account.set(saved.account);}
                         editing.set(Some(id));
                         key.set(String::new());
                         manual.set(String::new());
@@ -218,7 +235,7 @@ pub fn build_api_settings() -> Element {
                                     let provider = provider.clone();
                                     move |_| choose(provider.url.clone(), Some(provider.clone()))
                                 },
-                                strong { "{crate::settings::models::main::api_provider(&provider.url)}" }
+                                strong { "{crate::settings::models::main::account_label(&provider.url,&provider.account)}" }
                                 small { title: "{provider.url}", "{provider.url}" }
                                 small { "Моделей · {provider.model_count}" }
                             }
@@ -237,16 +254,12 @@ pub fn build_api_settings() -> Element {
                 div { class: "api-presets-grid",
                     for (label, kind, endpoint) in PROVIDERS.iter().copied() {
                         button {
-                            class: if url.read().trim_end_matches('/') == endpoint { "api-preset-btn active" } else { "api-preset-btn" },
-                            "aria-pressed": url.read().trim_end_matches('/') == endpoint,
+                            class: if selected.is_none() && url.read().trim_end_matches('/') == endpoint { "api-preset-btn active" } else { "api-preset-btn" },
+                            "aria-pressed": selected.is_none() && url.read().trim_end_matches('/') == endpoint,
                             r#type: "button", disabled: locked,
                             onclick: move |_| {
-                                let connections = providers.peek();
-                                let provider = connections.as_ref().and_then(|data| data.as_ref().ok())
-                                    .and_then(|items| items.iter().find(|provider| provider.url == endpoint)).cloned();
-                                let is_new = provider.is_none();
-                                choose(endpoint.into(), provider);
-                                dirty.set(is_new);
+                                choose(endpoint.into(), None);
+                                dirty.set(true);
                             },
                             strong { "{label}" }
                             small { "{kind}" }
@@ -257,6 +270,20 @@ pub fn build_api_settings() -> Element {
 
             div { class: "api-card api-fields-card",
                 div { class: "api-section-label", {tr("Параметры подключения")} }
+                if selected.is_some() {
+                    button { class:"api-reset-btn",r#type:"button",disabled:locked,
+                        onclick:move |_|{let endpoint=url.peek().clone();choose(endpoint,None);},
+                        icons::build_icon { name:"add" }
+                        {tr("Добавить аккаунт")}
+                    }
+                }
+                label { class:"field api-field",
+                    span {class:"api-field-label",{tr("Название подключения")}}
+                    input { id:"api-account-name",r#type:"text", maxlength:"48", disabled:locked, autocomplete:"off",
+                        value:"{account}",placeholder:tr("Например, Личный или Рабочий"),
+                        oninput:move |e|{account.set(e.value());dirty.set(true);status.set(String::new());}
+                    }
+                }
                 label { class: "field api-field",
                     span { class: "api-field-label", if is_onefast { "Base URL" } else { {tr("Адрес API")} } }
                     input { r#type: "url", value: "{url}", placeholder: "https://example.com/v1",
@@ -325,6 +352,173 @@ pub fn build_api_settings() -> Element {
                 }
             }
 
+            if let Some(provider) = selected {
+                div { class: "api-card api-fields-card",
+                    div { class: "api-section-label", {tr("API-ключи провайдера")} }
+                    div { class: "api-presets-grid api-modes",
+                        button {
+                            class: if provider.key_mode == api_chat::KeyRotationMode::Auto { "api-preset-btn active" } else { "api-preset-btn" },
+                            "aria-pressed": provider.key_mode == api_chat::KeyRotationMode::Auto,
+                            r#type: "button", disabled: locked,
+                            onclick: {
+                                let pid = provider.id.clone();
+                                move |_| {
+                                    let pid = pid.clone();
+                                    spawn(async move {
+                                        let result = async {
+                                            let store = state::store(state)?;
+                                            services::runtime::blocking(move || {
+                                                api_chat::set_provider_key_mode(&store, &pid, api_chat::KeyRotationMode::Auto)
+                                            }).await?;
+                                            providers.restart();
+                                            Ok::<_, anyhow::Error>(())
+                                        }.await;
+                                        state::report(state, result);
+                                    });
+                                }
+                            },
+                            strong { {tr("Автопереключение")} }
+                            small { {tr("При 429 / 401 / 403 переходит на следующий ключ")} }
+                        }
+                        button {
+                            class: if provider.key_mode == api_chat::KeyRotationMode::Manual { "api-preset-btn active" } else { "api-preset-btn" },
+                            "aria-pressed": provider.key_mode == api_chat::KeyRotationMode::Manual,
+                            r#type: "button", disabled: locked,
+                            onclick: {
+                                let pid = provider.id.clone();
+                                move |_| {
+                                    let pid = pid.clone();
+                                    spawn(async move {
+                                        let result = async {
+                                            let store = state::store(state)?;
+                                            services::runtime::blocking(move || {
+                                                api_chat::set_provider_key_mode(&store, &pid, api_chat::KeyRotationMode::Manual)
+                                            }).await?;
+                                            providers.restart();
+                                            Ok::<_, anyhow::Error>(())
+                                        }.await;
+                                        state::report(state, result);
+                                    });
+                                }
+                            },
+                            strong { {tr("Вручную")} }
+                            small { {tr("Используется только выбранный ключ")} }
+                        }
+                    }
+                    if !provider.keys.is_empty() {
+                        div { class: "api-key-list",
+                            for entry in provider.keys.iter().cloned() {
+                                div {
+                                    key: "{entry.id}",
+                                    class: if entry.active { "api-preset-btn active" } else { "api-preset-btn" },
+                                    strong { "{entry.label}" }
+                                    small { "{entry.preview}" }
+                                    if entry.active {
+                                        small { {tr("Активный")} }
+                                    } else {
+                                        button {
+                                            class: "button", r#type: "button", disabled: locked,
+                                            onclick: {
+                                                let pid = provider.id.clone();
+                                                let kid = entry.id.clone();
+                                                move |_| {
+                                                    let pid = pid.clone();
+                                                    let kid = kid.clone();
+                                                    spawn(async move {
+                                                        let result = async {
+                                                            let store = state::store(state)?;
+                                                            let refresh_store = store.clone();
+                                                            services::runtime::blocking(move || {
+                                                                api_chat::select_provider_key(&store, &pid, &kid)
+                                                            }).await?;
+                                                            providers.restart();
+                                                            state::refresh_active_model(state, refresh_store).await
+                                                        }.await;
+                                                        state::report(state, result);
+                                                    });
+                                                }
+                                            },
+                                            {tr("Сделать активным")}
+                                        }
+                                    }
+                                    if provider.keys.len() > 1 {
+                                        button {
+                                            class: "button", r#type: "button", disabled: locked,
+                                            onclick: {
+                                                let pid = provider.id.clone();
+                                                let kid = entry.id.clone();
+                                                move |_| {
+                                                    let pid = pid.clone();
+                                                    let kid = kid.clone();
+                                                    spawn(async move {
+                                                        let result = async {
+                                                            let store = state::store(state)?;
+                                                            let refresh_store = store.clone();
+                                                            services::runtime::blocking(move || {
+                                                                api_chat::remove_provider_key(&store, &pid, &kid)
+                                                            }).await?;
+                                                            providers.restart();
+                                                            state::refresh_active_model(state, refresh_store).await
+                                                        }.await;
+                                                        state::report(state, result);
+                                                    });
+                                                }
+                                            },
+                                            {tr("Удалить")}
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    label { class: "field api-field",
+                        span { class: "api-field-label", {tr("Название дополнительного ключа")} }
+                        input {
+                            r#type: "text", maxlength: "48", disabled: locked, autocomplete: "off",
+                            value: "{new_key_label}",
+                            placeholder: tr("Например, Аккаунт 2 или Запасной"),
+                            oninput: move |e| new_key_label.set(e.value()),
+                        }
+                    }
+                    label { class: "field api-field",
+                        span { class: "api-field-label", {tr("Дополнительный API-ключ")} }
+                        input {
+                            r#type: "password", disabled: locked, autocomplete: "off",
+                            value: "{new_key_value}",
+                            placeholder: tr("Вставьте секретный ключ"),
+                            oninput: move |e| new_key_value.set(e.value()),
+                        }
+                    }
+                    button {
+                        class: "button", r#type: "button",
+                        disabled: locked || new_key_value.read().trim().is_empty(),
+                        onclick: {
+                            let pid = provider.id.clone();
+                            move |_| {
+                                let pid = pid.clone();
+                                let label = new_key_label.peek().clone();
+                                let val = new_key_value.peek().clone();
+                                spawn(async move {
+                                    let result = async {
+                                        let store = state::store(state)?;
+                                        services::runtime::blocking(move || {
+                                            api_chat::add_provider_key(&store, &pid, label, val)
+                                        }).await?;
+                                        new_key_label.set(String::new());
+                                        new_key_value.set(String::new());
+                                        providers.restart();
+                                        status.set(tr("Ключ добавлен к провайдеру.").into());
+                                        Ok::<_, anyhow::Error>(())
+                                    }.await;
+                                    state::report(state, result);
+                                });
+                            }
+                        },
+                        {tr("Добавить ключ")}
+                    }
+                }
+            }
+
             if working() {
                 p { class: "api-banner info", role: "status", {tr("Загружаем каталог…")} }
             }
@@ -339,6 +533,7 @@ pub fn build_api_settings() -> Element {
                     disabled: locked || !ready || (manual_allowed() && selected.is_none() && manual.read().trim().is_empty()),
                     onclick: submit,
                     if manual_allowed() && !manual.read().trim().is_empty() { {tr("Добавить модель")} }
+                    else if selected.is_some_and(|p|p.account!=*account.read() || !key.read().is_empty()) { {tr("Сохранить изменения")} }
                     else if selected.is_some() && key.read().is_empty() { {tr("Обновить каталог")} }
                     else { {tr("Подключить провайдера")} }
                 }

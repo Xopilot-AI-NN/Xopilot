@@ -12,7 +12,7 @@ use crate::{
         api_chat::{self, reasoning},
         model_installer,
     },
-    settings::models::main::{CloudIcon, api_provider},
+    settings::models::main::{CloudIcon, account_label},
 };
 use dioxus::prelude::*;
 
@@ -298,7 +298,10 @@ fn QuickModelMenu(
         .map(|entry| {
             (
                 entry.provider_id.as_str(),
-                api_provider(&entry.saved.url),
+                account_label(
+                    &entry.saved.url,
+                    &entry.saved.account,
+                ),
             )
         })
         .collect::<std::collections::BTreeMap<_, _>>();
@@ -334,7 +337,7 @@ fn QuickModelMenu(
     if let Some(Ok(models)) = remote_value.as_ref() {
         choices.extend(models.iter().filter(|entry| filter.is_empty() || entry.provider_id == filter).map(|entry| {
             let model = &entry.saved;
-            let provider = api_provider(&model.url);
+            let provider = account_label(&model.url,&model.account);
             let has_reasoning =
                 reqwest::Url::parse(&model.url)
                     .ok()

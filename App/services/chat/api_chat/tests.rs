@@ -444,6 +444,7 @@ fn same_model_on_two_providers_has_independent_presets() {
     assert_eq!(
         models[0],
         SavedApiModel {
+            account: String::new(),
             id: first_id.clone(),
             url: "https://one.example/v1".into(),
             model: "shared".into(),

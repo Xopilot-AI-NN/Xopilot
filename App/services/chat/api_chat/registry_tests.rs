@@ -90,6 +90,7 @@ async fn provider_catalog_is_cached_once_and_refresh_preserves_visibility()
         connect_provider(
             store.clone(),
             None,
+            String::new(),
             config.clone(),
         )
         .await?,
@@ -138,6 +139,7 @@ async fn provider_catalog_is_cached_once_and_refresh_preserves_visibility()
             connect_provider(
                 store.clone(),
                 Some(id.clone()),
+                String::new(),
                 config
             )
             .await?
@@ -264,6 +266,7 @@ async fn manual_fallback_requires_an_unsupported_catalog()
         connect_provider(
             store.clone(),
             None,
+            String::new(),
             config.clone()
         )
         .await
@@ -274,6 +277,7 @@ async fn manual_fallback_requires_an_unsupported_catalog()
         connect_provider(
             store.clone(),
             None,
+            String::new(),
             config.clone()
         )
         .await?,
@@ -285,6 +289,7 @@ async fn manual_fallback_requires_an_unsupported_catalog()
         connect_provider(
             store.clone(),
             None,
+            String::new(),
             config.clone(),
         )
         .await?,
@@ -296,6 +301,7 @@ async fn manual_fallback_requires_an_unsupported_catalog()
             connect_provider(
                 store.clone(),
                 Some(id),
+                String::new(),
                 config
             )
             .await?
@@ -307,5 +313,101 @@ async fn manual_fallback_requires_an_unsupported_catalog()
         assert!(requests.recv().await.is_some());
     }
     assert!(requests.try_recv().is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn two_accounts_keep_separate_models_and_credentials()
+-> Result<()> {
+    let body =
+        json!({"data":[{"id":"same-model"}]}).to_string();
+    let (url, mut requests) =
+        server(vec![(200, body); 5]).await;
+    let store = test_store();
+    let cfg = |key: &str| ApiConfig {
+        url: url.clone(),
+        key: key.into(),
+        ..Default::default()
+    };
+    let a = connected_id(
+        connect_provider(
+            store.clone(),
+            None,
+            "Home".into(),
+            cfg("first-fixture"),
+        )
+        .await?,
+    );
+    let b = connected_id(
+        connect_provider(
+            store.clone(),
+            None,
+            "Work".into(),
+            cfg("second-fixture"),
+        )
+        .await?,
+    );
+    assert_ne!(a, b);
+    let models = saved_models(&store)?;
+    assert_eq!(models.len(), 2);
+    assert_eq!(models[0].account, "Home");
+    assert_eq!(models[1].account, "Work");
+    select_saved_model(&store, &models[0].id)?;
+    assert!(
+        selected_configuration(&store)?.key
+            == "first-fixture"
+    );
+    assert!(
+        saved_configuration(&store, &models[1].id)?.key
+            == "second-fixture"
+    );
+    refresh_provider(store.clone(), b.clone()).await?;
+    assert!(
+        connect_provider(
+            store.clone(),
+            Some(b.clone()),
+            "Work".into(),
+            cfg("first-fixture")
+        )
+        .await
+        .is_err()
+    );
+    disconnect_provider(&store, &a)?;
+    assert!(
+        saved_configuration(&store, &models[0].id).is_err()
+    );
+    assert!(
+        saved_configuration(&store, &models[1].id)?.key
+            == "second-fixture"
+    );
+    let c = connected_id(
+        connect_provider(
+            store.clone(),
+            None,
+            "New".into(),
+            cfg("third-fixture"),
+        )
+        .await?,
+    );
+    assert_ne!(a, c);
+    assert!(
+        saved_configuration(&store, &models[0].id).is_err()
+    );
+    for key in [
+        "first-fixture",
+        "second-fixture",
+        "second-fixture",
+        "first-fixture",
+        "third-fixture",
+    ] {
+        assert!(
+            requests
+                .recv()
+                .await
+                .unwrap()
+                .to_lowercase()
+                .contains(&format!("bearer {key}"))
+        );
+    }
     Ok(())
 }

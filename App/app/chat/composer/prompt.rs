@@ -9,7 +9,137 @@ use crate::app::{
     shared::icons,
     state::{self, AppState, Screen},
 };
+use crate::services::{attachments, runtime};
 use dioxus::prelude::*;
+use std::path::{Path, PathBuf};
+
+fn attachment_ext(name: &str) -> String {
+    Path::new(name)
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .map(|ext| ext.to_ascii_uppercase())
+        .filter(|ext| !ext.is_empty() && ext.len() <= 6)
+        .unwrap_or_else(|| "FILE".into())
+}
+
+fn attachment_icon(name: &str) -> &'static str {
+    let ext = Path::new(name)
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .map(|ext| ext.to_ascii_lowercase())
+        .unwrap_or_default();
+    match ext.as_str() {
+        "xls" | "xlsx" | "csv" | "ods" => "table_chart",
+        "mp3" | "wav" | "ogg" | "oga" | "opus" | "flac"
+        | "m4a" | "aac" => "graphic_eq",
+        "mp4" | "m4v" | "mov" | "avi" | "mkv" | "webm" => {
+            "play_arrow"
+        }
+        "rs" | "py" | "js" | "ts" | "jsx" | "tsx"
+        | "json" | "toml" | "yaml" | "yml" | "html"
+        | "css" | "c" | "cpp" | "h" | "java" | "kt"
+        | "go" | "sh" | "xml" | "sql" | "rhai" => "code",
+        "zip" | "tar" | "gz" | "7z" | "rar" => {
+            "folder_open"
+        }
+        "txt" | "md" | "log" => "text_snippet",
+        _ => "description",
+    }
+}
+
+#[component]
+fn DraftAttachment(
+    index: usize,
+    name: String,
+    path: String,
+) -> Element {
+    let mut state = use_context::<Signal<AppState>>();
+    let is_image = attachments::is_image_name(&name);
+    let thumb_path = path.clone();
+    let thumbnail = use_resource(move || {
+        let thumb_path = thumb_path.clone();
+        async move {
+            if !is_image {
+                return None;
+            }
+            runtime::blocking(move || {
+                attachments::thumbnail_data_url(
+                    &PathBuf::from(thumb_path),
+                )
+            })
+            .await
+            .ok()
+        }
+    });
+    let ext = attachment_ext(&name);
+    let icon = attachment_icon(&name);
+    let remove = move |_| {
+        let mut app = state.write();
+        if index < app.draft.files.len() {
+            app.draft.files.remove(index);
+        }
+    };
+
+    if is_image {
+        let thumb_url = thumbnail.read().clone().flatten();
+        rsx! {
+            div {
+                class: "attachment-card is-image",
+                title: "{name}",
+                if let Some(url) = thumb_url {
+                    img {
+                        class: "attachment-thumb-img",
+                        src: "{url}",
+                        alt: "{name}",
+                    }
+                } else {
+                    span {
+                        class: "attachment-thumb-fallback",
+                        icons::build_icon { name: "photo_camera" }
+                    }
+                }
+                button {
+                    class: "attachment-remove",
+                    r#type: "button",
+                    title: tr("Убрать вложение"),
+                    "aria-label": tr("Убрать вложение"),
+                    onclick: remove,
+                    icons::build_icon { name: "close" }
+                }
+            }
+        }
+    } else {
+        rsx! {
+            div {
+                class: "attachment-card is-file",
+                title: "{name}",
+                span {
+                    class: "attachment-icon-box",
+                    icons::build_icon { name: icon }
+                }
+                span {
+                    class: "attachment-meta",
+                    span {
+                        class: "attachment-name",
+                        "{name}"
+                    }
+                    small {
+                        class: "attachment-ext",
+                        "{ext}"
+                    }
+                }
+                button {
+                    class: "attachment-remove",
+                    r#type: "button",
+                    title: tr("Убрать вложение"),
+                    "aria-label": tr("Убрать вложение"),
+                    onclick: remove,
+                    icons::build_icon { name: "close" }
+                }
+            }
+        }
+    }
+}
 
 /// Сохраняет набираемый текст и собирает компактные инструменты чата.
 #[component]
@@ -186,27 +316,12 @@ pub fn build_prompt() -> Element {
                 if !draft.files.is_empty() {
                     div {
                         class: "files",
-                        for (index, (name, _)) in draft.files.into_iter().enumerate() {
-                            button {
-                                key: "{index}-{name}",
-                                class: "attachment",
-                                title: tr("Убрать вложение"),
-                                onclick: move |_| {
-                                    let mut app = state.write();
-                                    if index < app.draft.files.len() {
-                                        app.draft.files.remove(index);
-                                    }
-                                },
-                                icons::build_icon {
-                                    name: "description",
-                                }
-                                span {
-                                    class: "attachment-name",
-                                    "{name}"
-                                }
-                                icons::build_icon {
-                                    name: "close",
-                                }
+                        for (index, (name, path)) in draft.files.into_iter().enumerate() {
+                            DraftAttachment {
+                                key: "{index}-{path}",
+                                index,
+                                name,
+                                path,
                             }
                         }
                     }

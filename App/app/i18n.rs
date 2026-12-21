@@ -1028,6 +1028,39 @@ pub fn english(label: &str) -> &str {
         "Загрузка моделей продолжается после закрытия окна." => {
             "Downloads continue when you close this window."
         }
+        "Добавить аккаунт" => "Add account",
+        "API-ключи провайдера" => {
+            "Provider API keys"
+        }
+        "Автопереключение" => "Auto switch",
+        "При 429 / 401 / 403 переходит на следующий ключ" => {
+            "Switches to the next key on 429 / 401 / 403"
+        }
+        "Вручную" => "Manual",
+        "Используется только выбранный ключ" => {
+            "Uses only the selected key"
+        }
+        "Активный" => "Active",
+        "Сделать активным" => "Set active",
+        "Название дополнительного ключа" => {
+            "Backup key name"
+        }
+        "Например, Аккаунт 2 или Запасной" => {
+            "For example, Account 2 or Backup"
+        }
+        "Дополнительный API-ключ" => {
+            "Additional API key"
+        }
+        "Добавить ключ" => "Add key",
+        "Ключ добавлен к провайдеру." => {
+            "Key added to provider."
+        }
+        "Название подключения" => {
+            "Connection name"
+        }
+        "Например, Личный или Рабочий" => {
+            "For example, Personal or Work"
+        }
         "Новое подключение" => {
             "New connection"
         }

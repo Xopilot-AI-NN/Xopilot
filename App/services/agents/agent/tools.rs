@@ -208,9 +208,9 @@ const TOOL_CATALOG: &[(&str, &str, ToolScope, &str)] = {
         ),
         (
             "save_memory",
-            "{text,category?:name|preferences|work|goals|fact|hardware|games|languages|music}",
+            "{text,id?:string,original?:string,category?:name|preferences|work|goals|fact|hardware|games|languages|music}",
             Change,
-            "Save an enduring user fact or preference when the user asks to remember something or shares lasting profile info. Preserve an event's date when stated. NEVER save one-off tasks, questions, greetings, secrets/tokens, or guesses. Requires confirmation.",
+            "Save a new enduring user fact or preference, OR update an existing memory entry by passing its `id` (from memory context or search_memory) instead of creating a duplicate. Optionally pass `original` for optimistic concurrency checking. Preserve an event's date when stated. NEVER save one-off tasks, questions, greetings, secrets/tokens, or guesses. Requires confirmation.",
         ),
         (
             "save_memory_batch",

@@ -452,7 +452,11 @@ fn format_details(
             arguments["content"].as_str().unwrap_or("")
         ),
         "save_memory" => {
-            arguments["text"].as_str().unwrap_or("").to_owned()
+            let text = arguments["text"].as_str().unwrap_or("");
+            match arguments["id"].as_str().filter(|id| !id.trim().is_empty()) {
+                Some(id) => format!("Обновить запись {id}:\n{text}"),
+                None => text.to_owned(),
+            }
         }
         "save_memory_batch" => {
             serde_json::to_string_pretty(&arguments["items"])

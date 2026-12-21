@@ -134,7 +134,8 @@ impl ContextData {
                     text: text.into(),
                 });
             },
-            request,
+            crate::services::api_chat::REQUEST_STORE
+                .scope(self.store.clone(), request),
         )
         .await;
         let state = if token.is_cancelled() {

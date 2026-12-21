@@ -790,6 +790,17 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
         await click('Подключить API');
         const apiRoot = `http://127.0.0.1:${server.address().port}`;
         await connectApi(apiRoot + '/beta/v1', {key:'fixture-beta'});
+        await until("return !!document.querySelector('.api-key-list');", 'Список ключей не появился');
+        await check('Ключи помещаются в мобильную карточку', `
+            const panel=document.querySelector('.api-settings'), initial=panel.style.width;
+            try {
+                return [280,320,390].every(width=>{
+                    panel.style.width=width+'px';
+                    const list=panel.querySelector('.api-key-list');
+                    return list.scrollWidth<=list.clientWidth+1 && !list.innerText.includes('fixture-beta');
+                });
+            } finally {panel.style.width=initial;}
+        `);
         await click('Новое подключение');
         await check('Новое подключение не переносит ключ из предыдущего', "return document.querySelector('.dialog input[type=password]').value==='';");
         await connectApi(apiRoot + '/alpha/v1', {key:'fixture-alpha'});

@@ -117,7 +117,10 @@ impl Entry {
                     "{} {} {} облако api",
                     model.model,
                     model.url,
-                    api_provider(&model.url)
+                    account_label(
+                        &model.url,
+                        &model.account
+                    )
                 ),
             ),
         };
@@ -126,6 +129,18 @@ impl Entry {
             && terms
                 .iter()
                 .all(|word| search.contains(word))
+    }
+}
+
+pub(crate) fn account_label(
+    url: &str,
+    account: &str,
+) -> String {
+    let name = api_provider(url);
+    if account.is_empty() {
+        name
+    } else {
+        format!("{name} · {account}")
     }
 }
 
@@ -260,7 +275,10 @@ pub fn build_model_catalog() -> Element {
             |provider| {
                 (
                     provider.id.clone(),
-                    api_provider(&provider.url),
+                    account_label(
+                        &provider.url,
+                        &provider.account,
+                    ),
                 )
             },
         ));
@@ -285,7 +303,10 @@ pub fn build_model_catalog() -> Element {
                     "{} {} {}",
                     model.name,
                     model.saved.model,
-                    api_provider(&model.saved.url)
+                    account_label(
+                        &model.saved.url,
+                        &model.saved.account
+                    )
                 )
                 .to_lowercase();
                 if terms
@@ -338,7 +359,10 @@ pub fn build_model_catalog() -> Element {
         (String, Vec<CatalogModel>),
     >::new();
     for model in managed {
-        let label = api_provider(&model.saved.url);
+        let label = account_label(
+            &model.saved.url,
+            &model.saved.account,
+        );
         let key = format!(
             "{}\0{}",
             label.to_lowercase(),
@@ -474,8 +498,8 @@ pub fn build_model_catalog() -> Element {
                     for provider in providers.into_iter().filter(|p| selected.is_empty() || p.id == selected) {
                         match api_chat::refresh_provider(read.clone(), provider.id).await {
                             Ok(ConnectResult::Connected { .. }) => {}
-                            Ok(ConnectResult::Unsupported(reason)) => failures.push(format!("{} — {reason}", api_provider(&provider.url))),
-                            Err(error) => failures.push(format!("{} — {error:#}", api_provider(&provider.url))),
+                            Ok(ConnectResult::Unsupported(reason)) => failures.push(format!("{} — {reason}", account_label(&provider.url,&provider.account))),
+                            Err(error) => failures.push(format!("{} — {error:#}", account_label(&provider.url,&provider.account))),
                         }
                     }
                     Ok::<_, anyhow::Error>(failures)
@@ -693,6 +717,7 @@ fn CatalogModelRow(
                 span { class: "catalog-copy",
                     strong { title: "{entry.name}", "{entry.name}" }
                     small { title: "{model.model}",
+                        if !model.account.is_empty() { "{model.account} · " }
                         "{model.model}"
                         if hidden { " · скрыта" }
                         else if needs_trust { " · требуется доверие к HTTP" }
@@ -744,7 +769,8 @@ fn SavedModelRow(
     let id = model.id.clone();
     let edit_id = id.clone();
     let hide_id = id.clone();
-    let provider = api_provider(&model.url);
+    let provider =
+        account_label(&model.url, &model.account);
     let needs_trust = !model.http_private
         && api_chat::private_http_hint(&model.url);
     let editable = ApiConfig {

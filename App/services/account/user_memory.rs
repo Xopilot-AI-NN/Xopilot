@@ -717,6 +717,9 @@ pub(crate) fn context_for_workspace(
     Ok(scoped.into_iter().filter_map(|item| {
             let text = item["text"].as_str()?;
             let mut labels = Vec::new();
+            if let Some(id) = item["id"].as_str().filter(|id| !id.is_empty()) {
+                labels.push(format!("id: {id}"));
+            }
             if let Some((_, label, _)) = CATEGORIES.iter().find(|(id, _, _)| item["category"] == *id) {
                 labels.push((*label).to_owned());
             }
