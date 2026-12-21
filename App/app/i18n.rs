@@ -609,6 +609,21 @@ pub fn english(label: &str) -> &str {
             "Name and usage statistics"
         }
         "Персонализация" => "Personalization",
+        "Кастомный фон" => "Custom background",
+        "Выбрать изображение" => {
+            "Choose image"
+        }
+        "Затемнение" => "Dimming",
+        "Размытие" => "Blur",
+        "Прозрачность фона" => {
+            "Background opacity"
+        }
+        "Изображение и оформление" => {
+            "Image and appearance"
+        }
+        "Восстановить стандартный фон" => {
+            "Restore default background"
+        }
         "Тема, язык ответов, ускорение ИИ и голос Live" => {
             "Theme, interface and reply languages, AI acceleration and Live voice"
         }

@@ -233,6 +233,7 @@ pub fn build_personalizations(
                     },
                 }
             }
+            super::background::BackgroundSettings {}
             div { class: "preference-row",
                 div { class: "preference-heading",
                     span { class: "preference-icon tone-navigate", icons::build_icon { name: "language" } }

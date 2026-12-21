@@ -1,0 +1,24 @@
+.app { position: relative; }
+.custom-background-layer { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.custom-background-layer img { width: 100%; height: 100%; display: block; }
+.app:has(> .custom-background-layer) .main { background: color-mix(in srgb, var(--surface) 65%, transparent); }
+.custom-background-settings { display: grid; gap: 0; }
+.custom-background-heading { display: flex; align-items: center; gap: 12px; }
+.custom-background-expand { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; border: 0; padding: 0; background: transparent; color: var(--text); text-align: start; cursor: pointer; }
+.custom-background-expand .catalog-copy { flex: 1; }
+.custom-background-toggle.preference-switch-row { display: flex; width: auto; padding: 8px 0; background: transparent; }
+.custom-background-content { display: grid; gap: 12px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.custom-background-content[hidden] { display: none; }
+.custom-background-slider { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; }
+.custom-background-slider input { grid-column: 1 / -1; width: min(100%, 360px); margin: 0; accent-color: var(--accent); }
+.custom-background-slider output { color: var(--muted); font-variant-numeric: tabular-nums; }
+.custom-background-picker { position: relative; display: grid; place-items: center; gap: 6px; padding: 16px; border: 1px dashed var(--outline); border-radius: 12px; cursor: pointer; }
+.custom-background-picker img { max-width: 100%; max-height: 140px; object-fit: contain; border-radius: 8px; }
+.custom-background-picker input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.custom-background-picker:focus-within { outline: 2px solid var(--accent); }
+
+.app:has(> .custom-background-layer) .dialog.dialog-canvas { background: color-mix(in srgb, var(--surface) 65%, transparent); }
+.app:has(> .custom-background-layer) .canvas-workbench { --canvas-paper: color-mix(in srgb, var(--raised) 35%, transparent); --canvas-panel: transparent; }
+.app:has(> .custom-background-layer) .canvas-sidebar { background: transparent; }
+.app:has(> .custom-background-layer) .composer { background: color-mix(in srgb, var(--raised) 70%, transparent); }
+.app:has(> .custom-background-layer) .composer textarea { background: transparent; }

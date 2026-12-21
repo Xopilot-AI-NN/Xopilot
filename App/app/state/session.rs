@@ -189,7 +189,9 @@ pub async fn initialize(mut state: Signal<AppState>) {
                 "window.xopilotChatScroll = {};",
                 session.chat_scroll
             ));
+            let background = store.run(|db| services::db::read_json::<crate::app::theme::background::Background>(db, crate::app::theme::background::KEY)).await;
             let mut value = state.write();
+            value.background = std::sync::Arc::new(background.unwrap_or_else(|error| { tracing::warn!(%error, "Не удалось прочитать фон"); Default::default() }));
             value.store = Some(store);
             value.agent = agent;
             value.notifications_muted = notifications_muted;

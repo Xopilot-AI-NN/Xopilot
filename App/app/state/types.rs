@@ -45,6 +45,9 @@ pub struct AppState {
     pub canvas_target: Option<String>,
     pub canvas_import: Option<services::canvases::Document>,
     pub theme: String,
+    pub background: std::sync::Arc<
+        crate::app::theme::background::Background,
+    >,
     pub model: String,
     pub model_local: bool,
     pub model_metadata_revision: u64,

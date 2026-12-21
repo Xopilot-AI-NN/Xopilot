@@ -16,6 +16,8 @@ pub const STYLES: &str = concat!(
     "\n",
     include_str!("styles/08_account_api.css"),
     "\n",
+    include_str!("styles/09_background.css"),
+    "\n",
     include_str!("../chat/messages/code_block.css"),
     "\n",
     include_str!("../tasks/work_log.css"),
