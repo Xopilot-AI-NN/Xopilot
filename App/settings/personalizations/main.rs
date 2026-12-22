@@ -246,10 +246,15 @@ pub fn build_personalizations(
                     onchange: move |code: String| {
                         if *saving_ui.peek() || code == crate::app::i18n::code() { return; }
                         saving_ui.set(true);
+                        let (done_tx, done_rx) = tokio::sync::oneshot::channel();
                         dioxus::core::spawn_forever(async move {
                             let result = crate::app::i18n::save(state, code).await;
                             state::report(state, result);
-                            if let Ok(mut saving) = saving_ui.try_write() { *saving = false; }
+                            let _ = done_tx.send(());
+                        });
+                        spawn(async move {
+                            let _ = done_rx.await;
+                            saving_ui.set(false);
                         });
                     },
                 }

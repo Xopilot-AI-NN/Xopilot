@@ -10,13 +10,19 @@
 // из machine-id + локальной соли на диске. Слабее (копирование всей папки сохраняет доступ),
 // но не даёт приложению упасть на машинах без keyring-демона.
 
+#[cfg(any(not(target_os = "android"), test))]
 use rand::TryRng;
+#[cfg(any(not(target_os = "android"), test))]
 use rand::rngs::SysRng;
+#[cfg(not(target_os = "android"))]
 use sha2::{Digest, Sha256};
 use std::path::Path;
 
+#[cfg(any(not(target_os = "android"), test))]
 const SERVICE: &str = "Xopilot";
+#[cfg(any(not(target_os = "android"), test))]
 const USERNAME: &str = "db-encryption-key";
+#[cfg(any(not(target_os = "android"), test))]
 const KEY_LEN: usize = 32;
 
 /// Возвращает ключ шифрования (hex-строка — формат, который ожидает PRAGMA key у SQLCipher).
@@ -45,6 +51,7 @@ pub fn get_db_keys(
 }
 
 /// Сохраняет порядок прежнего fallback-ключа и системного хранилища.
+#[cfg(any(not(target_os = "android"), test))]
 fn resolve_db_keys(
     dir: &Path,
     existing_database: bool,
@@ -83,6 +90,7 @@ fn resolve_db_keys(
 }
 
 /// Читает секрет ОС и создаёт его только для новой истории.
+#[cfg(any(not(target_os = "android"), test))]
 fn get_or_create_from_keyring(
     allow_create: bool,
 ) -> Result<String, keyring::Error> {
@@ -99,7 +107,7 @@ fn get_or_create_from_keyring(
 }
 
 /// Использует совместимый резервный ключ; на Android требует Keystore.
-#[cfg(target_os = "android")]
+#[cfg(all(target_os = "android", test))]
 fn get_or_create_fallback_key(
     _dir: &Path,
 ) -> Result<String, String> {
@@ -175,6 +183,7 @@ fn read_machine_id() -> String {
 }
 
 /// Генерирует случайный 256-битный ключ в формате SQLCipher.
+#[cfg(any(not(target_os = "android"), test))]
 fn generate_hex_key() -> String {
     let mut key = [0u8; KEY_LEN];
     SysRng
