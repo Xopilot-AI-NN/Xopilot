@@ -199,7 +199,7 @@ pub fn BackgroundSettings() -> Element {
                     span { {tr("Размытие")} }
                     output { "{blur_preview.read().unwrap_or(value.blur)} px" }
                     input { r#type: "range", min: "0", max: "24", value: "{blur_preview.read().unwrap_or(value.blur)}", disabled: *working.read(),
-                        oninput: move |e| { if let Ok(n) = e.value().parse::<u8>() { blur_preview.set(Some(n)); document::eval(&format!("document.querySelector('.custom-background-layer img')?.style.setProperty('filter', 'blur({}px)')", n.min(24))); } },
+                        oninput: move |e| { if let Ok(n) = e.value().parse::<u8>() { blur_preview.set(Some(n)); let clamped = n.min(24); let js = if clamped > 0 { format!("document.querySelector('.custom-background-layer img')?.style.setProperty('filter', 'blur({clamped}px)')") } else { "document.querySelector('.custom-background-layer img')?.style.removeProperty('filter')".to_owned() }; document::eval(&js); } },
                         onchange: move |e| { blur_preview.set(None); if let Ok(n) = e.value().parse::<u8>() { update(state, working, move |v| v.blur = n.min(24)); } }
                     }
                 }

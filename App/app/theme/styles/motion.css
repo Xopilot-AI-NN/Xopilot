@@ -534,6 +534,8 @@
     .confirmation {
         --motion-offset: 6px;
         --motion-scale: 1;
+        contain: layout style paint;
+        backface-visibility: hidden;
         animation: surface-enter var(--motion-surface) var(--motion-out);
     }
 
@@ -628,7 +630,7 @@
         .api-load-btn
     ) {
         transition:
-            scale var(--motion-quick) var(--motion-out),
+            transform var(--motion-quick) var(--motion-out),
             opacity 150ms ease;
     }
 
@@ -654,7 +656,7 @@
         .service-link,
         .api-load-btn
     ):not(:disabled):active {
-        scale: .96;
+        transform: translate3d(0, 0, 0) scale(.96);
         opacity: .88;
         transition-duration: var(--motion-press);
     }
@@ -671,7 +673,7 @@
         .chat-list-row
     ) {
         transition:
-            scale var(--motion-quick) var(--motion-out),
+            transform var(--motion-quick) var(--motion-out),
             opacity 150ms ease;
     }
 
@@ -686,7 +688,7 @@
         .model-card,
         .chat-list-row
     ):not(:disabled):active {
-        scale: .99;
+        transform: translate3d(0, 0, 0) scale(.99);
         opacity: .9;
         transition-duration: var(--motion-press);
     }
@@ -726,10 +728,10 @@
 
     /* Keep generic press feedback off full-screen scrims and overlay controls. */
     :where(.app button:not(:disabled, .drawer-scrim)) {
-        transition: scale var(--motion-quick) var(--motion-out);
+        transition: transform var(--motion-quick) var(--motion-out);
     }
     :where(.app button:not(:disabled, .drawer-scrim):active) {
-        scale: .98;
+        transform: translate3d(0, 0, 0) scale(.98);
         transition-duration: var(--motion-press);
     }
 }

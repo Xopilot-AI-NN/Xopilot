@@ -7,7 +7,7 @@ const {setImmediate: flush} = require('node:timers/promises');
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
 const install = new AsyncFunction(
     'document', 'window', 'navigator', 'MutationObserver', 'dioxus',
-    readFileSync(join(__dirname, '../App/app/chat/composer/live_media.js'), 'utf8'),
+    readFileSync(join(__dirname, '../../App/app/chat/composer/live_media.js'), 'utf8'),
 );
 
 function deferred() {

@@ -1,7 +1,22 @@
 .app { position: relative; }
-.custom-background-layer { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
-.custom-background-layer img { width: 100%; height: 100%; display: block; }
-.app:has(> .custom-background-layer) .main { background: color-mix(in srgb, var(--surface) 65%, transparent); }
+.custom-background-layer {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    pointer-events: none;
+    contain: strict;
+    isolation: isolate;
+    transform: translate3d(0, 0, 0);
+    backface-visibility: hidden;
+}
+.custom-background-layer img {
+    width: 100%;
+    height: 100%;
+    display: block;
+    transform: translate3d(0, 0, 0);
+    backface-visibility: hidden;
+}
+.custom-background-layer ~ .main { background: color-mix(in srgb, var(--surface) 65%, transparent); }
 .custom-background-settings { display: grid; gap: 0; }
 .custom-background-heading { display: flex; align-items: center; gap: 12px; }
 .custom-background-expand { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; border: 0; padding: 0; background: transparent; color: var(--text); text-align: start; cursor: pointer; }
@@ -17,8 +32,8 @@
 .custom-background-picker input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
 .custom-background-picker:focus-within { outline: 2px solid var(--accent); }
 
-.app:has(> .custom-background-layer) .dialog.dialog-canvas { background: color-mix(in srgb, var(--surface) 65%, transparent); }
-.app:has(> .custom-background-layer) .canvas-workbench { --canvas-paper: color-mix(in srgb, var(--raised) 35%, transparent); --canvas-panel: transparent; }
-.app:has(> .custom-background-layer) .canvas-sidebar { background: transparent; }
-.app:has(> .custom-background-layer) .composer { background: color-mix(in srgb, var(--raised) 70%, transparent); }
-.app:has(> .custom-background-layer) .composer textarea { background: transparent; }
+.custom-background-layer ~ .modal-backdrop .dialog.dialog-canvas { background: color-mix(in srgb, var(--surface) 65%, transparent); }
+.custom-background-layer ~ .modal-backdrop .canvas-workbench { --canvas-paper: color-mix(in srgb, var(--raised) 35%, transparent); --canvas-panel: transparent; }
+.custom-background-layer ~ .modal-backdrop .canvas-sidebar { background: transparent; }
+.custom-background-layer ~ .main .composer { background: color-mix(in srgb, var(--raised) 70%, transparent); }
+.custom-background-layer ~ .main .composer textarea { background: transparent; }

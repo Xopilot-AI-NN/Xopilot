@@ -1231,6 +1231,33 @@ pub fn english(label: &str) -> &str {
         "Продолжить задачу" => {
             "Resume task"
         }
+        "Без названия" => "Untitled",
+        "Все Canvas" => "All Canvas",
+        "Документы Canvas" => "Canvas documents",
+        "Закрепить справа от чата" => {
+            "Dock to the right of chat"
+        }
+        "Звук и захват" => "Audio and capture",
+        "Импортировать чат" => "Import chat",
+        "Копировать содержимое Canvas" => {
+            "Copy Canvas content"
+        }
+        "Открепить в отдельное окно" => {
+            "Undock into a floating window"
+        }
+        "Открыть Canvas рядом" => {
+            "Open Canvas side by side"
+        }
+        "Перейти к активному звонку Live" => {
+            "Go to active Live call"
+        }
+        "Развернуть код" => "Expand code",
+        "Свернуть код" => "Collapse code",
+        "Сохранить изменения" => "Save changes",
+        "Сохранённых Canvas пока нет" => {
+            "No saved Canvas yet"
+        }
+        "Список Canvas" => "Canvas list",
         _ => label,
     }
 }

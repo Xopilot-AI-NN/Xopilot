@@ -9,7 +9,7 @@ const http = require('node:http');
 const assert = require('node:assert/strict');
 const replySeries = require('./ui/reply_series.cjs');
 const {spawn, execFileSync} = require('node:child_process');
-const repository = path.resolve(__dirname, '..');
+const repository = path.resolve(__dirname, '../../..');
 const root = fs.mkdtempSync('/tmp/xopilot-ui-check-');
 // В /tmp часто tmpfs: настоящие веса держим на диске, не занимая гигабайты RAM.
 const modelDirectory=process.env.XOPILOT_TEST_MODEL?path.join(repository,'target/ui-models',path.basename(root)):path.join(root,'data/models');

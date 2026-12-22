@@ -1,0 +1,18 @@
+.app[data-theme=sunset] {
+    --bg: #fffaf5;
+    --surface: #fff3e9;
+    --raised: #fffaf5;
+    --white: #fffaf5;
+    --outline: #fff;
+    --line: #edcbbc;
+    --edge: #edcbbc;
+    --text: #4b2d2b;
+    --body: #4b2d2b;
+    --muted: #8b6660;
+    --accent: #b64e61;
+    --selection: #fffaf5;
+    --rail: #fffaf5e6;
+    --drawer: #fffaf5;
+}
+
+

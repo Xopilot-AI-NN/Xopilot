@@ -11,8 +11,8 @@ mod tests;
 pub use crate::services::ui_session::Screen;
 pub(crate) use chat_ops::edit_chat;
 pub use chat_ops::{
-    branch_chat, delete_chat, export_chat, new_chat,
-    new_project_chat, switch_chat,
+    branch_chat, delete_chat, export_chat, import_chat,
+    new_chat, new_project_chat, switch_chat,
 };
 pub use generation_runner::{
     answer_action, cancel, send, send_live,

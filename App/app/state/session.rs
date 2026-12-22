@@ -186,7 +186,7 @@ pub async fn initialize(mut state: Signal<AppState>) {
                 ));
             }
             document::eval(&format!(
-                "window.xopilotChatScroll = {};",
+                "window.xopilotChatScroll = {}; window.xopilotRestoreChatScroll?.();",
                 session.chat_scroll
             ));
             let background = store.run(|db| services::db::read_json::<crate::app::theme::background::Background>(db, crate::app::theme::background::KEY)).await;

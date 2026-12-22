@@ -389,6 +389,17 @@ pub fn build_chat() -> Element {
                                 {tr("Экспортировать чат")}
                             }
                         }
+                        button {
+                            class: "popup-item",
+                            role: "menuitem",
+                            onclick: move |_| {
+                                popup.set(false);
+                                focus_chat_control("chat-tools-toggle");
+                                document::eval("document.getElementById('chat-import-file')?.click();");
+                            },
+                            icons::build_icon { name: "upload" }
+                            {tr("Импортировать чат")}
+                        }
                     }
                     div {
                         class: "chat-menu-group",
@@ -477,6 +488,30 @@ pub fn build_chat() -> Element {
                     }
                 }
             }
+        }
+        input {
+            id: "chat-import-file",
+            r#type: "file",
+            accept: ".md,.markdown,.txt",
+            style: "display:none",
+            onchange: move |event: Event<FormData>| {
+                let files = event.files();
+                let Some(file) = files.into_iter().next() else {
+                    return;
+                };
+                spawn(async move {
+                    let result = async {
+                        let name = file.name();
+                        let bytes = file
+                            .read_bytes()
+                            .await
+                            .map_err(|error| anyhow::anyhow!("{error}"))?;
+                        state::import_chat(state, name, bytes.to_vec()).await
+                    }
+                    .await;
+                    state::report(state, result);
+                });
+            },
         }
         div {
             class: "chat-body",

@@ -102,6 +102,30 @@ pub(super) fn retry_delay(
     (seconds <= 10).then(|| Duration::from_secs(seconds))
 }
 
+fn is_transient_connect_error(
+    error: &reqwest::Error,
+) -> bool {
+    if !error.is_connect() {
+        return false;
+    }
+    let mut source = std::error::Error::source(error);
+    while let Some(current) = source {
+        if let Some(io) =
+            current.downcast_ref::<std::io::Error>()
+            && matches!(
+                io.kind(),
+                std::io::ErrorKind::ConnectionRefused
+                    | std::io::ErrorKind::HostUnreachable
+                    | std::io::ErrorKind::NetworkUnreachable
+            )
+        {
+            return false;
+        }
+        source = current.source();
+    }
+    true
+}
+
 pub(super) async fn send_request(
     client: &reqwest::Client,
     request: reqwest::Request,
@@ -111,11 +135,28 @@ pub(super) async fn send_request(
 ) -> Result<reqwest::Response> {
     let mut backoffs = [1, 2].into_iter();
     loop {
-        let response = tokio::select! {
+        let executed = tokio::select! {
             biased;
             _ = cancelled.cancelled() => bail!("Запрос отменён"),
-            response = client.execute(request.try_clone().context("Не удалось подготовить запрос API")?) =>
-                response.map_err(|error| anyhow::anyhow!("Не удалось подключиться к API: {}", connect_reason(&error)))?,
+            response = client.execute(request.try_clone().context("Не удалось подготовить запрос API")?) => response,
+        };
+        let response = match executed {
+            Ok(response) => response,
+            Err(error) => {
+                if is_transient_connect_error(&error)
+                    && let Some(seconds) = backoffs.next()
+                {
+                    tokio::select! {
+                        biased;
+                        _ = cancelled.cancelled() => bail!("Запрос отменён"),
+                        _ = tokio::time::sleep(Duration::from_secs(seconds)) => continue,
+                    }
+                }
+                bail!(
+                    "Не удалось подключиться к API: {}",
+                    connect_reason(&error)
+                );
+            }
         };
         let should_retry = retry_429 && response.status()
             == reqwest::StatusCode::TOO_MANY_REQUESTS

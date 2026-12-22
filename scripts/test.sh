@@ -12,20 +12,20 @@ case "${1:-quick}" in
     ;;
   ui)
     ./scripts/build_desktop.sh --dev-test
-    node scripts/check-ui.cjs
+    node scripts/tests/check-ui.cjs
     ;;
   apk)
     if [[ $# -eq 1 ]]; then
       ./scripts/build_android.sh --dev-test
     fi
-    node scripts/check-android-ui.cjs "${2:-target/xopilot-dev-test.apk}"
+    node scripts/tests/check-android-ui.cjs "${2:-target/xopilot-dev-test.apk}"
     ;;
   apk-check)
-    node scripts/check-android-apk.cjs "${2:-dist/android.apk}"
+    node scripts/tests/check-android-apk.cjs "${2:-dist/android.apk}"
     ;;
   bridges)
-    node scripts/check-mobile-bridges.cjs
-    node --test scripts/check-voice.cjs scripts/check-speech.cjs scripts/check-drawer-swipe.cjs scripts/check-mobile-viewport.cjs
+    node scripts/tests/check-mobile-bridges.cjs
+    node --test scripts/tests/check-voice.cjs scripts/tests/check-speech.cjs scripts/tests/check-drawer-swipe.cjs scripts/tests/check-mobile-viewport.cjs
     ;;
   flowmap)
     node --test tools/flowmap/model.test.cjs

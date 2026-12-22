@@ -36,6 +36,9 @@ fn configure_live_capture(
     let webview = window.webview.webview();
     if let Some(settings) = WebViewExt::settings(&webview) {
         settings.set_enable_media_stream(true);
+        settings.set_hardware_acceleration_policy(
+            webkit2gtk::HardwareAccelerationPolicy::Always,
+        );
     }
     webview.connect_permission_request(|view, request| {
         let Some(media) = request.downcast_ref::<webkit2gtk::UserMediaPermissionRequest>() else {

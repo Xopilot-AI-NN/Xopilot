@@ -86,7 +86,7 @@ module.exports=async function({root,evaluate,wait,click,input,close,check,until,
     const model=process.env.XOPILOT_TEST_MODEL;
     if(model){
         // Отдельный Rust-стенд проверяет тот же поток импорта; UI проверяет одиночный chooser.
-        require('node:child_process').execFileSync('cargo',['run','-p','xopilot','--no-default-features','--example','model_import_smoke','--',model],{cwd:path.resolve(__dirname,'..'),env:{...process.env,CARGO_BUILD_JOBS:'2',XOPILOT_MODELS_DIR:modelDirectory},stdio:'pipe',timeout:120000});
+        require('node:child_process').execFileSync('cargo',['run','-p','xopilot','--no-default-features','--example','model_import_smoke','--',model],{cwd:path.resolve(__dirname,'../../..'),env:{...process.env,CARGO_BUILD_JOBS:'2',XOPILOT_MODELS_DIR:modelDirectory},stdio:'pipe',timeout:120000});
         await click('Выбор модели'); await click('Каталог моделей');
         await check('Импорт — один выбор файла без ручного пути и выбора Gemma', "return document.querySelectorAll('#model-file-picker').length===1&&document.querySelector('#model-file-picker').accept==='.litertlm'&&!document.querySelector('.model-import-panel');");
         await until("return !![...document.querySelectorAll('.model-card button')].find(x=>x.innerText==='Выбрать');",'Импорт модели не завершился',60000);

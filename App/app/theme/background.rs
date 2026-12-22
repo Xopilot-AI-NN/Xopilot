@@ -100,7 +100,15 @@ pub fn BackgroundLayer() -> Element {
                 img {
                     src: value.source(),
                     alt: "",
-                    style: format!("object-fit:cover;filter:blur({}px);opacity:{}", value.blur.min(24), 1.0 - f32::from(value.dim.min(90))/100.0),
+                    style: {
+                        let opacity = 1.0 - f32::from(value.dim.min(90)) / 100.0;
+                        let blur = value.blur.min(24);
+                        if blur > 0 {
+                            format!("object-fit:cover;filter:blur({blur}px);opacity:{opacity};transform:translate3d(0,0,0)")
+                        } else {
+                            format!("object-fit:cover;opacity:{opacity};transform:translate3d(0,0,0)")
+                        }
+                    },
                 }
             }
         }

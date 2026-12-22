@@ -90,7 +90,7 @@ function mountPet(layer) {
         if (update === lastPaint) return;
         lastPaint = update;
         button.dataset.state = pet.state;
-        button.style.transform = `translate(${pet.x}px, ${pet.y}px)`;
+        button.style.transform = `translate3d(${pet.x}px, ${pet.y}px, 0)`;
         sprite.style.transform = `scaleX(${pet.direction})`;
         sprite.style.backgroundPosition = `${-(index % columns) * width}px ${-Math.floor(index / columns) * height}px`;
     }
@@ -107,6 +107,7 @@ function mountPet(layer) {
         });
         motion.resize(w - width, h - height);
         paint();
+        schedule();
     }
     const chat = layer.closest('.main');
     const resize = new ResizeObserver(fit);
@@ -134,28 +135,36 @@ function mountPet(layer) {
     on('pointercancel', e => release(e, true));
     on('lostpointercapture', e => release(e, true));
     on('click', e => { if (e.detail === 0) { motion.activate(); paint(); } });
-    layer.addEventListener('pet-sleep', () => { motion.rest(true); paint(); }, { signal: events.signal });
-    layer.addEventListener('pet-wake', () => { motion.rest(false); paint(); }, { signal: events.signal });
+    layer.addEventListener('pet-sleep', () => { motion.rest(true); paint(); schedule(); }, { signal: events.signal });
+    layer.addEventListener('pet-wake', () => { motion.rest(false); paint(); schedule(); }, { signal: events.signal });
     let previous = performance.now();
+    let rafId = 0;
+    const isActive = () => !reduced && !layer.hidden && !document.hidden && layer.style.visibility !== 'hidden';
+    function schedule() {
+        if (rafId || !layer.isConnected || !isActive()) return;
+        previous = performance.now();
+        rafId = requestAnimationFrame(frame);
+    }
+    document.addEventListener('visibilitychange', schedule, { signal: events.signal });
     preference.addEventListener('change', () => {
         reduced = preference.matches;
         previous = performance.now();
         paint();
+        schedule();
     }, { signal: events.signal });
-    fit();
     function frame(now) {
+        rafId = 0;
         if (!layer.isConnected) {
             resize.disconnect();
             visibility.disconnect();
             events.abort();
             return;
         }
-        if (!reduced && !layer.hidden && !document.hidden && layer.style.visibility !== 'hidden') {
-            motion.advance(Math.max(0, Math.min(now - previous, 1000)));
-            paint();
-        }
+        if (!isActive()) return;
+        motion.advance(Math.max(0, Math.min(now - previous, 1000)));
+        paint();
         previous = now;
-        requestAnimationFrame(frame);
+        rafId = requestAnimationFrame(frame);
     }
-    requestAnimationFrame(frame);
+    fit();
 }

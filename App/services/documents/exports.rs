@@ -157,3 +157,67 @@ pub fn save_markdown_at(
     std::fs::write(&path, markdown(title, messages))?;
     Ok(path)
 }
+
+/// Разбирает Markdown-файл, созданный экспортом Xopilot (`# Заголовок`, `## Вы`, `## Xopilot`).
+pub fn parse_markdown(
+    content: &str,
+) -> (String, Vec<(String, String)>) {
+    let mut title = String::new();
+    let mut messages: Vec<(String, String)> = Vec::new();
+    let mut current_role: Option<&'static str> = None;
+    let mut buffer = String::new();
+
+    let flush = |role: &mut Option<&'static str>,
+                 buf: &mut String,
+                 out: &mut Vec<(String, String)>| {
+        if let Some(r) = role.take() {
+            let body = buf.trim().to_owned();
+            if !body.is_empty() {
+                out.push((r.to_owned(), body));
+            }
+            buf.clear();
+        }
+    };
+
+    for line in content.lines() {
+        if title.is_empty()
+            && current_role.is_none()
+            && let Some(heading) = line.strip_prefix("# ")
+        {
+            let trimmed = heading.trim();
+            if !trimmed.is_empty() {
+                title = trimmed.to_owned();
+                continue;
+            }
+        }
+        if let Some(section) = line.strip_prefix("## ") {
+            let heading =
+                section.trim().to_ascii_lowercase();
+            let next_role = match heading.as_str() {
+                "вы" | "you" | "user"
+                | "пользователь" => Some("user"),
+                "xopilot" | "assistant" | "ассистент" => {
+                    Some("assistant")
+                }
+                _ => None,
+            };
+            if let Some(role) = next_role {
+                flush(
+                    &mut current_role,
+                    &mut buffer,
+                    &mut messages,
+                );
+                current_role = Some(role);
+                continue;
+            }
+        }
+        if current_role.is_some() {
+            if !buffer.is_empty() {
+                buffer.push('\n');
+            }
+            buffer.push_str(line);
+        }
+    }
+    flush(&mut current_role, &mut buffer, &mut messages);
+    (title, messages)
+}
