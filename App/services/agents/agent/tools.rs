@@ -210,13 +210,19 @@ const TOOL_CATALOG: &[(&str, &str, ToolScope, &str)] = {
             "search_memory",
             "{query}",
             Read,
-            "Look up relevant remembered facts or preferences when needed.",
+            "Search ALL saved memory entries (not just the prompt context) by keyword, category, or id. Pass an empty query \"\" to list a compact index of every entry with its id and preview.",
         ),
         (
             "save_memory",
             "{text,id?:string,original?:string,category?:name|preferences|work|goals|fact|hardware|games|languages|music}",
             Change,
             "Save a new enduring user fact or preference, OR update an existing memory entry by passing its `id` (from memory context or search_memory) instead of creating a duplicate. Optionally pass `original` for optimistic concurrency checking. Preserve an event's date when stated. NEVER save one-off tasks, questions, greetings, secrets/tokens, or guesses. Requires confirmation.",
+        ),
+        (
+            "delete_memory",
+            "{id,original?:string}",
+            Change,
+            "Delete an existing memory entry by its `id` (from memory context or search_memory) to remove duplicates or outdated facts. Optionally pass `original` for optimistic concurrency checking. Requires confirmation.",
         ),
         (
             "save_memory_batch",
@@ -590,6 +596,7 @@ pub fn tool_title(tool: &str) -> &str {
         "save_memory" | "save_memory_batch" => {
             "сохраняю память"
         }
+        "delete_memory" => "удаляю из памяти",
         "onefast_mcp" => "запрашиваю OneFast MCP",
         "search_web" => "ищу в интернете",
         "search_web_advanced" => "ищу и читаю источники",

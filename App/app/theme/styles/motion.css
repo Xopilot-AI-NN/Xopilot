@@ -105,36 +105,52 @@
 @media (prefers-reduced-motion: no-preference) {
     .reply-wait {
         display: inline-flex;
-        gap: 3px;
+        align-items: center;
+        gap: 4px;
         color: var(--accent);
+        vertical-align: middle;
     }
     .reply-wait i {
-        width: 5px;
-        height: 5px;
+        width: 6px;
+        height: 6px;
         border-radius: 50%;
         background: currentColor;
-        animation: reply-wave 1.15s ease-in-out infinite;
+        transform: translate3d(0, 0, 0) scale(.82);
+        opacity: .35;
+        animation: reply-wave 1.1s cubic-bezier(.36, 0, .2, 1) infinite;
     }
-    .reply-wait i:nth-child(2) { animation-delay: 110ms; }
-    .reply-wait i:nth-child(3) { animation-delay: 220ms; }
+    .reply-wait i:nth-child(2) { animation-delay: 140ms; }
+    .reply-wait i:nth-child(3) { animation-delay: 280ms; }
     @keyframes reply-wave {
-        0%, 62%, 100% { transform: translateY(0); opacity: .42; }
-        30% { transform: translateY(-3px); opacity: 1; }
+        0%, 66%, 100% {
+            transform: translate3d(0, 0, 0) scale(.82);
+            opacity: .35;
+        }
+        28% {
+            transform: translate3d(0, -4px, 0) scale(1.18);
+            opacity: 1;
+        }
     }
 
     .reply-in-flight .message-bubble {
-        --motion-offset: 4px;
+        --motion-offset: 5px;
         animation: surface-enter var(--motion-quick) var(--motion-out);
     }
     .reply-ink-enter {
-        --ink-duration: 320ms;
-        --ink-ease: cubic-bezier(.16, .76, .27, 1);
+        --ink-duration: 300ms;
+        --ink-ease: cubic-bezier(.2, 0, 0, 1);
         animation: reply-ink-settle var(--ink-duration) var(--ink-ease);
     }
 
     @keyframes reply-ink-settle {
-        from { opacity: .78; transform: translate3d(0, 1px, 0); }
-        to { opacity: 1; transform: translate3d(0, 0, 0); }
+        from {
+            opacity: .72;
+            transform: translate3d(0, 3px, 0) scale(.996);
+        }
+        to {
+            opacity: 1;
+            transform: translate3d(0, 0, 0) scale(1);
+        }
     }
 
     /* Inline cursor follows line wrapping and scrolling without measuring glyphs.
@@ -145,18 +161,26 @@
     [data-reply-tail] > pre:last-child > code::after {
         content: "";
         display: inline-block;
-        vertical-align: .05em;
-        width: 7px;
-        height: 7px;
-        margin-inline: 4px -11px;
+        vertical-align: .06em;
+        width: 8px;
+        height: 8px;
+        margin-inline: 5px -13px;
         border-radius: 50%;
-        background: var(--accent);
-        animation: reply-tail-glimmer 1s ease-in-out infinite alternate;
+        background: radial-gradient(circle at 35% 35%, color-mix(in srgb, var(--accent) 45%, #fff), var(--accent));
+        box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 55%, transparent);
+        transform: translate3d(0, 0, 0) scale(1);
+        animation: reply-tail-glimmer .95s cubic-bezier(.4, 0, .2, 1) infinite alternate;
     }
 
     @keyframes reply-tail-glimmer {
-        from { opacity: 1; transform: scale(1); }
-        to { opacity: .48; transform: scale(.78); }
+        from {
+            opacity: 1;
+            transform: translate3d(0, 0, 0) scale(1.08);
+        }
+        to {
+            opacity: .38;
+            transform: translate3d(0, 0, 0) scale(.68);
+        }
     }
 
     /* Decorations stay outside the text mask and never affect the size of the bubble. */

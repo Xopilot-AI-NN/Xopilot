@@ -20,7 +20,7 @@ use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Текущая версия схемы. Повышать при каждом изменении схемы и добавлять ветку в migrate().
-const CURRENT_SCHEMA_VERSION: i32 = 3;
+const CURRENT_SCHEMA_VERSION: i32 = 4;
 
 /// Одно сообщение со всеми полями: цитата/ответ — произвольный текст (не ссылка на другое сообщение по id),
 /// вложения — список (имя_файла, путь_к_файлу).
@@ -197,6 +197,22 @@ impl Database {
         if from_version < 3 {
             self.conn.execute_batch(
                 "ALTER TABLE messages ADD COLUMN elapsed_seconds REAL CHECK(elapsed_seconds >= 0);",
+            )?;
+        }
+
+        if from_version < 4 {
+            self.conn.execute_batch(
+                "
+                CREATE TABLE IF NOT EXISTS material_blobs (
+                    path        TEXT PRIMARY KEY,
+                    name        TEXT NOT NULL,
+                    mime        TEXT NOT NULL,
+                    size        INTEGER NOT NULL CHECK(size >= 0),
+                    data        BLOB NOT NULL,
+                    thumbnail   TEXT,
+                    updated_at  INTEGER NOT NULL
+                );
+                ",
             )?;
         }
 
@@ -697,6 +713,97 @@ impl Database {
             Ok((row.get(0)?, row.get(1)?))
         })?
         .collect()
+    }
+
+    /// Сохраняет файл материала и необязательную миниатюру в SQLCipher.
+    pub fn put_material_blob(
+        &self,
+        path: &str,
+        name: &str,
+        mime: &str,
+        data: &[u8],
+        thumbnail: Option<&str>,
+    ) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO material_blobs (path, name, mime, size, data, thumbnail, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT(path) DO UPDATE SET
+                 name = excluded.name,
+                 mime = excluded.mime,
+                 size = excluded.size,
+                 data = excluded.data,
+                 thumbnail = excluded.thumbnail,
+                 updated_at = excluded.updated_at",
+            params![
+                path,
+                name,
+                mime,
+                data.len() as i64,
+                data,
+                thumbnail,
+                now()
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Метаданные материала в БД без чтения всего BLOB.
+    pub fn get_material_meta(
+        &self,
+        path: &str,
+    ) -> Result<Option<(String, String, i64, Option<String>)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT name, mime, size, thumbnail FROM material_blobs WHERE path = ?1",
+        )?;
+        let mut rows = stmt.query_map(params![path], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })?;
+        match rows.next() {
+            Some(row) => Ok(Some(row?)),
+            None => Ok(None),
+        }
+    }
+
+    /// Читает содержимое материала из БД.
+    pub fn get_material_blob(
+        &self,
+        path: &str,
+    ) -> Result<Option<(String, String, Vec<u8>)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT name, mime, data FROM material_blobs WHERE path = ?1",
+        )?;
+        let mut rows = stmt.query_map(params![path], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })?;
+        match rows.next() {
+            Some(row) => Ok(Some(row?)),
+            None => Ok(None),
+        }
+    }
+
+    /// Удаляет кэшированное тело материала из БД.
+    pub fn delete_material_blob(&self, path: &str) -> Result<bool> {
+        Ok(self.conn.execute(
+            "DELETE FROM material_blobs WHERE path = ?1",
+            params![path],
+        )? > 0)
+    }
+
+    /// Переименовывает материал в БД и связанных вложениях.
+    pub fn rename_material_blob(
+        &self,
+        path: &str,
+        new_name: &str,
+    ) -> Result<bool> {
+        let updated_blob = self.conn.execute(
+            "UPDATE material_blobs SET name = ?1, updated_at = ?2 WHERE path = ?3",
+            params![new_name, now(), path],
+        )?;
+        let updated_attach = self.conn.execute(
+            "UPDATE message_attachments SET name = ?1 WHERE path = ?2",
+            params![new_name, path],
+        )?;
+        Ok(updated_blob > 0 || updated_attach > 0)
     }
 
     /// Меняет название чата, не создавая новую историю.

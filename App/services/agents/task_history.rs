@@ -241,6 +241,7 @@ pub fn title(tool: &str) -> &str {
         "save_memory" | "save_memory_batch" => {
             "Сохранение в память"
         }
+        "delete_memory" => "Удаление из памяти",
         "onefast_mcp" => "OneFast MCP",
         "search_web" => "Поиск в интернете",
         "read_website" => "Чтение сайта",

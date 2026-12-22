@@ -15,6 +15,10 @@ pub struct Background {
     pub enabled: bool,
     pub dim: u8,
     pub blur: u8,
+    pub brightness: u8,
+    pub saturation: u8,
+    pub fit: String,
+    pub position: String,
 }
 
 impl Default for Background {
@@ -24,6 +28,10 @@ impl Default for Background {
             enabled: false,
             dim: 35,
             blur: 0,
+            brightness: 100,
+            saturation: 100,
+            fit: "cover".into(),
+            position: "center".into(),
         }
     }
 }
@@ -34,6 +42,42 @@ impl Background {
     }
     pub fn source(&self) -> String {
         format!("data:image/jpeg;base64,{}", self.image)
+    }
+    pub fn fit_mode(&self) -> &'static str {
+        match self.fit.as_str() {
+            "contain" => "contain",
+            "fill" => "fill",
+            _ => "cover",
+        }
+    }
+    pub fn position_mode(&self) -> &'static str {
+        match self.position.as_str() {
+            "top" => "center top",
+            "bottom" => "center bottom",
+            _ => "center center",
+        }
+    }
+    pub fn filter_css(&self) -> Option<String> {
+        let blur = self.blur.min(24);
+        let brightness = self.brightness.clamp(50, 150);
+        let saturation = self.saturation.clamp(0, 200);
+        let mut parts = Vec::new();
+        if blur > 0 {
+            parts.push(format!("blur({blur}px)"));
+        }
+        if brightness != 100 {
+            parts.push(format!(
+                "brightness({:.2})",
+                f32::from(brightness) / 100.0
+            ));
+        }
+        if saturation != 100 {
+            parts.push(format!(
+                "saturate({:.2})",
+                f32::from(saturation) / 100.0
+            ));
+        }
+        (!parts.is_empty()).then(|| parts.join(" "))
     }
 }
 
@@ -102,11 +146,12 @@ pub fn BackgroundLayer() -> Element {
                     alt: "",
                     style: {
                         let opacity = 1.0 - f32::from(value.dim.min(90)) / 100.0;
-                        let blur = value.blur.min(24);
-                        if blur > 0 {
-                            format!("object-fit:cover;filter:blur({blur}px);opacity:{opacity};transform:translate3d(0,0,0)")
+                        let fit = value.fit_mode();
+                        let pos = value.position_mode();
+                        if let Some(filter) = value.filter_css() {
+                            format!("object-fit:{fit};object-position:{pos};filter:{filter};opacity:{opacity};transform:translate3d(0,0,0)")
                         } else {
-                            format!("object-fit:cover;opacity:{opacity};transform:translate3d(0,0,0)")
+                            format!("object-fit:{fit};object-position:{pos};opacity:{opacity};transform:translate3d(0,0,0)")
                         }
                     },
                 }

@@ -1142,7 +1142,7 @@ async fn summarize(
     let memory_saved = receipts.iter().any(|r| {
         matches!(
             r["tool"].as_str(),
-            Some("save_memory" | "save_memory_batch")
+            Some("save_memory" | "save_memory_batch" | "delete_memory")
         ) && r["output"]["ok"] == true
     });
     let summary_prompt = if crate::services::agent_modes::is_memory_update_request(goal) && !memory_saved {

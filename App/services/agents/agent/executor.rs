@@ -591,19 +591,46 @@ pub(super) async fn execute(
             Ok(json!(document))
         }
         "search_memory" => {
-            let query =
-                string(arguments, "query")?.to_lowercase();
-            let text = profile::instructions_for_workspace(
+            let query = arguments
+                .get("query")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let matches = user_memory::search_items(
                 &context.store,
                 &context.workspace.id,
+                query,
             )?;
-            Ok(json!(
-                text.lines()
-                    .filter(|line| line
-                        .to_lowercase()
-                        .contains(&query))
-                    .collect::<Vec<_>>()
-            ))
+            Ok(json!(matches))
+        }
+        "delete_memory" => {
+            let id = string(arguments, "id")?;
+            let id = id.trim();
+            ensure!(!id.is_empty(), "Укажите id записи памяти");
+            let current = user_memory::read(&context.store)?;
+            let existing = current["items"]
+                .as_array()
+                .and_then(|items| {
+                    items.iter().find(|item| item["id"] == id)
+                })
+                .context("Запись памяти с таким id не найдена")?;
+            let original = arguments
+                .get("original")
+                .and_then(|v| v.as_str())
+                .map(ToOwned::to_owned)
+                .unwrap_or_else(|| {
+                    existing["text"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_owned()
+                });
+            user_memory::remove(
+                &context.store,
+                id,
+                &original,
+            )?;
+            Ok(
+                json!({"deleted": true, "id": id, "text": original}),
+            )
         }
         "save_memory_batch" => {
             let raw_items =

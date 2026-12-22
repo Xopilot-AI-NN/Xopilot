@@ -156,6 +156,7 @@ pub(crate) fn classify(
             RiskLevel::Medium,
         )),
         "save_memory" | "save_memory_batch"
+        | "delete_memory"
         | "list_recent_chats" => Some((
             OperationKind::SensitivePrivacy,
             RiskLevel::High,
@@ -235,6 +236,7 @@ pub(crate) fn evaluate(
             | OperationKind::SensitivePrivacy
     ) && tool != "save_memory"
         && tool != "save_memory_batch"
+        && tool != "delete_memory"
         && !context.settings.enabled
     {
         return PermissionDecision::Deny(
@@ -383,6 +385,9 @@ pub(crate) fn evaluate(
                     "save_memory" | "save_memory_batch" => {
                         "Обновить память о вас"
                     }
+                    "delete_memory" => {
+                        "Удалить запись из памяти"
+                    }
                     "list_recent_chats" => {
                         "Доступ к списку других чатов"
                     }
@@ -509,6 +514,23 @@ fn format_details(
         "save_memory_batch" => {
             serde_json::to_string_pretty(&arguments["items"])
                 .unwrap_or_else(|_| "Некорректный список записей".to_owned())
+        }
+        "delete_memory" => {
+            let id = arguments["id"].as_str().unwrap_or("");
+            let preview = crate::services::user_memory::read(&context.store)
+                .ok()
+                .and_then(|memory| {
+                    memory["items"]
+                        .as_array()?
+                        .iter()
+                        .find(|item| item["id"] == id)
+                        .and_then(|item| item["text"].as_str())
+                        .map(ToOwned::to_owned)
+                });
+            match preview {
+                Some(text) => format!("Удалить запись {id}:\n{text}"),
+                None => format!("Удалить запись {id}"),
+            }
         }
         "list_recent_chats" => {
             "Агент запрашивает названия и сводки других чатов. При использовании внешнего API эти данные могут быть переданы провайдеру.".to_owned()

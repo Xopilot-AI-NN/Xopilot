@@ -101,6 +101,7 @@ fn work_group(action: &Action) -> WorkGroup {
         | "read_website" => WorkGroup::Search,
         "read_user_memory" | "search_memory"
         | "save_memory" | "save_memory_batch"
+        | "delete_memory"
         | "list_recent_chats" => WorkGroup::Memory,
         _ => WorkGroup::Other,
     }
@@ -497,6 +498,7 @@ fn ToolCard(
         "save_memory" | "save_memory_batch" => {
             "bookmark_add"
         }
+        "delete_memory" => "bookmark_remove",
         _ => "construction",
     };
     let display_title = match action.tool.as_str() {
@@ -505,6 +507,7 @@ fn ToolCard(
         "save_memory" | "save_memory_batch" => {
             "Память обновлена"
         }
+        "delete_memory" => "Запись удалена",
         "search_chats" => "Поиск по чатам",
         "list_recent_chats" => "Список прошлых чатов",
         _ => action.arguments["label"]

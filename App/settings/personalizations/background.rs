@@ -84,6 +84,8 @@ pub fn BackgroundSettings() -> Element {
     let mut expanded = use_signal(|| false);
     let mut opacity_preview = use_signal(|| None::<u8>);
     let mut blur_preview = use_signal(|| None::<u8>);
+    let mut brightness_preview = use_signal(|| None::<u8>);
+    let mut saturation_preview = use_signal(|| None::<u8>);
     let background =
         use_memo(move || state.read().background.clone());
     use_future(move || async move {
@@ -187,6 +189,34 @@ pub fn BackgroundSettings() -> Element {
                 }
             }
             if !value.image.is_empty() {
+                div { class: "custom-background-presets",
+                    span { class: "custom-background-label", {tr("Масштаб")} }
+                    div { class: "custom-background-chips",
+                        for (mode, label) in [("cover", "Заполнить"), ("contain", "Вместить"), ("fill", "Растянуть")] {
+                            button {
+                                class: if value.fit_mode() == mode { "chip active" } else { "chip" },
+                                r#type: "button",
+                                disabled: *working.read(),
+                                onclick: move |_| update(state, working, move |v| v.fit = mode.into()),
+                                {tr(label)}
+                            }
+                        }
+                    }
+                }
+                div { class: "custom-background-presets",
+                    span { class: "custom-background-label", {tr("Позиция")} }
+                    div { class: "custom-background-chips",
+                        for (pos, label) in [("center", "По центру"), ("top", "Сверху"), ("bottom", "Снизу")] {
+                            button {
+                                class: if value.position == pos || (pos == "center" && value.position != "top" && value.position != "bottom") { "chip active" } else { "chip" },
+                                r#type: "button",
+                                disabled: *working.read(),
+                                onclick: move |_| update(state, working, move |v| v.position = pos.into()),
+                                {tr(label)}
+                            }
+                        }
+                    }
+                }
                 label { class: "custom-background-slider",
                     span { {tr("Прозрачность фона")} }
                     output { "{opacity_preview.read().unwrap_or(100 - value.dim.min(90))}%" }
@@ -199,11 +229,79 @@ pub fn BackgroundSettings() -> Element {
                     span { {tr("Размытие")} }
                     output { "{blur_preview.read().unwrap_or(value.blur)} px" }
                     input { r#type: "range", min: "0", max: "24", value: "{blur_preview.read().unwrap_or(value.blur)}", disabled: *working.read(),
-                        oninput: move |e| { if let Ok(n) = e.value().parse::<u8>() { blur_preview.set(Some(n)); let clamped = n.min(24); let js = if clamped > 0 { format!("document.querySelector('.custom-background-layer img')?.style.setProperty('filter', 'blur({clamped}px)')") } else { "document.querySelector('.custom-background-layer img')?.style.removeProperty('filter')".to_owned() }; document::eval(&js); } },
+                        oninput: move |e| {
+                            if let Ok(n) = e.value().parse::<u8>() {
+                                blur_preview.set(Some(n));
+                                let mut tmp = state.peek().background.as_ref().clone();
+                                tmp.blur = n.min(24);
+                                tmp.brightness = brightness_preview.peek().unwrap_or(tmp.brightness);
+                                tmp.saturation = saturation_preview.peek().unwrap_or(tmp.saturation);
+                                let js = match tmp.filter_css() {
+                                    Some(f) => format!("document.querySelector('.custom-background-layer img')?.style.setProperty('filter', '{f}')"),
+                                    None => "document.querySelector('.custom-background-layer img')?.style.removeProperty('filter')".to_owned(),
+                                };
+                                document::eval(&js);
+                            }
+                        },
                         onchange: move |e| { blur_preview.set(None); if let Ok(n) = e.value().parse::<u8>() { update(state, working, move |v| v.blur = n.min(24)); } }
                     }
                 }
-                button { class: "button", disabled: *working.read(), onclick: move |_| update(state, working, |v| *v = Background::default()), {tr("Восстановить стандартный фон")} }
+                label { class: "custom-background-slider",
+                    span { {tr("Яркость")} }
+                    output { "{brightness_preview.read().unwrap_or(value.brightness.clamp(50, 150))}%" }
+                    input { r#type: "range", min: "50", max: "150", value: "{brightness_preview.read().unwrap_or(value.brightness.clamp(50, 150))}", disabled: *working.read(),
+                        oninput: move |e| {
+                            if let Ok(n) = e.value().parse::<u8>() {
+                                brightness_preview.set(Some(n));
+                                let mut tmp = state.peek().background.as_ref().clone();
+                                tmp.blur = blur_preview.peek().unwrap_or(tmp.blur);
+                                tmp.brightness = n.clamp(50, 150);
+                                tmp.saturation = saturation_preview.peek().unwrap_or(tmp.saturation);
+                                let js = match tmp.filter_css() {
+                                    Some(f) => format!("document.querySelector('.custom-background-layer img')?.style.setProperty('filter', '{f}')"),
+                                    None => "document.querySelector('.custom-background-layer img')?.style.removeProperty('filter')".to_owned(),
+                                };
+                                document::eval(&js);
+                            }
+                        },
+                        onchange: move |e| { brightness_preview.set(None); if let Ok(n) = e.value().parse::<u8>() { update(state, working, move |v| v.brightness = n.clamp(50, 150)); } }
+                    }
+                }
+                label { class: "custom-background-slider",
+                    span { {tr("Насыщенность")} }
+                    output { "{saturation_preview.read().unwrap_or(value.saturation.clamp(0, 200))}%" }
+                    input { r#type: "range", min: "0", max: "200", value: "{saturation_preview.read().unwrap_or(value.saturation.clamp(0, 200))}", disabled: *working.read(),
+                        oninput: move |e| {
+                            if let Ok(n) = e.value().parse::<u8>() {
+                                saturation_preview.set(Some(n));
+                                let mut tmp = state.peek().background.as_ref().clone();
+                                tmp.blur = blur_preview.peek().unwrap_or(tmp.blur);
+                                tmp.brightness = brightness_preview.peek().unwrap_or(tmp.brightness);
+                                tmp.saturation = n.clamp(0, 200);
+                                let js = match tmp.filter_css() {
+                                    Some(f) => format!("document.querySelector('.custom-background-layer img')?.style.setProperty('filter', '{f}')"),
+                                    None => "document.querySelector('.custom-background-layer img')?.style.removeProperty('filter')".to_owned(),
+                                };
+                                document::eval(&js);
+                            }
+                        },
+                        onchange: move |e| { saturation_preview.set(None); if let Ok(n) = e.value().parse::<u8>() { update(state, working, move |v| v.saturation = n.clamp(0, 200)); } }
+                    }
+                }
+                div { class: "custom-background-actions",
+                    button { class: "button", disabled: *working.read(),
+                        onclick: move |_| update(state, working, |v| {
+                            v.dim = 35;
+                            v.blur = 0;
+                            v.brightness = 100;
+                            v.saturation = 100;
+                            v.fit = "cover".into();
+                            v.position = "center".into();
+                        }),
+                        {tr("Сбросить фильтры")}
+                    }
+                    button { class: "button", disabled: *working.read(), onclick: move |_| update(state, working, |v| *v = Background::default()), {tr("Восстановить стандартный фон")} }
+                }
             }
             }
         }

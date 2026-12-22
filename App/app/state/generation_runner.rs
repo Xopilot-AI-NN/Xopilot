@@ -558,6 +558,7 @@ async fn send_one(
                                 Some("read_website") => "Анализирую страницу",
                                 Some("search_memory" | "read_user_memory") => "Учитываю контекст памяти",
                                 Some("save_memory" | "save_memory_batch") => "Проверяю обновление памяти",
+                                Some("delete_memory") => "Проверяю удаление из памяти",
                                 Some("run_code") => "Проверяю результат кода",
                                 Some("read_project_file" | "search_project" | "list_project_files") => "Анализирую файлы проекта",
                                 Some("Формат ответа") => "Исправляю вызов инструмента",
