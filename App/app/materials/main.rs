@@ -190,7 +190,8 @@ fn load_and_sync_materials(
                     &mime,
                     &bytes,
                     thumbnail.as_deref(),
-                )
+                )?;
+                Ok(())
             });
             items.push(MaterialItem {
                 name,
@@ -222,7 +223,7 @@ fn load_and_sync_materials(
 /// Ищет вложения текущего профиля, хранит их в БД и показывает миниатюры и предпросмотр.
 #[component]
 pub fn build_materials() -> Element {
-    let state = use_context::<Signal<AppState>>();
+    let mut state = use_context::<Signal<AppState>>();
     let mut materials =
         use_signal(Vec::<MaterialItem>::new);
     let mut query = use_signal(String::new);
@@ -247,7 +248,7 @@ pub fn build_materials() -> Element {
         state::report(state, result);
     });
 
-    let open_preview = move |item: MaterialItem| {
+    let mut open_preview = move |item: MaterialItem| {
         if *busy.peek() {
             return;
         }
