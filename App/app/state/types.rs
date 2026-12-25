@@ -167,7 +167,7 @@ impl SessionUsage {
 
     pub fn average_rate(&self) -> Option<f64> {
         (self.output > 0 && self.seconds > 0.0)
-            .then(|| self.output as f64 / self.seconds)
+            .then_some(self.output as f64 / self.seconds)
     }
 
     pub fn add(
