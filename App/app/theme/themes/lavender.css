@@ -1,0 +1,17 @@
+.app[data-theme=lavender] {
+    --bg: #fff;
+    --surface: #f5f1ff;
+    --raised: #fff;
+    --white: #fff;
+    --outline: #fff;
+    --line: #ded5ef;
+    --edge: #ded5ef;
+    --text: #302547;
+    --body: #302547;
+    --muted: #75658e;
+    --accent: #7753bd;
+    --selection: #fff;
+    --rail: #ffffffe6;
+    --drawer: #fff;
+}
+

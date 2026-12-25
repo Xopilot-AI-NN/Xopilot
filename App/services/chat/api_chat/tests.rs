@@ -9,6 +9,31 @@ use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
 #[test]
+fn chat_prompt_keeps_user_preferences_and_navigation_without_a_persona()
+ {
+    let instructions = "Отвечай на испанском языке.";
+    let messages = build_messages(&[], instructions);
+    let prompt = messages[0]["content"].as_str().unwrap();
+    assert!(prompt.ends_with(instructions));
+    for label in [
+        "«Действия» → «Canvas»",
+        "«Рабочие пространства»",
+        "«Каталог моделей»",
+        "«Разрешения»",
+    ] {
+        assert!(prompt.contains(label));
+    }
+    for fixed in [
+        "Ты Xopilot",
+        "Стиль и качество ответа",
+        "Доступные инструменты Xopilot",
+        "1–3 предложения",
+    ] {
+        assert!(!prompt.contains(fixed));
+    }
+}
+
+#[test]
 fn chat_reasoning_sets_supported_provider_parameters_only()
 {
     use reasoning::Effort::{High, Low, Medium};
@@ -419,6 +444,7 @@ fn same_model_on_two_providers_has_independent_presets() {
     assert_eq!(
         models[0],
         SavedApiModel {
+            account: String::new(),
             id: first_id.clone(),
             url: "https://one.example/v1".into(),
             model: "shared".into(),
@@ -799,10 +825,10 @@ async fn usage_is_recorded_once_per_reply_across_model_steps()
     let usage = metrics::Accumulator::default();
     let sse = concat!(
         "data: {\"choices\":[{\"delta\":{\"content\":\"Step one\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":1}}\n\n",
-        "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":3}}\n\n",
+        "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"prompt_tokens_details\":{\"cached_tokens\":6},\"completion_tokens\":3}}\n\n",
         "data: [DONE]\n\n",
     );
-    let json = r#"{"choices":[{"message":{"content":"Step two"}}],"usage":{"prompt_tokens":20,"completion_tokens":5}}"#;
+    let json = r#"{"choices":[{"message":{"content":"Step two"}}],"usage":{"prompt_tokens":20,"prompt_cache_hit_tokens":12,"completion_tokens":5}}"#;
     for (kind, body) in [
         ("text/event-stream", sse),
         ("application/json", json),
@@ -823,6 +849,7 @@ async fn usage_is_recorded_once_per_reply_across_model_steps()
         (totals.calls, totals.input, totals.output),
         (2, 30, 8)
     );
+    assert_eq!(totals.cached_input, 18);
     assert!(totals.exact());
     assert!(matches!(
         last.unwrap().context,
@@ -943,6 +970,39 @@ fn retry_is_scoped_to_google_and_respects_retry_after() {
 }
 
 #[test]
+fn nullable_provider_error_preserves_text_and_rejects_real_errors()
+-> Result<()> {
+    let mut usage = Usage::default();
+    let (text, done) = decode_line(
+        r#"data: {"error":null,"choices":[{"delta":{"content":"Готово"}}]}"#,
+        &mut usage,
+    )?;
+    assert_eq!(text.as_deref(), Some("Готово"));
+    assert!(!done);
+    for error in [
+        json!("input_audio not supported SECRET"),
+        json!({"message":"SECRET","param":"messages.1.input_audio"}),
+    ] {
+        let event =
+            format!("data: {}", json!({"error":error}));
+        let msg = decode_line(&event, &mut usage)
+            .unwrap_err()
+            .to_string();
+        assert!(msg.contains("Модель Live"));
+        assert!(!msg.contains("SECRET"));
+    }
+    assert!(
+        messages::check_provider_error(
+            &json!({"error":{"code":"invalid_api_key"}})
+        )
+        .unwrap_err()
+        .to_string()
+        .contains("ключ")
+    );
+    Ok(())
+}
+
+#[test]
 fn final_stream_event_can_carry_usage_without_choices()
 -> Result<()> {
     let mut usage = Usage::default();
@@ -1054,6 +1114,7 @@ async fn temporary_503_is_retried_before_streaming() {
         &client,
         request,
         true,
+        true,
         &CancellationToken::new(),
     )
     .await
@@ -1081,4 +1142,50 @@ fn stream_survives_fragmented_unicode_and_crlf() {
         Some("Привет")
     );
     assert!(decode_line(&lines[2], &mut usage).unwrap().1);
+}
+
+#[test]
+fn cache_key_tracks_the_system_prefix_only_on_openai() {
+    let url = "https://api.openai.com/v1/chat/completions"
+        .parse()
+        .unwrap();
+    let mut body = json!({"model":"m","messages":[{"role":"system","content":"a".repeat(1024)},{"role":"user","content":"one"}]});
+    let key =
+        client::prompt_cache_key(&url, &body).unwrap();
+    body["messages"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"role":"user","content":"two"}));
+    assert_eq!(
+        client::prompt_cache_key(&url, &body).unwrap(),
+        key
+    );
+    body["messages"][0]["content"] =
+        json!("a".repeat(1025));
+    assert_ne!(
+        client::prompt_cache_key(&url, &body).unwrap(),
+        key
+    );
+    assert!(client::prompt_cache_key(&"https://api.openai.com.example/v1/chat/completions".parse().unwrap(),&body).is_none());
+}
+
+#[test]
+fn compatible_cache_counts_are_bounded() {
+    let mut usage = Usage::default();
+    usage.update(
+        &json!({"timings":{"cache_n":15,"prompt_n":5}}),
+    );
+    assert_eq!(
+        (usage.prompt, usage.cached_prompt),
+        (Some(20), Some(15))
+    );
+    usage.update(&json!({"usage":{"input_tokens":10,"input_tokens_details":{"cached_tokens":8}}}));
+    assert_eq!(
+        (usage.prompt, usage.cached_prompt),
+        (Some(10), Some(8))
+    );
+    usage.update(
+        &json!({"usage":{"cached_tokens":u64::MAX}}),
+    );
+    assert_eq!(usage.cached_prompt, None);
 }

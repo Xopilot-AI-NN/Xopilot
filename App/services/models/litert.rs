@@ -15,7 +15,10 @@ use std::{
 use tokio_util::sync::CancellationToken;
 static ENGINE_LOADS: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
-pub(crate) const CONTEXT_LIMIT: u64 = 4096;
+#[cfg(target_os = "android")]
+pub(crate) const CONTEXT_LIMIT: u64 = 16_384;
+#[cfg(not(target_os = "android"))]
+pub(crate) const CONTEXT_LIMIT: u64 = 32_768;
 type Handle = *mut c_void;
 type Callback = unsafe extern "C" fn(Handle, *const c_void);
 
@@ -405,7 +408,7 @@ impl Engine {
             api.check(unsafe {
                 (api.output_tokens)(
                     session.pointer,
-                    output_limit.clamp(1, 2048),
+                    output_limit.clamp(1, 4096),
                 )
             })?;
             // Top-K=1 снижает случайные изменения аргументов и лишних знаков в точных данных.

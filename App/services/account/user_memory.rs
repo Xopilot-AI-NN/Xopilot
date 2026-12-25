@@ -290,6 +290,7 @@ pub(crate) async fn propose_changes(
             && request.chars().count() <= 1000,
         "Введите от 1 до 1000 символов"
     );
+    let request_store = store.clone();
     let (config, entries) =
         super::runtime::blocking(move || {
             let memory = read(&store)?;
@@ -342,10 +343,14 @@ pub(crate) async fn propose_changes(
     ];
     let (tx, _) = tokio::sync::mpsc::unbounded_channel();
     let answer = super::runtime::background(async move {
-        super::generation::reply(
-            config, messages, token, tx,
-        )
-        .await
+        super::api_chat::REQUEST_STORE
+            .scope(
+                request_store,
+                super::generation::reply(
+                    config, messages, token, tx,
+                ),
+            )
+            .await
     })
     .await?;
     let json = answer.find('{').zip(answer.rfind('}'))
@@ -688,6 +693,92 @@ pub fn context(store: &Store) -> Result<String> {
     context_for_workspace(store, "")
 }
 
+pub(crate) fn search_items(
+    store: &Store,
+    workspace_id: &str,
+    query: &str,
+) -> Result<Vec<Value>> {
+    let memory = read(store)?;
+    if memory["enabled"] == false {
+        return Ok(Vec::new());
+    }
+    let needle = query.trim().to_lowercase();
+    let list_all = needle.is_empty() || needle == "*";
+    let mut scoped = memory["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|item| match &item["workspace_id"] {
+            Value::Null => true,
+            Value::String(id) => {
+                id.is_empty() || id == workspace_id
+            }
+            _ => false,
+        })
+        .collect::<Vec<_>>();
+    scoped.sort_by(|a, b| {
+        b["updated"].as_f64().unwrap_or_default().total_cmp(
+            &a["updated"].as_f64().unwrap_or_default(),
+        )
+    });
+    let mut results = Vec::new();
+    for item in scoped {
+        let Some(text) = item["text"].as_str() else {
+            continue;
+        };
+        let id = item["id"].as_str().unwrap_or_default();
+        let category_key =
+            item["category"].as_str().unwrap_or("fact");
+        let category = CATEGORIES
+            .iter()
+            .find(|(key, _, _)| *key == category_key)
+            .map(|(_, label, _)| *label)
+            .unwrap_or(category_key);
+        if !list_all
+            && !text.to_lowercase().contains(&needle)
+            && !id.to_lowercase().contains(&needle)
+            && !category.to_lowercase().contains(&needle)
+        {
+            continue;
+        }
+        let mut entry = serde_json::Map::new();
+        entry.insert("id".into(), json!(id));
+        entry
+            .insert("category".into(), json!(category_key));
+        entry.insert(
+            "category_label".into(),
+            json!(category),
+        );
+        if list_all {
+            let preview: String =
+                text.chars().take(90).collect();
+            let preview = if text.chars().count() > 90 {
+                format!("{preview}…")
+            } else {
+                preview
+            };
+            entry.insert("preview".into(), json!(preview));
+        } else {
+            entry.insert("text".into(), json!(text));
+        }
+        for (field, key) in
+            [("created", "created"), ("updated", "updated")]
+        {
+            if let Some((y, m, d)) = date(&item[field]) {
+                entry.insert(
+                    key.into(),
+                    json!(format!("{y:04}-{m:02}-{d:02}")),
+                );
+            }
+        }
+        results.push(Value::Object(entry));
+        if !list_all && results.len() >= 50 {
+            break;
+        }
+    }
+    Ok(results)
+}
+
 pub(crate) fn context_for_workspace(
     store: &Store,
     workspace_id: &str,
@@ -714,28 +805,105 @@ pub(crate) fn context_for_workspace(
             &a["updated"].as_f64().unwrap_or_default(),
         )
     });
-    Ok(scoped.into_iter().filter_map(|item| {
-            let text = item["text"].as_str()?;
-            let mut labels = Vec::new();
-            if let Some((_, label, _)) = CATEGORIES.iter().find(|(id, _, _)| item["category"] == *id) {
-                labels.push((*label).to_owned());
+    const FULL_BUDGET_CHARS: usize = 4_500;
+    const INDEX_BUDGET_CHARS: usize = 3_500;
+    let total = scoped.len();
+    let mut out = String::new();
+    let mut used = 0usize;
+    let mut index_lines = Vec::new();
+    let mut index_used = 0usize;
+    let mut omitted = 0usize;
+    let mut full_done = false;
+    for item in scoped {
+        let Some(text) = item["text"].as_str() else {
+            continue;
+        };
+        let mut labels = Vec::new();
+        let id = item["id"].as_str().unwrap_or_default();
+        if !id.is_empty() {
+            labels.push(format!("id: {id}"));
+        }
+        let category_label = CATEGORIES
+            .iter()
+            .find(|(key, _, _)| item["category"] == *key)
+            .map(|(_, label, _)| *label);
+        if let Some(label) = category_label {
+            labels.push(label.to_owned());
+        }
+        for (field, label) in [
+            ("created", "создано"),
+            ("updated", "обновлено"),
+        ] {
+            if let Some((year, month, day)) =
+                date(&item[field])
+            {
+                labels.push(format!(
+                    "{label} {year:04}-{month:02}-{day:02}"
+                ));
             }
-            for (field, label) in [("created", "создано"), ("updated", "обновлено")] {
-                if let Some((year, month, day)) = date(&item[field]) {
-                    labels.push(format!("{label} {year:04}-{month:02}-{day:02}"));
-                }
-            }
-            Some(if labels.is_empty() {
-                format!("- {text}\n")
-            } else {
-                format!("- [{}] {text}\n", labels.join(", "))
-            })
-        })
-        .take(50)
-        .collect::<String>()
-        .chars()
-        .take(6000)
-        .collect())
+        }
+        let full_line = if labels.is_empty() {
+            format!("- {text}\n")
+        } else {
+            format!("- [{}] {text}\n", labels.join(", "))
+        };
+        let full_len = full_line.chars().count();
+        if !full_done
+            && used + full_len <= FULL_BUDGET_CHARS
+        {
+            out.push_str(&full_line);
+            used += full_len;
+            continue;
+        }
+        full_done = true;
+        let preview_raw: String = text
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        let preview: String =
+            preview_raw.chars().take(72).collect();
+        let preview = if preview_raw.chars().count() > 72 {
+            format!("{preview}…")
+        } else {
+            preview
+        };
+        let mut short_labels = Vec::new();
+        if !id.is_empty() {
+            short_labels.push(format!("id: {id}"));
+        }
+        if let Some(label) = category_label {
+            short_labels.push(label.to_owned());
+        }
+        let idx_line = if short_labels.is_empty() {
+            format!("- {preview}\n")
+        } else {
+            format!(
+                "- [{}] {preview}\n",
+                short_labels.join(", ")
+            )
+        };
+        let idx_len = idx_line.chars().count();
+        if index_used + idx_len <= INDEX_BUDGET_CHARS {
+            index_lines.push(idx_line);
+            index_used += idx_len;
+        } else {
+            omitted += 1;
+        }
+    }
+    if !index_lines.is_empty() || omitted > 0 {
+        out.push_str(&format!(
+            "Остальные записи (всего {total}; полные тексты доступны через search_memory):\n"
+        ));
+        for line in index_lines {
+            out.push_str(&line);
+        }
+        if omitted > 0 {
+            out.push_str(&format!(
+                "- …и ещё {omitted} записей (используйте search_memory для поиска и просмотра)\n"
+            ));
+        }
+    }
+    Ok(out)
 }
 
 #[cfg(test)]

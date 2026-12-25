@@ -17,9 +17,6 @@ use serde_json::json;
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
-const STYLE: Asset =
-    asset!("/app/chat/composer/live_panel.css");
-
 #[derive(Clone, Copy, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Source {
@@ -124,28 +121,116 @@ impl Media {
     }
 }
 
-#[derive(Default)]
-struct Captions {
-    heard: String,
-    answer: String,
+struct Recording {
+    heard: CancellationToken,
+    audio: oneshot::Receiver<Result<Vec<u8>>>,
 }
 
-fn spoken_caption(answer: &str) -> Option<String> {
-    let spoken = services::speech::chunks(answer).join(" ");
-    (!spoken.is_empty()).then_some(spoken)
+// Keep one microphone stream across generation, speech and the next listening phase.
+// Only the final transcript enters the database. A slow preview never queues another request.
+async fn record_turn(
+    mut state: Signal<AppState>,
+    chat: i64,
+    store: services::db::Store,
+    config: services::generation::Configuration,
+    stop: CancellationToken,
+    heard: CancellationToken,
+) -> Result<Vec<u8>> {
+    let (preview, mut snapshots) =
+        tokio::sync::mpsc::channel(1);
+    let recording = services::voice::record_live(
+        stop.clone(),
+        services::voice::Progress {
+            heard: heard.clone(),
+            preview,
+        },
+    );
+    tokio::pin!(recording);
+    let previews = async {
+        heard.cancelled().await;
+        if !stop.is_cancelled()
+            && state.peek().active == Some(chat)
+        {
+            state.write().live_transcript =
+                Some((chat, "…".into()));
+        }
+        while let Some(bytes) = snapshots.recv().await {
+            if stop.is_cancelled() {
+                break;
+            }
+            let token = stop.child_token();
+            let _guard = token.clone().drop_guard();
+            let partial = services::runtime::background(
+                services::api_chat::REQUEST_STORE.scope(
+                    store.clone(),
+                    services::voice::transcribe(
+                        config.clone(),
+                        bytes,
+                        token,
+                    ),
+                ),
+            )
+            .await;
+            if let Ok(text) = partial
+                && !text.is_empty()
+                && !stop.is_cancelled()
+                && state.peek().active == Some(chat)
+            {
+                state.write().live_transcript =
+                    Some((chat, text));
+            }
+        }
+    };
+    tokio::pin!(previews);
+    tokio::select! { biased;
+        audio = &mut recording => audio,
+        _ = &mut previews => recording.await,
+    }
 }
 
 struct LiveClient {
+    store: services::db::Store,
     state: Signal<AppState>,
     phase: Signal<Option<Phase>>,
     muted: Signal<bool>,
-    captions: Signal<Captions>,
+    session: CancellationToken,
+    next: Option<Recording>,
+    duplex: Signal<bool>,
     media: Media,
     config: services::generation::Configuration,
     chat: i64,
 }
 
+impl LiveClient {
+    fn start_recording(&mut self) -> CancellationToken {
+        let heard = CancellationToken::new();
+        let (tx, audio) = oneshot::channel();
+        let recording = record_turn(
+            self.state,
+            self.chat,
+            self.store.clone(),
+            self.config.clone(),
+            self.session.child_token(),
+            heard.clone(),
+        );
+        spawn(async move {
+            let _ = tx.send(recording.await);
+        });
+        self.next = Some(Recording {
+            heard: heard.clone(),
+            audio,
+        });
+        heard
+    }
+}
+
 impl Client for LiveClient {
+    fn interrupted(&self) -> bool {
+        self.next
+            .as_ref()
+            .is_some_and(|next| next.heard.is_cancelled())
+    }
+
     fn active(&self) -> bool {
         let state = self.state.peek();
         state.live_active
@@ -166,9 +251,15 @@ impl Client for LiveClient {
         &mut self,
         token: CancellationToken,
     ) -> Result<Vec<u8>> {
-        services::voice::record_options(token, true)
-            .await
-            .context("Микрофон Live")
+        if self.next.is_none() {
+            self.start_recording();
+        }
+        let next =
+            self.next.take().context("Нет записи Live")?;
+        tokio::select! {
+            result = next.audio => result.context("Запись прервана")?.context("Микрофон Live"),
+            _ = token.cancelled()=>Ok(Vec::new()),
+        }
     }
 
     async fn recognize(
@@ -177,10 +268,13 @@ impl Client for LiveClient {
         token: CancellationToken,
     ) -> Result<String> {
         services::runtime::background(
-            services::voice::transcribe(
-                self.config.clone(),
-                audio,
-                token,
+            services::api_chat::REQUEST_STORE.scope(
+                self.store.clone(),
+                services::voice::transcribe(
+                    self.config.clone(),
+                    audio,
+                    token,
+                ),
             ),
         )
         .await
@@ -192,14 +286,18 @@ impl Client for LiveClient {
         text: String,
         token: CancellationToken,
     ) -> Result<String> {
-        self.captions.set(Captions {
-            heard: text.clone(),
-            answer: String::new(),
-        });
+        self.state.write().live_transcript =
+            Some((self.chat, text.clone()));
         let frame = self.media.capture(&token).await;
         if token.is_cancelled() || !self.active() {
             return Ok(String::new());
         }
+        self.state.write().live_transcript = None;
+        let heard = if *self.duplex.peek() {
+            self.start_recording()
+        } else {
+            CancellationToken::new()
+        };
         let sending = state::send_live(
             self.state,
             self.chat,
@@ -210,6 +308,11 @@ impl Client for LiveClient {
         tokio::pin!(sending);
         tokio::select! {
             result = &mut sending => result,
+            _ = heard.cancelled() => {
+                if self.state.peek().active == Some(self.chat) { state::cancel(self.state); }
+                let _ = sending.await;
+                Ok(String::new())
+            }
             _ = token.cancelled() => {
                 state::cancel(self.state);
                 sending.await
@@ -222,14 +325,16 @@ impl Client for LiveClient {
         text: String,
         token: CancellationToken,
     ) -> Result<()> {
-        let Some(caption) = spoken_caption(&text) else {
-            self.captions.write().answer = "В ответе нет текста для озвучивания. Полный ответ — в чате.".into();
-            return Ok(());
-        };
-        self.captions.write().answer = caption;
-        if *self.muted.peek() {
+        if *self.muted.peek()
+            || services::speech::chunks(&text).is_empty()
+        {
             return Ok(());
         }
+        let heard = self
+            .next
+            .as_ref()
+            .map(|next| next.heard.clone())
+            .unwrap_or_default();
         let voice_token = services::speech::begin();
         let speaking = services::speech::speak(
             text,
@@ -238,6 +343,11 @@ impl Client for LiveClient {
         tokio::pin!(speaking);
         let result = tokio::select! {
             result = &mut speaking => result,
+            _ = heard.cancelled() => {
+                voice_token.cancel();
+                let _ = speaking.await;
+                return Ok(());
+            }
             _ = token.cancelled() => {
                 voice_token.cancel();
                 let _ = speaking.await;
@@ -284,11 +394,13 @@ pub fn LiveButton(visible: bool) -> Element {
     let mut panel_chat = use_signal(|| None::<i64>);
     let mut phase = use_signal(|| None::<Phase>);
     let mut muted = use_signal(|| false);
-    let mut show_captions = use_signal(|| true);
-    let mut captions = use_signal(Captions::default);
+    let mut avatar = use_signal(|| true);
+    let mut library_loaded = use_signal(|| false);
+    let mut duplex = use_signal(|| true);
     let mut cancellation =
         use_signal(|| None::<CancellationToken>);
     let mut error = use_signal(String::new);
+    let mut pinned_label = use_signal(String::new);
     let mut capabilities =
         use_signal(|| None::<(bool, bool)>);
     let mut media = Media {
@@ -331,6 +443,7 @@ pub fn LiveButton(visible: bool) -> Element {
             services::speech::stop();
             if let Ok(mut value) = state.try_write() {
                 value.live_active = false;
+                value.live_transcript = None;
                 value.uploading = false;
                 if phase.try_peek().ok().is_some_and(
                     |phase| {
@@ -346,7 +459,14 @@ pub fn LiveButton(visible: bool) -> Element {
     });
     use_effect(move || {
         let value = state.read();
-        let left_chat = value.screen != state::Screen::Chat
+        let left_chat = !(value.screen
+            == state::Screen::Chat
+            || (value.panel_docked
+                && matches!(
+                    value.screen,
+                    state::Screen::Canvas
+                        | state::Screen::Workspaces
+                )))
             || value.active != *panel_chat.peek();
         drop(value);
         if *open.peek() && left_chat {
@@ -434,10 +554,16 @@ pub fn LiveButton(visible: bool) -> Element {
         }
     };
     let voice_on = !*muted.read();
-    let captions_on = *show_captions.read();
-    let caption = captions.read();
+    let speaking =
+        stage == Some(Phase::Speaking) && voice_on;
+    use_effect(use_reactive((&speaking,), |_| {
+        document::eval(
+            "document.querySelector('.live-avatar')?.dispatchEvent(new Event('live-phase'));",
+        );
+    }));
+
     rsx! {
-        document::Stylesheet { href: STYLE }
+        style { {include_str!("live_panel.css")} }
         if visible {
         button {
             class: "brand-button tone-ai live-toggle",
@@ -449,7 +575,7 @@ pub fn LiveButton(visible: bool) -> Element {
             onclick: move |_| {
                 if *open.peek() { close(); } else {
                     error.set(String::new());
-                    captions.set(Captions::default());
+
                     panel_chat.set(state.peek().active);
                     open.set(true);
                 }
@@ -469,7 +595,19 @@ pub fn LiveButton(visible: bool) -> Element {
                         }
                     }
                     div { class: "live-header-actions",
-                        span { class: "live-badge", "Live" }
+                        button { class:"live-tool", disabled:running, "aria-pressed":*avatar.read(), title:"3D-питомец", onclick:move |_| avatar.toggle(), "3D" }
+                        button {
+                            class: "message-action",
+                            title: tr("Открыть Canvas рядом"),
+                            "aria-label": tr("Открыть Canvas рядом"),
+                            onclick: move |_| {
+                                let mut app = state.write();
+                                app.panel_docked = true;
+                                drop(app);
+                                state::navigate(state, crate::app::state::Screen::Canvas);
+                            },
+                            icons::build_icon { name: "draw" }
+                        }
                         button { class: "message-action live-close", title: tr("Закрыть панель"), "aria-label": tr("Закрыть панель Live"),
                             onclick: move |_| {
                                 close();
@@ -486,23 +624,38 @@ pub fn LiveButton(visible: bool) -> Element {
                         button { class: "live-source-stop", "data-live-source": "off", {tr("Отключить захват")} }
                     }
                 }
-                if captions_on {
-                    div { class: "live-captions", role: "region", "aria-label": tr("Субтитры"), "aria-live": "polite",
-                        "tabindex": if caption.heard.is_empty() && caption.answer.is_empty() { "-1" } else { "0" },
-                        if caption.heard.is_empty() && caption.answer.is_empty() {
-                            span { class: "live-caption-empty", LiveSymbol { screen: false }, {tr("Здесь появятся субтитры разговора")} }
+                div { class:"live-avatar", hidden: source != Source::Off, "data-speaking": speaking.to_string(),
+                    "data-listening": (stage==Some(Phase::Listening)).to_string(),
+                    "data-thinking": matches!(stage,Some(Phase::Recognizing | Phase::Answering)).to_string(),
+                    if *avatar.read() {
+                        canvas { "aria-label":"3D-питомец Live",
+                            onmounted:move |_| {
+                                if !*library_loaded.peek() {
+                                    document::eval(concat!(include_str!("../../../assets/live-avatar.js"), "\nwindow.xopilotAvatar = XopilotLiveAvatar;"));
+                                    library_loaded.set(true);
+                                }
+                                document::eval("requestAnimationFrame(()=>window.xopilotAvatar?.mount(document.querySelector('.live-avatar:has(canvas)')));");
+                            }
                         }
-                        if !caption.heard.is_empty() {
-                            p { strong { {tr("Вы")} } span { "{caption.heard}" } }
+                        output { role:"status" }
+                        div { class:"live-avatar-tools",
+                            button { class:"live-tool", "data-wave":"", "Помахать" }
+                            label { class:"live-tool", "Загрузить VRM", input { r#type:"file",accept:".vrm", "aria-label":"Загрузить VRM" } }
+                            button { class:"live-tool", "data-reset":"", "Рыжик" }
                         }
-                        if !caption.answer.is_empty() {
-                            p { strong { {tr("ИИ")} } span { "{caption.answer}" } }
-                        }
+                    } else { span { class:"live-orb", icons::build_icon { name:"graphic_eq" } } }
+                }
+                div { class:"live-model",
+                    span { class:"live-model-label", {tr("Модель Live")} }
+                    if running {
+                        span { class:"live-model-name", title:"{pinned_label}", "{pinned_label}" }
+                    } else {
+                        crate::app::shared::live_model::LiveModelChoice { id:"call-model-choice" }
                     }
                 }
                 if !error.read().is_empty() { p { class: "live-error", role: "alert", "{error}" } }
                 div { class: "live-actions",
-                    button { class: "live-start", "data-running": running, disabled: stopping || (!running && (state.read().busy || state.read().uploading || !state.read().message_queue.is_empty())),
+                    button { class: "live-start", "data-running": running, disabled: stopping || (!running && (state.read().saving_live_model || state.read().busy || state.read().uploading || !state.read().message_queue.is_empty())),
                         onclick: move |_| {
                             if cancellation.peek().is_some() { stop(); return; }
                             error.set(String::new());
@@ -511,24 +664,31 @@ pub fn LiveButton(visible: bool) -> Element {
                                 let store = state::store(state)?;
                                 anyhow::ensure!(services::pc_session::find(&store, chat).is_none(), "Остановите управление ПК перед запуском Live");
                                 let pinned = services::generation::audio_configuration(&store).context("Для Live выберите модель с поддержкой аудио")?;
-                                Ok((chat, pinned))
+                                Ok((chat, pinned, store))
                             })();
-                            let (chat, pinned_config) = match config {
+                            let (chat, pinned_config, store) = match config {
                                 Ok(value) => value,
                                 Err(cause) => { error.set(format!("{cause:#}")); return; }
                             };
                             services::speech::stop();
-                            captions.set(Captions::default());
+
+                            pinned_label.set(match &pinned_config {
+                                services::generation::Configuration::Api(api)=>format!("API · {} · {}",api.model,api.url),
+                                services::generation::Configuration::Local{path,..}=>format!("LiteRT · {}",path.file_stem().unwrap_or_default().to_string_lossy()),
+                            });
                             let token = CancellationToken::new();
                             cancellation.set(Some(token.clone()));
+                            state.write().live_avatar = *avatar.peek();
                             state.write().live_active = true;
                             phase.set(Some(Phase::Listening));
                             spawn(async move {
-                                let mut client = LiveClient { state, phase, muted, captions, media, config: pinned_config, chat };
+                                let session = token.child_token();
+                                let mut client = LiveClient { store, state, phase, muted, duplex, next:None,session:session.clone(), media, config: pinned_config, chat };
                                 let result = services::live::run(&mut client, token.clone()).await;
+                                session.cancel();
                                 { let mut value = state.write();
                                     value.uploading = false;
-                                    value.live_active = false;
+                                    value.live_active = false; value.live_transcript = None;
                                 }
                                 phase.set(None);
                                 cancellation.set(None);
@@ -541,7 +701,7 @@ pub fn LiveButton(visible: bool) -> Element {
                         icons::build_icon { name: if running { "stop" } else { "mic" } }
                         if running { {tr("Остановить")} } else { {tr("Начать разговор")} }
                     }
-                    div { class: "live-tools", role: "group", "aria-label": tr("Звук, субтитры и захват"),
+                    div { class: "live-tools", role: "group", "aria-label": tr("Звук и захват"),
                         button { class: "live-tool", "aria-pressed": voice_on, "aria-label": tr("Голос"), title: if voice_on { "Голос включён" } else { "Голос выключен" },
                             onclick: move |_| {
                                 let next = !*muted.peek();
@@ -551,10 +711,9 @@ pub fn LiveButton(visible: bool) -> Element {
                             icons::build_icon { name: if voice_on { "volume_up" } else { "volume_off" } }
                             span { {tr("Голос")} }
                         }
-                        button { class: "live-tool", "aria-pressed": captions_on, "aria-label": tr("Субтитры"), title: if captions_on { "Субтитры включены" } else { "Субтитры выключены" },
-                            onclick: move |_| show_captions.toggle(),
-                            LiveSymbol { screen: false }
-                            span { {tr("Субтитры")} }
+                        button { class:"live-tool", "aria-pressed": *duplex.read(), disabled: running, title:"Слушать во время ответа. При эхо используйте наушники.", onclick:move |_| duplex.toggle(),
+                            icons::build_icon {name:"mic"}
+                            span { "Перебивать" }
                         }
                         button { class: "live-tool", "data-live-source": "camera", disabled: !camera || stopping, "aria-pressed": source == Source::Camera,
                             title: if camera { tr("Камера") } else { "Камера недоступна в этой версии WebView" },
@@ -568,6 +727,7 @@ pub fn LiveButton(visible: bool) -> Element {
                         }
                     }
                 }
+                small { class:"live-privacy", "Промежуточная расшифровка использует дополнительные запросы к аудиомодели. Для перебивания лучше использовать наушники." }
                 if camera || screen {
                     small { class: "live-privacy", "При захвате к реплике прикрепляется кадр. Он остаётся в чате; видео и звук экрана не передаются." }
                 } else if support.is_some() {

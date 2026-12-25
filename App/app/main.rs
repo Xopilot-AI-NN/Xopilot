@@ -36,6 +36,9 @@ fn configure_live_capture(
     let webview = window.webview.webview();
     if let Some(settings) = WebViewExt::settings(&webview) {
         settings.set_enable_media_stream(true);
+        settings.set_hardware_acceleration_policy(
+            webkit2gtk::HardwareAccelerationPolicy::Always,
+        );
     }
     webview.connect_permission_request(|view, request| {
         let Some(media) = request.downcast_ref::<webkit2gtk::UserMediaPermissionRequest>() else {
@@ -167,6 +170,22 @@ pub fn build_app_ui() -> Element {
         }
 
         super::shared::static_assets::build_static_assets {}
+    }
+}
+
+// Keep the static stylesheet out of window and dialog updates.
+#[component]
+fn AppStyles() -> Element {
+    rsx! {
+        style {
+            {
+                format!(
+                    "@font-face{{font-family:GoogleSans;src:url('{FONT}')}}@font-face{{font-family:MaterialIcons;src:url('{}')}}{}",
+                    icons::FONT,
+                    palette::STYLES,
+                )
+            }
+        }
     }
 }
 
@@ -325,15 +344,7 @@ pub fn build_window() -> Element {
         }
         super::shared::session_lifecycle::build_session_lifecycle {
         }
-        style {
-            {
-                format!(
-                    "@font-face{{font-family:GoogleSans;src:url('{FONT}')}}@font-face{{font-family:MaterialIcons;src:url('{}')}}{}",
-                    icons::FONT,
-                    palette::STYLES,
-                )
-            }
-        }
+        AppStyles {}
         document::Link {
             rel: "icon",
             href: super::shared::static_assets::ICON,
@@ -345,6 +356,7 @@ pub fn build_window() -> Element {
             "data-platform": if cfg!(target_os = "android") { "android" } else { "desktop" },
             "data-ready": ready.to_string(),
             "data-dev-test": cfg!(feature = "dev-test").to_string(),
+            super::theme::background::BackgroundLayer {}
             if ready && !has_store {
                 div {
                     class: "empty",
@@ -379,10 +391,10 @@ pub fn build_window() -> Element {
                         class: "main",
                         {main_content}
                     }
+                    dialogs::build_overlay {
+                    }
                     menu::menu::build_menu_overlay {
                     }
-                }
-                dialogs::build_overlay {
                 }
                 chat::edit_chat::ChatEditOverlay {}
                 if outside_chat {

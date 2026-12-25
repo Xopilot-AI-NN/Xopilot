@@ -330,7 +330,6 @@ pub async fn export_chat(
     mut state: Signal<AppState>,
 ) -> Result<()> {
     let store = store(state)?;
-    let root = services::paths::app_data_dir()?;
     let id =
         state.read().active.context("Чат не выбран")?;
     let path = services::runtime::blocking(move || {
@@ -341,8 +340,7 @@ pub async fn export_chat(
                 .find(|c| c.0 == id)
                 .map(|c| c.1)
                 .unwrap_or_default();
-            services::exports::save_markdown_at(
-                &root,
+            services::exports::save_markdown(
                 &title,
                 &db.get_messages(id)?,
             )
@@ -354,6 +352,56 @@ pub async fn export_chat(
         path.display()
     ));
     Ok(())
+}
+
+/// Импортирует переписку из Markdown-файла в новый чат и открывает его.
+pub async fn import_chat(
+    mut state: Signal<AppState>,
+    file_name: String,
+    bytes: Vec<u8>,
+) -> Result<()> {
+    let text = String::from_utf8(bytes).context(
+        "Файл чата должен быть в кодировке UTF-8",
+    )?;
+    let (parsed_title, messages) =
+        services::exports::parse_markdown(&text);
+    anyhow::ensure!(
+        !messages.is_empty(),
+        "В файле не найдены сообщения в формате Xopilot (## Вы / ## Xopilot)"
+    );
+    let title = if parsed_title.is_empty() {
+        std::path::Path::new(&file_name)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or("Импортированный чат")
+            .to_owned()
+    } else {
+        parsed_title
+    };
+    let count = messages.len();
+    let store = store(state)?;
+    let chat_id = services::runtime::blocking(move || {
+        store.with(|db| {
+            let id = db.create_chat(&title)?;
+            for (role, content) in messages {
+                db.append_chat_message(
+                    id,
+                    &role,
+                    &content,
+                    None,
+                    &[],
+                    None,
+                    false,
+                )?;
+            }
+            Ok(id)
+        })
+    })
+    .await?;
+    state.write().notice =
+        Some(format!("Чат импортирован ({count})"));
+    refresh(state, Some(chat_id)).await
 }
 
 pub(super) fn apply_chat_title(
@@ -382,13 +430,17 @@ pub(super) async fn spawn_chat_title_generation(
         return;
     };
     let token = CancellationToken::new();
-    match services::chat_title::generate_title(
-        config,
-        &history,
-        Some(&answer),
-        token,
-    )
-    .await
+    match services::api_chat::REQUEST_STORE
+        .scope(
+            store.clone(),
+            services::chat_title::generate_title(
+                config,
+                &history,
+                Some(&answer),
+                token,
+            ),
+        )
+        .await
     {
         Ok(title) => {
             let save_store = store.clone();

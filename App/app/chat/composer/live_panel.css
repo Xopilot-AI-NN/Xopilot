@@ -58,19 +58,13 @@
 .live-close { min-width: 32px; min-height: 32px; border-radius: 9px; }
 .live-close:hover { background: var(--selection); }
 
-.live-visual, .live-captions { border-radius: 12px; background: var(--raised); border: 1px solid var(--line); min-width: 0; }
+.live-visual { border-radius: 12px; background: var(--raised); border: 1px solid var(--line); min-width: 0; }
 .live-visual { overflow: hidden; }
 .live-preview { display: block; width: 100%; max-height: min(22dvh, 180px); object-fit: contain; background: #101015; }
 .live-panel [hidden] { display: none; }
 .live-visual-bar { padding: 6px 10px; color: var(--muted); font-size: .78rem; }
 .live-source-stop { color: var(--accent); border: 0; border-radius: 8px; padding: 6px 8px; background: transparent; font: inherit; cursor: pointer; }
 .live-source-stop:hover { background: var(--selection); }
-.live-captions { padding: 9px 11px; max-height: min(18dvh, 126px); overflow: auto; }
-.live-captions p { display: grid; grid-template-columns: 2rem minmax(0, 1fr); gap: 6px; margin: 0; font-size: .85rem; line-height: 1.5; }
-.live-captions p + p { padding-block-start: 7px; }
-.live-captions strong { color: var(--accent); }
-.live-captions p span { white-space: pre-wrap; overflow-wrap: anywhere; }
-.live-caption-empty { display: flex; align-items: center; gap: 8px; font-size: .81rem; color: var(--muted); line-height: 1.35; }
 .live-panel .live-symbol { width: 18px; height: 18px; flex: 0 0 18px; }
 
 .live-actions { gap: 10px; flex-wrap: wrap; }
@@ -114,6 +108,8 @@
 .live-tool[aria-pressed="true"] { border-color: var(--line); background: var(--selection); color: var(--body); }
 .live-start:disabled, .live-tool:disabled { opacity: .48; cursor: not-allowed; }
 .live-tool .material-icons, .live-start .material-icons { font-size: 18px; }
+.live-tool svg, .live-start svg { width: 18px; height: 18px; flex-shrink: 0; }
+.live-panel svg { max-width: 100%; }
 .live-panel :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .live-privacy { color: var(--muted); font-size: .72rem; line-height: 1.35; }
 .live-error { margin: 0; border-inline-start: 2px solid var(--danger-edge); padding-inline-start: 8px; font-size: .82rem; overflow-wrap: anywhere; }
@@ -125,4 +121,123 @@
 }
 @media (max-height: 540px) {
     .live-panel { max-height: 57dvh; }
+}
+
+.live-transcript { opacity: .8; white-space: pre-wrap; }
+.live-avatar {
+    display: grid;
+    place-items: center;
+    min-width: 0;
+    height: clamp(182px, 22dvh, 230px);
+    border-radius: 18px;
+    background: radial-gradient(ellipse at 50% 55%, var(--selection), transparent 70%);
+}
+.live-orb {
+    display: grid;
+    place-items: center;
+    width: 90px;
+    aspect-ratio: 1;
+    border-radius: 50%;
+    color: var(--ai-ink);
+    background: radial-gradient(circle at 30% 20%, var(--ai-to), var(--ai-from) 75%);
+    box-shadow: 0 0 0 10px var(--selection);
+}
+.live-orb .material-icons { font-size: 40px; }
+@media (prefers-reduced-motion:no-preference) {
+    .live-panel:has(.live-stage[data-running=true]) .live-orb { animation: live-pulse 1.6s ease-in-out infinite alternate; }
+    @keyframes live-pulse { to { transform: scale(1.09); } }
+}
+@media (min-width: 980px) and (min-height: 580px) {
+    .layout:has(.live-panel):not(:has(.modal-backdrop[data-docked=true])) {
+        --call-width: clamp(378px, 36vw, 600px);
+        padding-right: calc(var(--call-width) + 18px);
+    }
+    .layout:not(:has(.modal-backdrop[data-docked=true])) .composer:has(.live-panel) {
+        border: 0;
+        box-shadow: none;
+    }
+    .layout:not(:has(.modal-backdrop[data-docked=true])) .live-panel {
+        position: fixed;
+        inset: 10px 10px 10px auto;
+        width: var(--call-width);
+        max-height: none;
+        grid-template-rows: auto minmax(180px, 1fr);
+        background: var(--surface);
+        border: 2px solid var(--outline);
+        border-radius: 16px;
+        z-index: 3;
+    }
+    /* Only the side panel has an explicit, flexible row for the stage. */
+    :where(.layout:not(:has(.modal-backdrop[data-docked=true]))) .live-panel {
+        & .live-visual { position: relative; border-radius: 18px; }
+        & .live-visual-bar { position: absolute; bottom: 10px; inset-inline: 10px; background: var(--raised); border-radius: 12px; }
+        & .live-preview { height: 100%; max-height: none; }
+        & .live-avatar { height: auto; align-self: stretch; }
+        & .live-actions { padding: 8px; border-radius: 22px; background: var(--raised); }
+        & .live-tools, & .live-start { flex-basis: 100%; }
+        & .live-start { border-radius: 16px; }
+        & .live-tool { min-height: 54px; border-radius: 14px; }
+        & .live-privacy { text-align: center; }
+    }
+}
+
+/* Inline calls share the composer with the chat. Use its available width. */
+.layout:has(.modal-backdrop[data-docked=true]) .composer-tools:has(.live-panel) {
+    container: inline-live / inline-size;
+}
+@media (width < 980px), (height < 580px) {
+    .composer-tools:has(.live-panel) { container: inline-live / inline-size; }
+}
+@container inline-live (min-width: 620px) {
+    .live-panel {
+        grid-template-columns: minmax(270px, 38%) minmax(0, 1fr);
+        gap: 8px 16px;
+        align-items: center;
+    }
+    .live-panel > * { grid-column: 2; }
+    .live-panel > :is(.live-avatar, .live-visual) {
+        grid-column: 1;
+        grid-row: 1 / span 5;
+    }
+    .live-avatar { min-height: 230px; height: auto; align-self: stretch; }
+    .live-actions { gap: 6px; }
+    .live-start, .live-tools { flex-basis: 100%; }
+    .live-tools { background: var(--raised); border-radius: 12px; padding: 4px; }
+    .live-privacy { text-align: center; }
+}
+.live-avatar { position: relative; overflow: hidden; }
+.live-avatar canvas { position: absolute; inset: 0 0 42px; width: 100%; height: calc(100% - 42px); }
+.live-avatar output { position: relative; padding: 10px; text-align: center; color: var(--muted); }
+.live-avatar-tools {
+    position: absolute; bottom: 3px; display: flex; padding: 3px;
+    background: var(--raised); border-radius: 20px; max-width: 100%;
+}
+.live-avatar-tools .live-tool, .live-header-actions .live-tool {
+    border-radius: 18px; padding: 5px 10px; min-height: 32px; color: var(--accent);
+}
+.live-avatar-tools .live-tool:hover { background: var(--selection); }
+.live-avatar-tools label { position: relative; overflow: hidden; }
+.live-avatar-tools label:focus-within { outline: 2px solid var(--accent); }
+.live-avatar-tools input { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
+
+.live-model {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    gap: 10px;
+    font-size: .78rem;
+}
+.live-model-label { flex: none; color: var(--muted); }
+.live-model .choice-trigger {
+    flex: 1;
+    min-width: 0;
+    min-height: 36px;
+    margin: 0;
+    padding: 6px 10px;
+    gap: 6px;
+}
+.live-model-name, .live-model .choice-trigger > span:first-child {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
 }

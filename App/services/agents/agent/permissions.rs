@@ -110,6 +110,7 @@ pub(crate) fn classify(
         "list_canvases"
         | "read_canvas"
         | "search_memory"
+        | "tool"
         | "discover_tools"
         | "rename_chat"
         | "inspect_workspace"
@@ -142,7 +143,8 @@ pub(crate) fn classify(
             OperationKind::ProjectRead,
             RiskLevel::Low,
         )),
-        "search_web"
+        "onefast_mcp"
+        | "search_web"
         | "search_web_advanced"
         | "read_website" => Some((
             OperationKind::ExternalRead,
@@ -154,7 +156,7 @@ pub(crate) fn classify(
             RiskLevel::Medium,
         )),
         "save_memory" | "save_memory_batch"
-        | "list_recent_chats" => Some((
+        | "delete_memory" | "list_recent_chats" => Some((
             OperationKind::SensitivePrivacy,
             RiskLevel::High,
         )),
@@ -184,7 +186,7 @@ pub(crate) fn evaluate(
     let Some((kind, _risk)) = classify(tool, arguments)
     else {
         return PermissionDecision::Deny(format!(
-            "Неизвестный инструмент {tool}. Используйте discover_tools"
+            "Неизвестный инструмент {tool}. Используйте tool (или discover_tools)"
         ));
     };
 
@@ -233,6 +235,7 @@ pub(crate) fn evaluate(
             | OperationKind::SensitivePrivacy
     ) && tool != "save_memory"
         && tool != "save_memory_batch"
+        && tool != "delete_memory"
         && !context.settings.enabled
     {
         return PermissionDecision::Deny(
@@ -242,6 +245,52 @@ pub(crate) fn evaluate(
 
     let mode = context.settings.effective_approval_mode();
 
+    if matches!(kind, OperationKind::ExternalRead) {
+        let Ok(settings) =
+            crate::services::onefast_mcp::settings(
+                &context.store,
+            )
+        else {
+            return PermissionDecision::Deny(
+                "Не удалось прочитать настройки сети"
+                    .into(),
+            );
+        };
+        if tool == "onefast_mcp"
+            && !arguments["name"]
+                .as_str()
+                .and_then(|n| settings.tools.get(n))
+                .is_some_and(|t| t.enabled)
+        {
+            return PermissionDecision::Deny("Инструмент OneFast MCP не подключён или отключён".into());
+        }
+        let mcp = tool == "onefast_mcp"
+            || (settings.onefast
+                && matches!(
+                    tool,
+                    "search_web" | "search_web_advanced"
+                ));
+        if ((tool != "onefast_mcp"
+            || arguments["name"] == "web_search"
+            || arguments["name"] == "web_reader")
+            && settings.confirm_web)
+            || (mcp && !settings.auto_mcp)
+        {
+            if context.settings.read_only {
+                return PermissionDecision::Deny("Для запроса требуется подтверждение у координатора".into());
+            }
+            return PermissionDecision::Confirm {
+                title: if mcp {
+                    "Платный запрос OneFast MCP"
+                } else {
+                    "Запрос к внешним ресурсам"
+                },
+                details: format_details(
+                    tool, arguments, context,
+                ),
+            };
+        }
+    }
     // Специалисты всегда работают в режиме чтения и не могут получать больше прав, чем координатор.
     if context.settings.read_only {
         return match kind {
@@ -268,6 +317,12 @@ pub(crate) fn evaluate(
                     .to_owned(),
             ),
         };
+    }
+
+    if !context.settings.enabled
+        && matches!(tool, "create_canvas" | "update_canvas")
+    {
+        return PermissionDecision::Allow;
     }
 
     match kind {
@@ -328,6 +383,9 @@ pub(crate) fn evaluate(
                 title: match tool {
                     "save_memory" | "save_memory_batch" => {
                         "Обновить память о вас"
+                    }
+                    "delete_memory" => {
+                        "Удалить запись из памяти"
                     }
                     "list_recent_chats" => {
                         "Доступ к списку других чатов"
@@ -405,6 +463,7 @@ fn format_details(
             "Проект: {}",
             context.workspace.folder
         ),
+        "onefast_mcp" => format!("OneFast MCP\n{arguments}"),
         "search_web" => format!(
             "Поисковый запрос: {}",
             arguments["query"].as_str().unwrap_or("")
@@ -445,17 +504,39 @@ fn format_details(
             arguments["content"].as_str().unwrap_or("")
         ),
         "save_memory" => {
-            arguments["text"].as_str().unwrap_or("").to_owned()
+            let text = arguments["text"].as_str().unwrap_or("");
+            match arguments["id"].as_str().filter(|id| !id.trim().is_empty()) {
+                Some(id) => format!("Обновить запись {id}:\n{text}"),
+                None => text.to_owned(),
+            }
         }
         "save_memory_batch" => {
             serde_json::to_string_pretty(&arguments["items"])
                 .unwrap_or_else(|_| "Некорректный список записей".to_owned())
         }
+        "delete_memory" => {
+            let id = arguments["id"].as_str().unwrap_or("");
+            let preview = crate::services::user_memory::read(&context.store)
+                .ok()
+                .and_then(|memory| {
+                    memory["items"]
+                        .as_array()?
+                        .iter()
+                        .find(|item| item["id"] == id)
+                        .and_then(|item| item["text"].as_str())
+                        .map(ToOwned::to_owned)
+                });
+            match preview {
+                Some(text) => format!("Удалить запись {id}:\n{text}"),
+                None => format!("Удалить запись {id}"),
+            }
+        }
         "list_recent_chats" => {
             "Агент запрашивает названия и сводки других чатов. При использовании внешнего API эти данные могут быть переданы провайдеру.".to_owned()
         }
         "search_chats" => format!(
-            "Запрос: {}\nАгент запрашивает доступ к истории других чатов. При использовании внешнего API найденные фрагменты могут быть переданы провайдеру.",
+            "Чат: {}\nЗапрос: {}\nАгент запрашивает доступ к истории других чатов. При использовании внешнего API найденные фрагменты могут быть переданы провайдеру.",
+            arguments["chat_id"].as_i64().map(|id|id.to_string()).unwrap_or_else(||"все".into()),
             arguments["query"].as_str().unwrap_or("")
         ),
         "open_app" => format!(

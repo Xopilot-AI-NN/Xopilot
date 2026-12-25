@@ -5,6 +5,7 @@ pub(in crate::app) mod android_drawer;
 pub mod components;
 pub mod dialog;
 pub mod icons;
+pub mod live_model;
 #[cfg(target_os = "android")]
 pub mod mobile_viewport;
 pub mod notification_lifetime;

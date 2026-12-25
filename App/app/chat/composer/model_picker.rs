@@ -12,7 +12,7 @@ use crate::{
         api_chat::{self, reasoning},
         model_installer,
     },
-    settings::models::main::{CloudIcon, api_provider},
+    settings::models::main::{CloudIcon, account_label},
 };
 use dioxus::prelude::*;
 
@@ -33,9 +33,17 @@ pub(super) fn build_model_picker() -> Element {
     let mut saving = use_signal(|| false);
     let mut confirmation =
         use_signal(|| None::<(String, String)>);
-    let screen = use_memo(move || state.read().screen);
+    let chat_visible = use_memo(move || {
+        let app = state.read();
+        app.screen == Screen::Chat
+            || (app.panel_docked
+                && matches!(
+                    app.screen,
+                    Screen::Canvas | Screen::Workspaces
+                ))
+    });
     use_effect(move || {
-        if screen() != Screen::Chat {
+        if !chat_visible() {
             open.set(false);
             confirmation.set(None);
         }
@@ -118,7 +126,7 @@ pub(super) fn build_model_picker() -> Element {
             }
             icons::build_icon { name: if *open.read() { "expand_less" } else { "expand_more" } }
         }
-        if *open.read() && screen() == Screen::Chat {
+        if *open.read() && chat_visible() {
             if let Some((id, url)) = confirmation.read().clone() {
                 build_popover {
                     id: TRUST_MENU, anchor: TRIGGER, role: "dialog", label: tr("Доверие к локальному HTTP"),
@@ -290,7 +298,10 @@ fn QuickModelMenu(
         .map(|entry| {
             (
                 entry.provider_id.as_str(),
-                api_provider(&entry.saved.url),
+                account_label(
+                    &entry.saved.url,
+                    &entry.saved.account,
+                ),
             )
         })
         .collect::<std::collections::BTreeMap<_, _>>();
@@ -326,7 +337,7 @@ fn QuickModelMenu(
     if let Some(Ok(models)) = remote_value.as_ref() {
         choices.extend(models.iter().filter(|entry| filter.is_empty() || entry.provider_id == filter).map(|entry| {
             let model = &entry.saved;
-            let provider = api_provider(&model.url);
+            let provider = account_label(&model.url,&model.account);
             let has_reasoning =
                 reqwest::Url::parse(&model.url)
                     .ok()

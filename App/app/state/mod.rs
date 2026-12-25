@@ -11,13 +11,15 @@ mod tests;
 pub use crate::services::ui_session::Screen;
 pub(crate) use chat_ops::edit_chat;
 pub use chat_ops::{
-    branch_chat, delete_chat, export_chat, new_chat,
-    new_project_chat, switch_chat,
+    branch_chat, delete_chat, export_chat, import_chat,
+    new_chat, new_project_chat, switch_chat,
 };
 pub use generation_runner::{
     answer_action, cancel, send, send_live,
 };
-pub(crate) use generation_runner::{retry, send_pending};
+pub(crate) use generation_runner::{
+    continue_request, retry, send_pending,
+};
 pub(crate) use session::{
     ChatChange, WorkspaceWrite, refresh_active_model,
     use_migrated_model_discovery,

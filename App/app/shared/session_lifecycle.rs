@@ -13,6 +13,7 @@ fn snapshot(value: &AppState) -> Session {
         screen: value.screen,
         settings_section: value.settings_section,
         sidebar: value.sidebar,
+        panel_docked: value.panel_docked,
         workspace_view: value.workspace_view,
         history: value.dialog_history.clone(),
         scrolls: value.session_scrolls.clone(),

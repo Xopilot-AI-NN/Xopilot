@@ -21,6 +21,7 @@ pub(crate) const TEAM_SUMMARY: &str = "adaptive_team_v1";
 pub(crate) const REPLY_ACTIVITY: &str = "reply_activity_v1";
 pub(crate) const MODEL_STEP: &str = "model_step_v1";
 pub(crate) const WORK_STEP: &str = "work_step_v1";
+pub(crate) const ASSISTANT_NOTE: &str = "assistant_note_v1";
 
 impl Action {
     pub(crate) fn is_service_step(&self) -> bool {
@@ -207,6 +208,9 @@ pub(crate) fn save_in(
 /// Даёт человеку название действия вместо имени внутренней функции.
 pub fn title(tool: &str) -> &str {
     match tool {
+        "Формат ответа" => {
+            "Проверка формата вызова"
+        }
         "list_project_files" => "Файлы проекта",
         "inspect_computer_folder" => {
             "Доступ к разрешённой папке"
@@ -238,13 +242,15 @@ pub fn title(tool: &str) -> &str {
         "save_memory" | "save_memory_batch" => {
             "Сохранение в память"
         }
-        "search_web" => "Поиск DuckDuckGo",
+        "delete_memory" => "Удаление из памяти",
+        "onefast_mcp" => "OneFast MCP",
+        "search_web" => "Поиск в интернете",
         "read_website" => "Чтение сайта",
         "search_chats" => "Поиск в истории",
         "run_code" => "Выполнение кода",
         "list_recent_chats" => "Последние чаты",
         "rename_chat" => "Переименование чата",
-        "discover_tools" => "Доступные действия",
+        "tool" | "discover_tools" => "Доступные действия",
         MODEL_STEP => "Запрос к модели",
         _ => "Действие агента",
     }

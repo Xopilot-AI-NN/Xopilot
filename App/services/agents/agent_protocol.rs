@@ -374,34 +374,148 @@ fn parse_gemma_function_call(text: &str) -> Result<Reply> {
         text.len() <= 64 * 1024,
         "Вызов инструмента превышает лимит 64 КБ"
     );
-    let body = text
-        .trim()
-        .strip_prefix("<|tool_call>")
-        .context("Нет маркера Gemma tool call")?
-        .trim();
-    let mut body = body;
-    for suffix in [
-        "<|tool_response>",
+    let mut rest = text.trim();
+    let mut calls = Vec::new();
+    let open = "<|tool_call>";
+    let closers = [
         "<tool_call|>",
         "</|tool_call>",
         "<|tool_call_end|>",
+        "<|tool_response>",
         "<|im_end|>",
         "<|end_of_task|>",
-    ] {
-        if let Some(prefix) = body.strip_suffix(suffix) {
-            body = prefix;
+    ];
+    while let Some(pos) = rest.find(open) {
+        ensure!(
+            pos == 0
+                || rest[..pos].trim().is_empty()
+                || calls.is_empty(),
+            "Лишний текст между вызовами инструментов"
+        );
+        let after_open =
+            rest[pos + open.len()..].trim_start();
+        let next_open = after_open.find(open);
+        let close_match = closers
+            .iter()
+            .filter_map(|marker| {
+                after_open
+                    .find(marker)
+                    .map(|idx| (idx, marker.len()))
+            })
+            .filter(|(idx, _)| {
+                next_open.is_none_or(|no| *idx < no)
+            })
+            .min_by_key(|(idx, _)| *idx);
+        let (body, trailing) =
+            if let Some((idx, len)) = close_match {
+                (
+                    &after_open[..idx],
+                    after_open[idx + len..].trim(),
+                )
+            } else if let Some(no) = next_open {
+                (&after_open[..no], after_open[no..].trim())
+            } else {
+                (after_open, "")
+            };
+        calls.push(
+            FunctionCallParser::new(body.trim()).call()?,
+        );
+        ensure!(
+            calls.len() <= 4,
+            "В пакете должно быть от 1 до 4 действий"
+        );
+        if trailing.is_empty() {
+            break;
         }
+        let mut cleaned = trailing;
+        for marker in [
+            "<|tool_response>",
+            "<|im_end|>",
+            "<|end_of_task|>",
+        ] {
+            if let Some(after) =
+                cleaned.strip_prefix(marker)
+            {
+                cleaned = after.trim();
+            }
+        }
+        if cleaned.is_empty() {
+            break;
+        }
+        ensure!(
+            cleaned.starts_with(open),
+            "Лишний текст после вызова инструмента"
+        );
+        rest = cleaned;
     }
-    let body = body.trim();
-    Ok(Reply::Calls(vec![
-        FunctionCallParser::new(body).call()?,
-    ]))
+    ensure!(
+        !calls.is_empty(),
+        "Нет маркера Gemma tool call"
+    );
+    Ok(Reply::Calls(calls))
+}
+
+/// Нормализует OpenAI-совместимые форматы вызова ({name, arguments}, {function:{name,arguments}}).
+fn parse_call_value(mut value: Value) -> Result<Call> {
+    let selectors =
+        ["function", "name", "tool", "tool_name"];
+    ensure!(
+        selectors
+            .iter()
+            .filter(|key| value.get(**key).is_some())
+            .count()
+            == 1
+            && value.get("final").is_none()
+            && value.get("actions").is_none(),
+        "Укажите одно действие"
+    );
+    if let Some(function) = value.get("function") {
+        ensure!(
+            value.get("arguments").is_none()
+                && function["name"].is_string(),
+            "Некорректный вызов function"
+        );
+        value = function.clone();
+    }
+    let obj = value
+        .as_object_mut()
+        .context("Ожидается объект вызова")?;
+    if let Some(name) = obj.remove("name") {
+        ensure!(
+            !obj.contains_key("tool"),
+            "Неоднозначное имя инструмента"
+        );
+        obj.insert("tool".into(), name);
+    }
+    if obj.get("type").and_then(Value::as_str)
+        == Some("tool_use")
+    {
+        ensure!(
+            !obj.contains_key("arguments"),
+            "Укажите только input для tool_use"
+        );
+        let input =
+            obj.remove("input").context("Нужен input")?;
+        obj.insert("arguments".into(), input);
+    }
+    let args = obj
+        .entry("arguments")
+        .or_insert_with(|| serde_json::json!({}));
+    if let Value::String(raw) = args {
+        *args = serde_json::from_str(raw)
+            .context("Нужен корректный JSON в arguments")?;
+    }
+    ensure!(
+        args.is_object(),
+        "arguments должен быть объектом"
+    );
+    Ok(serde_json::from_value::<Call>(value)?)
 }
 
 /// Разбирает ответы с пояснением перед JSON; смешанный или оборванный пакет отклоняется целиком.
 pub fn parse(text: &str) -> Result<Reply> {
     let text = text.trim();
-    if text.starts_with("<|tool_call>") {
+    if text.contains("<|tool_call>") {
         return parse_gemma_function_call(text);
     }
     let text = text
@@ -409,6 +523,17 @@ pub fn parse(text: &str) -> Result<Reply> {
         .or_else(|| text.strip_prefix("```xopilot"))
         .or_else(|| text.strip_prefix("```"))
         .and_then(|s| s.trim().strip_suffix("```"))
+        .or_else(|| {
+            let start = text
+                .find("```json\n")
+                .or_else(|| text.find("```json\r\n"))
+                .or_else(|| text.find("```xopilot\n"))
+                .or_else(|| text.find("```xopilot\r\n"))?;
+            let after_open = text[start..].find('\n')?;
+            let inner = &text[start + after_open + 1..];
+            let end = inner.find("```")?;
+            Some(inner[..end].trim())
+        })
         .unwrap_or(text)
         .trim();
     let values = if text.starts_with('{') {
@@ -434,6 +559,8 @@ pub fn parse(text: &str) -> Result<Reply> {
         ensure!(
             values[0].get("tool").is_none()
                 && values[0].get("tool_name").is_none()
+                && values[0].get("name").is_none()
+                && values[0].get("function").is_none()
                 && values[0].get("actions").is_none(),
             "Нельзя смешивать ответ с действием"
         );
@@ -451,17 +578,32 @@ pub fn parse(text: &str) -> Result<Reply> {
             "Нельзя смешивать final с действиями"
         );
         if let Some(actions) = value.get("actions") {
-            let packet: Vec<Call> =
+            let valid_keys =
+                value.as_object().is_some_and(|o| {
+                    o.keys().all(|k| {
+                        k == "actions"
+                            || (k == "message"
+                                && o.get("message")
+                                    .is_some_and(
+                                        Value::is_string,
+                                    ))
+                    })
+                });
+            ensure!(
+                valid_keys,
+                "Не смешивайте actions с другими полями"
+            );
+            let packet: Vec<Value> =
                 serde_json::from_value(actions.clone())?;
             ensure!(
                 !packet.is_empty(),
                 "Пакет действий пуст"
             );
-            calls.extend(packet);
+            for item in packet {
+                calls.push(parse_call_value(item)?);
+            }
         } else {
-            calls.push(serde_json::from_value::<Call>(
-                value,
-            )?);
+            calls.push(parse_call_value(value)?);
         }
     }
     ensure!(
@@ -470,8 +612,65 @@ pub fn parse(text: &str) -> Result<Reply> {
     );
     Ok(Reply::Calls(calls))
 }
+
+/// Извлекает необязательный промежуточный комментарий модели (`"message"`) из пакета вызова инструмента.
+pub fn extract_note(text: &str) -> Option<String> {
+    let text = text.trim();
+    let unwrapped = text
+        .strip_prefix("```json")
+        .or_else(|| text.strip_prefix("```xopilot"))
+        .or_else(|| text.strip_prefix("```"))
+        .and_then(|s| s.trim().strip_suffix("```"))
+        .or_else(|| {
+            let start = text
+                .find("```json\n")
+                .or_else(|| text.find("```json\r\n"))
+                .or_else(|| text.find("```xopilot\n"))
+                .or_else(|| text.find("```xopilot\r\n"))?;
+            let after_open = text[start..].find('\n')?;
+            let inner = &text[start + after_open + 1..];
+            let end = inner.find("```")?;
+            Some(inner[..end].trim())
+        })
+        .unwrap_or(text)
+        .trim();
+    let values = if unwrapped.starts_with('{') {
+        serde_json::Deserializer::from_str(unwrapped)
+            .into_iter::<Value>()
+            .take(5)
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .ok()?
+    } else {
+        embedded(unwrapped).ok()?
+    };
+    for value in values {
+        if let Some(note) = value
+            .get("message")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return Some(note.to_owned());
+        }
+    }
+    None
+}
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn canvas_tool_use_and_invalid_arguments() {
+        assert!(
+            matches!(super::parse(r#"{"type":"tool_use","name":"create_canvas","input":{"content":"Статья"}}"#).unwrap(),super::Reply::Calls(c) if c[0].arguments["content"]=="Статья")
+        );
+        for raw in [
+            r#"{"function":{"name":"create_canvas","arguments":"{"}}"#,
+            r#"{"tool":"create_canvas","arguments":[]}"#,
+            r#"{"actions":[{"tool":"read_canvas"}],"tool":"create_canvas"}"#,
+        ] {
+            assert!(super::parse(raw).is_err());
+        }
+    }
+
     /// Gemma использует tool_name: вызов остаётся тем же Call и проходит обычные разрешения.
     #[test]
     fn native_tool_name_is_normalized_without_ambiguous_commands()

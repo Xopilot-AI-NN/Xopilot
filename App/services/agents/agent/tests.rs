@@ -173,6 +173,17 @@ mod research_tests {
                 ..Default::default()
             },
         )?;
+        let items = execute(
+            &list,
+            &context,
+            &token,
+            &mut revisions,
+        )
+        .await?;
+        assert_eq!(
+            items,
+            json!([{"id":doc.id,"title":"Note","kind":"text"}])
+        );
         let update = Call {
             tool: "update_canvas".into(),
             arguments: json!({"id":doc.id,"content":"agent"}),
@@ -226,6 +237,7 @@ mod research_tests {
             .await?["content"],
             "agent"
         );
+        context.settings.enabled = true;
         context.settings.approval_mode = ApprovalMode::Safe;
         let edit = Call {
             tool: "update_canvas".into(),
@@ -306,6 +318,7 @@ mod research_tests {
                     ..Default::default()
                 },
                 settings: Settings {
+                    enabled: true,
                     read_only,
                     approval_mode: crate::services::agent::ApprovalMode::Autonomous,
                     ..Default::default()
@@ -328,14 +341,40 @@ mod research_tests {
                 &mut HashMap::new(),
             )
             .await?;
-            let listing = discovery.as_str().unwrap();
-            assert!(prompt.contains(listing));
-            let names = listing
-                .lines()
-                .map(|line| {
-                    line.split_whitespace().nth(1).unwrap()
-                })
-                .collect::<Vec<_>>();
+            assert!(prompt.contains("tool"));
+            assert!(prompt.contains("discover_tools"));
+            let via_tool = execute(
+                &Call {
+                    tool: "tool".into(),
+                    arguments: json!({"query": "memory"}),
+                },
+                &context,
+                &token,
+                &mut HashMap::new(),
+            )
+            .await?;
+            let via_tool_names: Vec<&str> =
+                via_tool["tools"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter_map(|item| {
+                        item["name"].as_str()
+                    })
+                    .collect();
+            assert!(
+                via_tool_names.contains(&"search_memory")
+            );
+            assert!(!via_tool_names.contains(&"tool"));
+            assert!(
+                !via_tool_names.contains(&"discover_tools")
+            );
+            let names: Vec<&str> = discovery["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|item| item["name"].as_str())
+                .collect();
             for name in [
                 "list_project_files",
                 "read_project_file",
@@ -383,7 +422,6 @@ mod research_tests {
                 );
             }
             for name in [
-                "discover_tools",
                 "list_canvases",
                 "read_canvas",
                 "search_web",
@@ -542,6 +580,31 @@ mod research_tests {
         assert_eq!(arr.len(), 1);
         assert_eq!(arr[0]["chat_id"], chat_a);
 
+        assert!(execute(&Call{tool:"search_chats".into(),arguments:json!({"chat_id":chat_b,"query":""})},&read_only_ctx,&token,&mut HashMap::new()).await.is_err());
+        for i in 0..9 {
+            read_only_ctx.store.with(|db| {
+                Ok(db.add_message_full(
+                    chat_a,
+                    "user",
+                    &format!(
+                        "{}Искомое {i}",
+                        "я".repeat(450)
+                    ),
+                    None,
+                    None,
+                    &[],
+                    None,
+                )?)
+            })?;
+        }
+        let compact=execute(&Call{tool:"search_chats".into(),arguments:json!({"chat_id":chat_a,"query":"искомое"})},&read_only_ctx,&token,&mut HashMap::new()).await?;
+        assert_eq!(compact.as_array().unwrap().len(), 6);
+        assert!(
+            compact[0]["excerpt"]
+                .as_str()
+                .unwrap()
+                .ends_with("Искомое 3")
+        );
         // В read_only запрещён выход за пределы текущего чата.
         let err = execute(
             &Call { tool: "search_chats".into(), arguments: json!({"query": "бета", "include_other_chats": true}) },
@@ -705,6 +768,29 @@ mod research_tests {
             PermissionDecision::Confirm { .. }
         ));
 
+        ctx.settings.enabled = false;
+        for tool in ["create_canvas", "update_canvas"] {
+            assert_eq!(
+                permissions::evaluate(
+                    tool,
+                    &json!({}),
+                    &ctx
+                ),
+                PermissionDecision::Allow
+            );
+        }
+        for tool in ["write_project_file", "save_memory"] {
+            assert!(matches!(
+                permissions::evaluate(
+                    tool,
+                    &json!({}),
+                    &ctx
+                ),
+                PermissionDecision::Confirm { .. }
+            ));
+        }
+        ctx.settings.enabled = true;
+
         // Specialist in Manual mode cannot bypass confirmation for project/web reads.
         ctx.settings.read_only = true;
         assert!(matches!(
@@ -727,6 +813,41 @@ mod research_tests {
 
         // Safe: reads allowed, writes & privileged actions require confirmation.
         ctx.settings.approval_mode = ApprovalMode::Safe;
+        use crate::services::onefast_mcp;
+        assert!(matches!(
+            permissions::evaluate(
+                "onefast_mcp",
+                &json!({"name":"web_search"}),
+                &ctx
+            ),
+            PermissionDecision::Deny(_)
+        ));
+        onefast_mcp::update(&ctx.store, "", |s| {
+            s.confirm_web = true
+        })
+        .unwrap();
+        assert!(matches!(
+            permissions::evaluate(
+                "search_web",
+                &json!({"query":"rust"}),
+                &ctx
+            ),
+            PermissionDecision::Confirm { .. }
+        ));
+        ctx.settings.read_only = true;
+        assert!(matches!(
+            permissions::evaluate(
+                "search_web_advanced",
+                &json!({"query":"rust"}),
+                &ctx
+            ),
+            PermissionDecision::Deny(_)
+        ));
+        ctx.settings.read_only = false;
+        onefast_mcp::update(&ctx.store, "", |s| {
+            s.confirm_web = false
+        })
+        .unwrap();
         assert!(matches!(
             permissions::evaluate(
                 "read_project_file",

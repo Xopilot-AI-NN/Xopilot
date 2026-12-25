@@ -160,9 +160,19 @@ pub fn build_chat() -> Element {
         panel_locked,
         reply_jump,
     ) = header();
-    let streaming =
-        use_memo(move || state.read().streaming.clone())();
-    let has_stream_text = !streaming.trim().is_empty();
+    let transcript = use_memo(move || {
+        let app = state.read();
+        app.live_transcript
+            .as_ref()
+            .filter(|(id, _)| {
+                app.live_active && Some(*id) == app.active
+            })
+            .map(|(_, text)| text.clone())
+    })();
+    // Only the reply bubble subscribes to individual chunks.
+    let has_stream_text = use_memo(move || {
+        !state.read().streaming.trim().is_empty()
+    })();
     let mut previous_chat = use_signal(|| active);
     use_effect(use_reactive(
         (&active,),
@@ -379,6 +389,17 @@ pub fn build_chat() -> Element {
                                 {tr("Экспортировать чат")}
                             }
                         }
+                        button {
+                            class: "popup-item",
+                            role: "menuitem",
+                            onclick: move |_| {
+                                popup.set(false);
+                                focus_chat_control("chat-tools-toggle");
+                                document::eval("document.getElementById('chat-import-file')?.click();");
+                            },
+                            icons::build_icon { name: "upload" }
+                            {tr("Импортировать чат")}
+                        }
                     }
                     div {
                         class: "chat-menu-group",
@@ -468,9 +489,32 @@ pub fn build_chat() -> Element {
                 }
             }
         }
+        input {
+            id: "chat-import-file",
+            r#type: "file",
+            accept: ".md,.markdown,.txt",
+            style: "display:none",
+            onchange: move |event: Event<FormData>| {
+                let files = event.files();
+                let Some(file) = files.into_iter().next() else {
+                    return;
+                };
+                spawn(async move {
+                    let result = async {
+                        let name = file.name();
+                        let bytes = file
+                            .read_bytes()
+                            .await
+                            .map_err(|error| anyhow::anyhow!("{error}"))?;
+                        state::import_chat(state, name, bytes.to_vec()).await
+                    }
+                    .await;
+                    state::report(state, result);
+                });
+            },
+        }
         div {
             class: "chat-body",
-            crate::app::shared::components::reply_activity::ReplyTailEffects {}
             if *searching.read() && filtered.is_empty() && !busy {
                 div {
                     class: "empty search-empty",
@@ -493,7 +537,7 @@ pub fn build_chat() -> Element {
                         }
                     }
                 }
-            } else if messages.is_empty() && !busy {
+            } else if messages.is_empty() && !busy && transcript.is_none() {
                 div {
                     class: "empty",
                     icons::build_icon {
@@ -517,9 +561,16 @@ pub fn build_chat() -> Element {
                         let above_bottom = event.data().scroll_top() < -48.0;
                         if *scrolled_up.peek() != above_bottom { scrolled_up.set(above_bottom); }
                     },
+                    if let Some(text) = transcript {
+                        div { class:"message-turn",
+                            div { class:"message user", role:"status",
+                                div { class:"message-bubble live-transcript", "{text}" }
+                            }
+                        }
+                    }
                     if busy && active_request.is_none() && has_stream_text {
                         crate::app::shared::components::reply_activity::build_reply_activity {
-                            text: streaming.clone(), request: None,
+                            request: None,
                         }
                     }
                     for item in filtered {
@@ -535,9 +586,6 @@ pub fn build_chat() -> Element {
                             if let Some(status) = statuses.get(&item.id) {
                                 if *status != RequestStatus::Completed {
                                     small { class: "chat-request-status", role: "status", {status.label()} }
-                                    if matches!(status, RequestStatus::Failed | RequestStatus::Interrupted) && !replies.contains_key(&item.id) {
-                                        message::RetryReply { request: item.id }
-                                    }
                                 } else if clarifications.contains(&item.id) {
                                     small { class: "chat-request-status", {tr("Уточнение обработано")} }
                                 }
@@ -552,10 +600,15 @@ pub fn build_chat() -> Element {
                                     active: active_request == Some(item.id),
                                 }
                             }
+                            if statuses.get(&item.id).is_some_and(|status| matches!(status, RequestStatus::Failed | RequestStatus::Interrupted))
+                                && !replies.contains_key(&item.id)
+                            {
+                                message::RecoveryActions { request: item.id }
+                            }
                             if stream_after == Some(item.id) {
                                 crate::app::shared::components::reply_activity::build_reply_activity {
                                     key: "{active_request:?}",
-                                    text: streaming.clone(), request: active.zip(active_request),
+                                    request: active.zip(active_request),
                                 }
                             }
                         }

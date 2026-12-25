@@ -1,0 +1,24 @@
+.app[data-theme=dark] {
+    --bg: #203e44;
+    --surface: #17343a;
+    --raised: #203e44;
+    --white: #24434b;
+    --outline: #3b6266;
+    --line: #3b6266;
+    --edge: #487277;
+    --text: #e4f6f7;
+    --body: #edf6f7;
+    --muted: #a8c8cd;
+    --accent: #65d5d8;
+    --selection: #26494d;
+    --rail: #24434be6;
+    --drawer: #203e44;
+    color-scheme: dark;
+}
+
+.app[data-theme=dark] {
+    --create-from: #2c5259; --create-to: #24454c; --create-ink: #e4f6f7; --create-edge: #467880;
+    --navigate-from: #284a50; --navigate-to: #213e44; --navigate-ink: #e4f6f7; --navigate-edge: #3f6d75;
+    --ai-from: #2e565d; --ai-to: #25484f; --ai-ink: #84e4e7; --ai-edge: #4c828a;
+    --danger-from: #59353c; --danger-to: #4a2b31; --danger-ink: #ffd9df; --danger-edge: #834e57;
+}

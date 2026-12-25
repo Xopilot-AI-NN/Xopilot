@@ -259,8 +259,17 @@ pub fn english(label: &str) -> &str {
             "Last API response"
         }
         "Настройка LiteRT" => "LiteRT settings",
+        "Вход включает служебные инструкции и результаты инструментов. В заголовке после ответа показана оценка чата и черновика." => {
+            "Input includes system instructions and tool results. After a reply the header estimates the chat and draft."
+        }
         "Оценка с учётом базового системного промпта (без вложений, памяти и сжатия истории)." => {
             "Estimate including the base system prompt (before attachments, memory and history compression)."
+        }
+        "Текущий вызов модели" => {
+            "Current model call"
+        }
+        "Оценка входа и поступившего текста без медиатокенов." => {
+            "Estimated input and streamed text excluding media tokens."
         }
         "Чат и черновик" => "Chat and draft",
         "Оценка текста на входе модели, без медиатокенов." => {
@@ -363,6 +372,15 @@ pub fn english(label: &str) -> &str {
         }
         "Настройки" => "Settings",
         "Аккаунт" => "Account",
+        "Закрепить" => "Pin",
+        "Открепить" => "Unpin",
+        "Все проекты" => "All projects",
+        "Поиск пространств" => {
+            "Search workspaces"
+        }
+        "Новое пространство" => {
+            "New workspace"
+        }
         "Ваши чаты" => "Your chats",
         "Все чаты" => "All chats",
         "Найти чат" => "Find a chat",
@@ -478,6 +496,11 @@ pub fn english(label: &str) -> &str {
         "Провайдер модели" => {
             "Model provider"
         }
+        "Из файла" => "From file",
+        "Импорт модели из файла" => {
+            "Import model from file"
+        }
+        "Импорт модели…" => "Importing…",
         "Все провайдеры" => "All providers",
         "Цитировать" => "Quote",
         "Цитировать выделенный текст" => {
@@ -556,8 +579,8 @@ pub fn english(label: &str) -> &str {
         "Режим работы: Обычный чат" => {
             "Mode: Standard chat"
         }
-        "Общение с моделью без агентов и инструментов" => {
-            "Chat without agents or tools"
+        "Модель сама использует инструменты и редактирует Canvas" => {
+            "The model uses tools and edits Canvas directly"
         }
         "Адаптивный агент" => {
             "Adaptive agent"
@@ -586,6 +609,21 @@ pub fn english(label: &str) -> &str {
             "Name and usage statistics"
         }
         "Персонализация" => "Personalization",
+        "Кастомный фон" => "Custom background",
+        "Выбрать изображение" => {
+            "Choose image"
+        }
+        "Затемнение" => "Dimming",
+        "Размытие" => "Blur",
+        "Прозрачность фона" => {
+            "Background opacity"
+        }
+        "Изображение и оформление" => {
+            "Image and appearance"
+        }
+        "Восстановить стандартный фон" => {
+            "Restore default background"
+        }
         "Тема, язык ответов, ускорение ИИ и голос Live" => {
             "Theme, interface and reply languages, AI acceleration and Live voice"
         }
@@ -707,8 +745,12 @@ pub fn english(label: &str) -> &str {
             "Default model for chat messages."
         }
         "Модель Live" => "Live model",
-        "Используется выбранная модель чата. Для диктовки и Live нужна поддержка аудиовложений." => {
-            "Live uses your chat model. Dictation and Live require audio input support."
+        "Как в чате" => "Same as chat",
+        "Модель недоступна" => {
+            "Model unavailable"
+        }
+        "Для звонков и диктовки выберите установленную или подключённую модель с поддержкой аудио. Выбор применяется со следующего звонка." => {
+            "Choose an installed or connected audio-capable model for calls and dictation. Changes apply to the next call."
         }
         "Выберите аудиомодель" => {
             "Choose an audio model"
@@ -766,7 +808,30 @@ pub fn english(label: &str) -> &str {
             "Retry request"
         }
         "Повторить" => "Retry",
-        "Ход работы" => "Activity",
+        "Пишу в Canvas" => "Writing in Canvas",
+        "Из кэша" => "Cached input",
+        "Из кэша за сессию" => {
+            "Cached this session"
+        }
+        "Размышляю" => "Thinking",
+        "Размышлял" => "Thought",
+        "Память извлечена" => {
+            "Memory retrieved"
+        }
+        "Чтение памяти" => "Reading memory",
+        "Память обновлена" => {
+            "Memory updated"
+        }
+        "Запись удалена" => "Entry deleted",
+        "Список прошлых чатов" => {
+            "Recent chats"
+        }
+        "Продолжить в этом же сообщении" => {
+            "Continue in this message"
+        }
+        "Анализирую запрос" => {
+            "Analyzing request"
+        }
         "Продолжить" => "Resume",
         "Пауза" => "Pause",
         "Готово" => "Done",
@@ -993,6 +1058,40 @@ pub fn english(label: &str) -> &str {
         "Загрузка моделей продолжается после закрытия окна." => {
             "Downloads continue when you close this window."
         }
+        "Добавить аккаунт" => "Add account",
+        "API-ключи провайдера" => {
+            "Provider API keys"
+        }
+        "мин" => "min",
+        "Автопереключение" => "Auto switch",
+        "Пробует доступные ключи по очереди и запоминает рабочий" => {
+            "Tries available keys in order and remembers the working one"
+        }
+        "Вручную" => "Manual",
+        "Используется только выбранный ключ" => {
+            "Uses only the selected key"
+        }
+        "Активный" => "Active",
+        "Сделать активным" => "Set active",
+        "Название дополнительного ключа" => {
+            "Backup key name"
+        }
+        "Например, Аккаунт 2 или Запасной" => {
+            "For example, Account 2 or Backup"
+        }
+        "Дополнительный API-ключ" => {
+            "Additional API key"
+        }
+        "Добавить ключ" => "Add key",
+        "Ключ добавлен к провайдеру." => {
+            "Key added to provider."
+        }
+        "Название подключения" => {
+            "Connection name"
+        }
+        "Например, Личный или Рабочий" => {
+            "For example, Personal or Work"
+        }
         "Новое подключение" => {
             "New connection"
         }
@@ -1135,6 +1234,9 @@ pub fn english(label: &str) -> &str {
         "Жду ответ модели…" => {
             "Waiting for model…"
         }
+        "Подключение · жду ответ модели…" => {
+            "Connecting · waiting for model…"
+        }
         "Получаю ответ…" => {
             "Receiving reply…"
         }
@@ -1147,6 +1249,37 @@ pub fn english(label: &str) -> &str {
         "Продолжить задачу" => {
             "Resume task"
         }
+        "Без названия" => "Untitled",
+        "Все Canvas" => "All Canvas",
+        "Документы Canvas" => "Canvas documents",
+        "Закрепить справа от чата" => {
+            "Dock to the right of chat"
+        }
+        "Звук и захват" => "Audio and capture",
+        "Импортировать чат" => {
+            "Import chat"
+        }
+        "Копировать содержимое Canvas" => {
+            "Copy Canvas content"
+        }
+        "Открепить в отдельное окно" => {
+            "Undock into a floating window"
+        }
+        "Открыть Canvas рядом" => {
+            "Open Canvas side by side"
+        }
+        "Перейти к активному звонку Live" => {
+            "Go to active Live call"
+        }
+        "Развернуть код" => "Expand code",
+        "Свернуть код" => "Collapse code",
+        "Сохранить изменения" => {
+            "Save changes"
+        }
+        "Сохранённых Canvas пока нет" => {
+            "No saved Canvas yet"
+        }
+        "Список Canvas" => "Canvas list",
         _ => label,
     }
 }

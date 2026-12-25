@@ -1,6 +1,44 @@
 // Описание: Проверка явно заданного текста перед созданием документа маленькой моделью.
 use serde_json::Value;
 
+/// Only direct requests for a new article qualify for the Markdown shortcut.
+pub(crate) fn canvas_article(goal: &str) -> bool {
+    let lower = goal.trim().to_lowercase();
+    let text = lower
+        .strip_prefix("пожалуйста, ")
+        .unwrap_or(&lower);
+    [
+        "напиши ",
+        "создай ",
+        "подготовь ",
+        "write ",
+        "create ",
+    ]
+    .iter()
+    .any(|prefix| text.starts_with(prefix))
+        && ["в canvas", "в канвас", "in canvas"]
+            .iter()
+            .any(|phrase| text.contains(phrase))
+        && (text.contains("статью")
+            || text.contains("article"))
+        && ![
+            "не ",
+            "существующ",
+            "обнови",
+            "с текстом",
+            "с содержимым",
+            "existing",
+            "don't",
+            "do not",
+            "?",
+            "найди",
+            "поищи",
+            "search",
+        ]
+        .iter()
+        .any(|word| text.contains(word))
+}
+
 /// Возвращает дословное содержимое текущей или продолженной просьбы, без догадок о названиях файлов.
 pub fn canvas_content(
     history: &[Value],

@@ -25,6 +25,8 @@ pub struct AppState {
     pub draft: Draft,
     pub message_queue: std::collections::VecDeque<i64>,
     pub requests: task_history::Requests,
+    pub live_tokens:
+        std::collections::HashMap<i64, (u64, u64)>,
     pub active_request: Option<i64>,
     pub request_started: Option<std::time::Instant>,
     pub follow_up: Option<(i64, CancellationToken)>,
@@ -34,11 +36,18 @@ pub struct AppState {
     pub changing_chat: bool,
     pub writing_workspace: bool,
     pub screen: Screen,
+    pub panel_docked: bool,
     pub sidebar: bool,
     pub pc_panel_chat: Option<i64>,
+    pub project_target: Option<String>,
+    pub canvas_preview: Option<(i64, String)>,
+    pub watching_canvas: Option<i64>,
     pub canvas_target: Option<String>,
     pub canvas_import: Option<services::canvases::Document>,
     pub theme: String,
+    pub background: std::sync::Arc<
+        crate::app::theme::background::Background,
+    >,
     pub model: String,
     pub model_local: bool,
     pub model_metadata_revision: u64,
@@ -64,6 +73,10 @@ pub struct AppState {
     pub busy: bool,
     pub uploading: bool,
     pub live_active: bool,
+    pub saving_live_model: bool,
+    pub live_model_revision: u64,
+    pub live_avatar: bool,
+    pub live_transcript: Option<(i64, String)>,
     pub streaming: String,
     /// Presentation state only; it is never saved with the chat.
     pub shown_reply_request: Option<i64>,
@@ -140,6 +153,7 @@ pub struct SessionUsage {
     pub requests: u64,
     pub calls: u32,
     pub input: u64,
+    pub cached_input: u64,
     pub output: u64,
     pub seconds: f64,
     pub exact: bool,
@@ -166,6 +180,9 @@ impl SessionUsage {
             self.calls.saturating_add(totals.calls);
         self.input =
             self.input.saturating_add(totals.input);
+        self.cached_input = self
+            .cached_input
+            .saturating_add(totals.cached_input);
         self.output =
             self.output.saturating_add(totals.output);
         self.seconds += totals.seconds;
@@ -500,6 +517,15 @@ impl AppState {
         chat_id: i64,
         message: StoredMessage,
     ) {
+        if let Some(pos) = self
+            .chats
+            .iter()
+            .position(|item| item.id == chat_id)
+            && pos > 0
+        {
+            let item = self.chats.remove(pos);
+            self.chats.insert(0, item);
+        }
         if let Some(chat) = self
             .chats
             .iter_mut()

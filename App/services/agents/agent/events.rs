@@ -28,6 +28,8 @@ impl Approval {
     }
 }
 pub enum Event {
+    CanvasDraft(String),
+    LiveGesture(&'static str),
     Deliberation {
         id: usize,
         title: String,
@@ -52,6 +54,10 @@ pub enum Event {
         id: usize,
         state: &'static str,
         seconds: f64,
+    },
+    AssistantNote {
+        id: usize,
+        text: String,
     },
     ResetText,
     Text(String),
@@ -132,7 +138,8 @@ impl ContextData {
                     text: text.into(),
                 });
             },
-            request,
+            crate::services::api_chat::REQUEST_STORE
+                .scope(self.store.clone(), request),
         )
         .await;
         let state = if token.is_cancelled() {

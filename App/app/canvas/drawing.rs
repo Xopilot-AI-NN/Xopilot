@@ -35,6 +35,14 @@ fn export_png(data: &str) -> Result<PathBuf> {
     services::exports::save_canvas_png(&bytes)
 }
 
+const PALETTE: [&str; 24] = [
+    "#111827", "#4b5563", "#9ca3af", "#ffffff", "#7f1d1d",
+    "#dc2626", "#f87171", "#ea580c", "#f59e0b", "#facc15",
+    "#65a30d", "#16a34a", "#10b981", "#0d9488", "#123b43",
+    "#0284c7", "#2563eb", "#4f46e5", "#7c3aed", "#9333ea",
+    "#c026d3", "#db2777", "#92400e", "#78350f",
+];
+
 /// Принимает завершённые штрихи и экспортирует именно текущий рисунок.
 #[component]
 pub(super) fn build_drawing(
@@ -44,6 +52,7 @@ pub(super) fn build_drawing(
     mut status: Signal<String>,
 ) -> Element {
     let state = use_context::<Signal<AppState>>();
+    let mut ink_color = use_signal(|| "#123b43".to_owned());
     rsx! {
         div {
             class: "drawing-editor",
@@ -73,27 +82,49 @@ pub(super) fn build_drawing(
             },
             div {
                 class: "drawing-tools",
-                label {
-                    "Цвет кисти"
-                    input { "data-ink": "", r#type: "color", value: "#123b43" }
-                }
-                label {
-                    "Толщина"
-                    input { "data-width": "", r#type: "range", min: "1", max: "15", value: "3" }
-                }
-                div { class: "canvas-drawing-history", role: "group", "aria-label": "История штрихов",
-                    button { class: "canvas-tool", "data-undo": "", disabled: true,
-                        title: "Отменить штрих", "aria-label": "Отменить штрих",
-                        span { "aria-hidden": "true", "↶" }
+                div { class: "drawing-palette", role: "group", "aria-label": "Палитра цветов",
+                    for color in PALETTE {
+                        button {
+                            key: "{color}",
+                            class: "drawing-swatch",
+                            "data-active": ink_color.read().eq_ignore_ascii_case(color),
+                            style: "background-color: {color};",
+                            title: "{color}",
+                            "aria-label": "Цвет {color}",
+                            "aria-pressed": ink_color.read().eq_ignore_ascii_case(color),
+                            onclick: move |_| ink_color.set(color.to_owned()),
+                        }
                     }
-                    button { class: "canvas-tool", "data-redo": "", disabled: true,
-                        title: "Вернуть штрих", "aria-label": "Вернуть штрих",
-                        span { "aria-hidden": "true", "↷" }
+                    label { class: "drawing-custom-color", title: "Свой цвет",
+                        input {
+                            "data-ink": "",
+                            r#type: "color",
+                            value: "{ink_color}",
+                            oninput: move |e| ink_color.set(e.value()),
+                        }
                     }
                 }
-                button { class: "canvas-tool canvas-png", "data-export": "", disabled: true, "Экспорт PNG" }
+                div { class: "drawing-controls-row",
+                    label { class: "drawing-width-control",
+                        "Толщина"
+                        input { "data-width": "", r#type: "range", min: "1", max: "15", value: "3" }
+                    }
+                    div { class: "canvas-drawing-history", role: "group", "aria-label": "История штрихов",
+                        button { class: "canvas-tool", "data-undo": "", disabled: true,
+                            title: "Отменить штрих", "aria-label": "Отменить штрих",
+                            span { "aria-hidden": "true", "↶" }
+                        }
+                        button { class: "canvas-tool", "data-redo": "", disabled: true,
+                            title: "Вернуть штрих", "aria-label": "Вернуть штрих",
+                            span { "aria-hidden": "true", "↷" }
+                        }
+                    }
+                    button { class: "canvas-tool canvas-png", "data-export": "", disabled: true, "Экспорт PNG" }
+                }
             }
-            canvas { class: "drawing-surface", "aria-label": "Холст для рисования" }
+            div { class: "drawing-stage",
+                canvas { class: "drawing-surface", "aria-label": "Холст для рисования" }
+            }
         }
     }
 }

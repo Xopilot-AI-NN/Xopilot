@@ -1,0 +1,57 @@
+.app { position: relative; }
+.custom-background-layer {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    pointer-events: none;
+    contain: strict;
+    isolation: isolate;
+    transform: translate3d(0, 0, 0);
+    backface-visibility: hidden;
+}
+.custom-background-layer img {
+    width: 100%;
+    height: 100%;
+    display: block;
+    transform: translate3d(0, 0, 0);
+    backface-visibility: hidden;
+}
+.custom-background-layer ~ .main { background: color-mix(in srgb, var(--surface) 65%, transparent); }
+.custom-background-settings { display: grid; gap: 0; }
+.custom-background-heading { display: flex; align-items: center; gap: 12px; }
+.custom-background-expand { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; border: 0; padding: 0; background: transparent; color: var(--text); text-align: start; cursor: pointer; }
+.custom-background-expand .catalog-copy { flex: 1; }
+.custom-background-toggle.preference-switch-row { display: flex; width: auto; padding: 8px 0; background: transparent; }
+.custom-background-content { display: grid; gap: 12px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.custom-background-content[hidden] { display: none; }
+.custom-background-slider { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; }
+.custom-background-slider input { grid-column: 1 / -1; width: min(100%, 360px); margin: 0; accent-color: var(--accent); }
+.custom-background-slider output { color: var(--muted); font-variant-numeric: tabular-nums; }
+.custom-background-picker { position: relative; display: grid; place-items: center; gap: 6px; padding: 16px; border: 1px dashed var(--outline); border-radius: 12px; cursor: pointer; }
+.custom-background-picker img { max-width: 100%; max-height: 140px; object-fit: contain; border-radius: 8px; }
+.custom-background-picker input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.custom-background-picker:focus-within { outline: 2px solid var(--accent); }
+.custom-background-presets { display: grid; gap: 6px; }
+.custom-background-label { font-size: 13px; color: var(--muted); }
+.custom-background-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.custom-background-chips .chip { padding: 6px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--raised); color: var(--text); font-size: 12px; cursor: pointer; }
+.custom-background-chips .chip.active { background: var(--selection); border-color: var(--accent); color: var(--accent); }
+.custom-background-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+.materials-toolbar { display: grid; gap: 8px; margin-bottom: 10px; }
+.materials-filters { display: flex; flex-wrap: wrap; gap: 6px; }
+.materials-filters .chip { padding: 5px 11px; border: 1px solid var(--line); border-radius: 999px; background: var(--raised); color: var(--text); font-size: 12px; cursor: pointer; }
+.materials-filters .chip.active { background: var(--selection); border-color: var(--accent); color: var(--accent); }
+.material-thumb { width: 42px; height: 42px; border-radius: 8px; object-fit: cover; flex-shrink: 0; border: 1px solid var(--line); }
+.material-badge { display: inline-block; margin-left: 6px; padding: 1px 6px; border-radius: 999px; font-size: 10px; background: var(--selection); color: var(--accent); }
+.material-actions { display: flex; gap: 4px; flex-shrink: 0; }
+.material-preview-card { display: grid; gap: 10px; margin-top: 10px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--raised); }
+.material-preview-head { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
+.material-preview-image { max-width: 100%; max-height: 360px; object-fit: contain; border-radius: 8px; margin-inline: auto; display: block; }
+.material-preview-text { max-height: 320px; overflow: auto; margin: 0; padding: 10px; border-radius: 8px; background: var(--surface); border: 1px solid var(--line); font-size: 12px; white-space: pre-wrap; word-break: break-word; }
+
+.custom-background-layer ~ .modal-backdrop .dialog.dialog-canvas { background: color-mix(in srgb, var(--surface) 65%, transparent); }
+.custom-background-layer ~ .modal-backdrop .canvas-workbench { --canvas-paper: color-mix(in srgb, var(--raised) 35%, transparent); --canvas-panel: transparent; }
+.custom-background-layer ~ .modal-backdrop .canvas-sidebar { background: transparent; }
+.custom-background-layer ~ .main .composer { background: color-mix(in srgb, var(--raised) 70%, transparent); }
+.custom-background-layer ~ .main .composer textarea { background: transparent; }

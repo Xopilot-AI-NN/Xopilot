@@ -1,0 +1,65 @@
+.app[data-theme=system] {
+    --bg: var(--sys-bg, #ffffff);
+    --surface: var(--sys-surface, #edf8f7);
+    --raised: var(--sys-raised, #ffffff);
+    --white: var(--sys-white, #ffffff);
+    --outline: var(--sys-outline, #b4dcd8);
+    --line: var(--sys-line, #cde8e5);
+    --edge: var(--sys-edge, #9fd0cb);
+    --text: var(--sys-text, #10373f);
+    --body: var(--sys-body, #143f47);
+    --muted: var(--sys-muted, #4a7078);
+    --accent: var(--sys-accent, #087f8c);
+    --selection: var(--sys-selection, #daf2ef);
+    --rail: var(--sys-rail, #ffffffeb);
+    --drawer: var(--sys-drawer, #f4fbfa);
+    --create-from: var(--sys-create-from, #c9e8ff);
+    --create-to: var(--sys-create-to, #e0f1ff);
+    --create-ink: var(--sys-create-ink, #204b70);
+    --create-edge: var(--sys-create-edge, #abcde5);
+    --navigate-from: var(--sys-navigate-from, #dcecf4);
+    --navigate-to: var(--sys-navigate-to, #ebf5fa);
+    --navigate-ink: var(--sys-navigate-ink, #354f60);
+    --navigate-edge: var(--sys-navigate-edge, #bdd4e0);
+    --ai-from: var(--sys-ai-from, #dedaff);
+    --ai-to: var(--sys-ai-to, #efeaff);
+    --ai-ink: var(--sys-ai-ink, #494477);
+    --ai-edge: var(--sys-ai-edge, #c7beeb);
+    color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+    .app[data-theme=system] {
+        --bg: var(--sys-bg, #203e44);
+        --surface: var(--sys-surface, #17343a);
+        --raised: var(--sys-raised, #203e44);
+        --white: var(--sys-white, #24434b);
+        --outline: var(--sys-outline, #3b6266);
+        --line: var(--sys-line, #3b6266);
+        --edge: var(--sys-edge, #487277);
+        --text: var(--sys-text, #e4f6f7);
+        --body: var(--sys-body, #edf6f7);
+        --muted: var(--sys-muted, #a8c8cd);
+        --accent: var(--sys-accent, #65d5d8);
+        --selection: var(--sys-selection, #26494d);
+        --rail: var(--sys-rail, #24434be6);
+        --drawer: var(--sys-drawer, #203e44);
+        --create-from: var(--sys-create-from, #2c5259);
+        --create-to: var(--sys-create-to, #24454c);
+        --create-ink: var(--sys-create-ink, #e4f6f7);
+        --create-edge: var(--sys-create-edge, #467880);
+        --navigate-from: var(--sys-navigate-from, #284a50);
+        --navigate-to: var(--sys-navigate-to, #213e44);
+        --navigate-ink: var(--sys-navigate-ink, #e4f6f7);
+        --navigate-edge: var(--sys-navigate-edge, #3f6d75);
+        --ai-from: var(--sys-ai-from, #2e565d);
+        --ai-to: var(--sys-ai-to, #25484f);
+        --ai-ink: var(--sys-ai-ink, #84e4e7);
+        --ai-edge: var(--sys-ai-edge, #4c828a);
+        --danger-from: #59353c;
+        --danger-to: #4a2b31;
+        --danger-ink: #ffd9df;
+        --danger-edge: #834e57;
+        color-scheme: dark;
+    }
+}

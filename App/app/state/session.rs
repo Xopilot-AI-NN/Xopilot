@@ -186,10 +186,12 @@ pub async fn initialize(mut state: Signal<AppState>) {
                 ));
             }
             document::eval(&format!(
-                "window.xopilotChatScroll = {};",
+                "window.xopilotChatScroll = {}; window.xopilotRestoreChatScroll?.();",
                 session.chat_scroll
             ));
+            let background = store.run(|db| services::db::read_json::<crate::app::theme::background::Background>(db, crate::app::theme::background::KEY)).await;
             let mut value = state.write();
+            value.background = std::sync::Arc::new(background.unwrap_or_else(|error| { tracing::warn!(%error, "Не удалось прочитать фон"); Default::default() }));
             value.store = Some(store);
             value.agent = agent;
             value.notifications_muted = notifications_muted;
@@ -199,6 +201,7 @@ pub async fn initialize(mut state: Signal<AppState>) {
             value.settings_section =
                 session.settings_section;
             value.sidebar = session.sidebar;
+            value.panel_docked = session.panel_docked;
             value.dialog_history = session.history;
             value.session_scrolls = session.scrolls;
             value.chat_scroll = session.chat_scroll;

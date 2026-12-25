@@ -74,6 +74,8 @@ pub(crate) async fn refresh(
 #[derive(Clone, PartialEq)]
 pub(crate) struct Balance {
     pub available_usd: f64,
+    pub used_usd: Option<f64>,
+    pub account_wide: bool,
     pub frozen_usd: Option<f64>,
 }
 
@@ -95,6 +97,12 @@ pub(crate) async fn balance(
     let Some(secret) = secret else {
         return Ok(None);
     };
+    balance_for_key(secret).await
+}
+
+pub(crate) async fn balance_for_key(
+    secret: String,
+) -> Result<Option<Balance>> {
     let client = crate::services::http_client::builder()?
         .timeout(std::time::Duration::from_secs(10))
         .redirect(reqwest::redirect::Policy::none())
@@ -140,6 +148,12 @@ fn parse_balance(
         })
         .map(|available_usd| Balance {
             available_usd,
+            used_usd: data["total_used"]
+                .as_u64()
+                .map(|v| v as f64 / 500_000.0),
+            account_wide: data["unlimited_quota"]
+                .as_bool()
+                .unwrap_or(false),
             frozen_usd: data["frozen_usd"].as_f64().filter(
                 |amount| {
                     amount.is_finite() && *amount >= 0.0
@@ -155,10 +169,11 @@ mod tests {
     #[test]
     fn available_balance_is_optional_and_respects_the_key_limit()
      {
-        let example = serde_json::json!({"code":true,"data":{"available_usd":9.35,"frozen_usd":0.65,"balance_usd":10}});
+        let example = serde_json::json!({"code":true,"data":{"available_usd":9.35,"frozen_usd":0.65,"balance_usd":10,"total_used":325000}});
         let balance =
             parse_balance(&example).unwrap().unwrap();
         assert_eq!(balance.available_usd, 9.35);
+        assert_eq!(balance.used_usd, Some(0.65));
         assert_eq!(balance.frozen_usd, Some(0.65));
         assert!(parse_balance(&serde_json::json!({"code":true,"data":{"total_available":100}})).unwrap().is_none());
     }

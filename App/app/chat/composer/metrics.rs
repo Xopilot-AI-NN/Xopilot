@@ -116,6 +116,20 @@ fn request_row_texts(
         tr("Вход"),
         tokens_value(totals.input, totals.exact_input)
     ));
+    if totals.cached_input > 0
+        || metrics.cached_input.is_some()
+    {
+        let pct = (u128::from(totals.cached_input) * 100)
+            .checked_div(u128::from(totals.input))
+            .map_or_else(String::new, |p| {
+                format!(" ({p}%)")
+            });
+        rows.push(format!(
+            "{}: {} {unit}{pct}",
+            tr("Из кэша"),
+            tokens_value(totals.cached_input, true)
+        ));
+    }
     let output_known =
         totals.output > 0 || metrics.output.is_some();
     if output_known {
@@ -228,6 +242,18 @@ fn session_row_texts(
         tr("Всего"),
         tokens_value(session.total(), session.exact)
     ));
+    if session.cached_input > 0 {
+        let pct = (u128::from(session.cached_input) * 100)
+            .checked_div(u128::from(session.input))
+            .map_or_else(String::new, |p| {
+                format!(" ({p}%)")
+            });
+        rows.push(format!(
+            "{}: {} {unit}{pct}",
+            tr("Из кэша за сессию"),
+            tokens_value(session.cached_input, true)
+        ));
+    }
     if session.seconds > 0.0 {
         rows.push(format!(
             "{}: {}",
@@ -380,8 +406,19 @@ pub(in crate::app::chat) fn ChatMetrics() -> Element {
                 && last.model == app.model
                 && last.local == app.model_local
         });
-    let last_context =
-        last.map(|item| item.metrics.context);
+    let live = app
+        .active_request
+        .and_then(|id| app.live_tokens.get(&id).copied());
+    let last_context = live
+        .map(|(input, output)| {
+            ContextTokens::EstimatedText(
+                input.saturating_add(output),
+            )
+        })
+        .or_else(|| {
+            last.filter(|item| item.local)
+                .map(|item| item.metrics.context)
+        });
     let draft_tokens = estimate_text(&app.draft.text);
     let has_draft_extras =
         !app.draft.text.trim().is_empty()
@@ -417,6 +454,17 @@ pub(in crate::app::chat) fn ChatMetrics() -> Element {
                 },
                 "Снимок LiteRT после последнего вызова; ответ уже входит в это число.",
             ),
+            Some(ContextTokens::EstimatedText(count))
+                if live.is_some() =>
+            {
+                (
+                    count,
+                    false,
+                    false,
+                    "Текущий вызов модели",
+                    "Оценка входа и поступившего текста без медиатокенов.",
+                )
+            }
             Some(ContextTokens::EstimatedText(count)) => (
                 count,
                 false,
@@ -509,7 +557,19 @@ pub(in crate::app::chat) fn ChatMetrics() -> Element {
         } else {
             format!("≈{compact_used}")
         };
-    let context_label = if draft_tokens > 0 {
+    let context_label = if let Some((input, output)) = live
+    {
+        let limit_text = limit
+            .map(|max| format!(" / {}", compact_limit(max)))
+            .unwrap_or_default();
+        format!(
+            "≈{} + {output}{limit_text} {}",
+            grouped_tokens(
+                input.saturating_add(draft_tokens)
+            ),
+            tr("ток.")
+        )
+    } else if draft_tokens > 0 {
         let draft_part = compact_limit(draft_tokens);
         let session_part = compact_limit(session_used);
         if let Some(max) = limit {
@@ -598,6 +658,12 @@ pub(in crate::app::chat) fn ChatMetrics() -> Element {
                     strong { {tr("Последний запрос")} }
                     if let Some(last) = last {
                         p { {tr("Время запроса")} ": {seconds_value(last.elapsed.as_secs_f64())}" }
+                        if !last.local {
+                            if let ContextTokens::Input(input) = last.metrics.context {
+                                p { {tr("Вход для основного ответа")} ": {grouped_tokens(input)} {unit}" }
+                            }
+                            p { class: "chat-metric-note", {tr("Вход включает служебные инструкции и результаты инструментов. В заголовке после ответа показана оценка чата и черновика.")} }
+                        }
                         {paragraph_rows(request_row_texts(last.metrics, last.totals))}
                         if last.totals.calls > 1 { p { class: "chat-metric-note", {tr("Токены суммируются по всем вызовам, включая подготовку дополнительных реплик.")} } }
                     } else {
@@ -751,6 +817,7 @@ mod tests {
         elapsed: Option<Duration>,
     ) -> Metrics {
         Metrics {
+            cached_input: None,
             context,
             limit: None,
             rate: None,
@@ -853,6 +920,7 @@ mod tests {
             session.add(
                 "models/gemma.gguf",
                 Totals {
+                    cached_input: 0,
                     input,
                     output,
                     calls,

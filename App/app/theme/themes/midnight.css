@@ -1,0 +1,24 @@
+.app[data-theme=midnight] {
+    --bg: #21283e;
+    --surface: #181d32;
+    --raised: #21283e;
+    --white: #21283e;
+    --outline: #2c3550;
+    --line: #2c3550;
+    --edge: #2c3550;
+    --text: #eef0ff;
+    --body: #eef0ff;
+    --muted: #aab6da;
+    --accent: #b5a4ff;
+    --selection: #2c3550;
+    --rail: #21283ee6;
+    --drawer: #21283e;
+    color-scheme: dark;
+}
+
+.app[data-theme=midnight] {
+    --create-from: #2f3856; --create-to: #272f49; --create-ink: #eef0ff; --create-edge: #495682;
+    --navigate-from: #2b334e; --navigate-to: #232a42; --navigate-ink: #eef0ff; --navigate-edge: #424e75;
+    --ai-from: #353c63; --ai-to: #2c3354; --ai-ink: #c8bcff; --ai-edge: #565f96;
+    --danger-from: #59353c; --danger-to: #4a2b31; --danger-ink: #ffd9df; --danger-edge: #834e57;
+}

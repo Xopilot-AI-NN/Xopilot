@@ -208,6 +208,61 @@ pub(crate) fn retry(
     });
 }
 
+/// Продолжает прерванный или завершившийся ошибкой запрос в том же сообщении без создания нового.
+pub(crate) fn continue_request(
+    mut state: Signal<AppState>,
+    request_id: i64,
+) {
+    let chat_id = {
+        let mut value = state.write();
+        let Some(chat_id) = value.active else {
+            return;
+        };
+        if value.busy
+            || value.workspace_locked()
+            || value.live_active
+            || value.active_request.is_some()
+            || value.message_queue.contains(&request_id)
+            || !value.messages.iter().any(|message| {
+                message.id == request_id
+                    && message.role == "user"
+            })
+        {
+            return;
+        }
+        let Some(store) = value.store.as_ref() else {
+            return;
+        };
+        let mut kept = value
+            .action_history
+            .get(&request_id)
+            .cloned()
+            .unwrap_or_default();
+        kept.retain(|a| {
+            a.tool != task_history::REPLY_ACTIVITY
+        });
+        if let Err(error) = store.with(|db| {
+            RequestStatus::Queued.save(db, request_id)?;
+            task_history::save_in(db, request_id, &kept)
+        }) {
+            value.error = Some(format!("{error:#}"));
+            return;
+        }
+        value.action_history.insert(request_id, kept);
+        value
+            .requests
+            .statuses
+            .insert(request_id, RequestStatus::Queued);
+        value.history_revision += 1;
+        value.message_queue.push_back(request_id);
+        chat_id
+    };
+    dioxus::core::spawn_forever(async move {
+        let result = send_pending_for(state, chat_id).await;
+        report(state, result.map(|_| ()));
+    });
+}
+
 /// Владелец очереди выбирается до первого await. Следующие отправки только добавляют ID.
 pub(crate) async fn send_pending(
     state: Signal<AppState>,
@@ -355,7 +410,13 @@ async fn send_one(
             *run.cancelled = Some(token.clone());
             *run.agent_control = Some(control.clone());
         });
-        value.action_history.remove(&request_id);
+        if let Some(actions) =
+            value.action_history.get_mut(&request_id)
+        {
+            actions.retain(|a| {
+                a.tool != task_history::REPLY_ACTIVITY
+            });
+        }
         if value.shown_reply_request == Some(request_id) {
             value.shown_reply_request = None;
         }
@@ -390,6 +451,14 @@ async fn send_one(
             services::reply_series::history_for_request(&history, request_id, queue)?
         };
         let request = history.last().context("Сообщение отсутствует в истории")?.content.clone();
+        let direct_gesture = if pinned_config.is_some() && state.peek().live_avatar && state.peek().live_active && state.peek().active == Some(id) {
+            services::agent::requested_gesture(&request)
+        } else {
+            None
+        };
+        if let Some(action) = direct_gesture {
+            services::live::animate(action);
+        }
         let title_history = history.clone();
         cached_title_history = title_history.clone();
         let title_request = request.clone();
@@ -437,7 +506,8 @@ async fn send_one(
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         let request_token = token.clone();
         let (events, mut event_rx) = tokio::sync::mpsc::unbounded_channel();
-        let worker_settings = agent_settings.clone();
+        let mut worker_settings = agent_settings.clone();
+        worker_settings.live_avatar = pinned_config.is_some() && state.peek().live_active && state.peek().live_avatar;
         let workspace_id = workspace.id.clone();
         let context = services::agent::ContextData {
             store: store.clone(),
@@ -466,8 +536,13 @@ async fn send_one(
             }
         };
         let allow_inline = !agent_settings.enabled && !state.peek().live_active;
+        let meter = usage.clone();
         let task = services::runtime::runtime().spawn(async move {
-            let result = services::agent_modes::run_reply(first_config, messages, request_token, tx, context, allow_inline).await;
+            let result = tokio::select! {
+                biased;
+                _ = request_token.cancelled() => Err(anyhow::anyhow!("Ответ остановлен")),
+                result = services::agent_modes::run_reply(first_config, messages, request_token.clone(), tx, context, allow_inline) => result,
+            };
             let (metrics, totals) = usage.snapshot();
             (result, metrics, totals)
         });
@@ -482,8 +557,17 @@ async fn send_one(
         // Bound Markdown rendering to one update per interval, not one per SSE fragment.
         let mut paint = tokio::time::interval(std::time::Duration::from_millis(32));
         paint.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut sample = tokio::time::interval(std::time::Duration::from_millis(100));
+        sample.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         while text_open || events_open {
             tokio::select! {
+                _ = token.cancelled() => break,
+                _ = sample.tick() => {
+                    if let Some(count) = meter.live()
+                        && state.peek().live_tokens.get(&request_id) != Some(&count) {
+                        state.write().live_tokens.insert(request_id, count);
+                    }
+                }
                 _ = paint.tick(), if updates.pending() => updates.flush(state, id, request_id),
                 _ = checkpoint.tick() => {
                     updates.flush(state, id, request_id);
@@ -526,8 +610,26 @@ async fn send_one(
                             });
                         }
                         Some(services::agent::Event::ModelStarted { id }) => {
-                            state.write().action_history.entry(request_id).or_default().push(Action {
-                                id, tool: task_history::MODEL_STEP.into(), state: "running".into(),
+                            let mut value = state.write();
+                            let actions = value.action_history.entry(request_id).or_default();
+                            let label = match actions.iter().rev().find(|a| a.tool != task_history::MODEL_STEP).map(|a| a.tool.as_str()) {
+                                None => "Анализирую запрос",
+                                Some("tool" | "discover_tools") => "Изучаю доступные инструменты",
+                                Some("search_web" | "search_web_advanced") => "Изучаю результаты поиска",
+                                Some("read_website") => "Анализирую страницу",
+                                Some("search_memory" | "read_user_memory") => "Учитываю контекст памяти",
+                                Some("save_memory" | "save_memory_batch") => "Проверяю обновление памяти",
+                                Some("delete_memory") => "Проверяю удаление из памяти",
+                                Some("run_code") => "Проверяю результат кода",
+                                Some("read_project_file" | "search_project" | "list_project_files") => "Анализирую файлы проекта",
+                                Some("Формат ответа") => "Исправляю вызов инструмента",
+                                _ => "Формулирую ответ",
+                            };
+                            actions.push(Action {
+                                id,
+                                tool: task_history::MODEL_STEP.into(),
+                                state: "running".into(),
+                                arguments: serde_json::json!({"label": label}),
                                 output: serde_json::json!({"result": ""}),
                                 ..Default::default()
                             });
@@ -542,6 +644,16 @@ async fn send_one(
                                 action.state = phase.into();
                                 action.seconds = seconds;
                             }
+                        }
+                        Some(services::agent::Event::AssistantNote { id: note_id, text }) => {
+                            updates.flush(state, id, request_id);
+                            state.write().action_history.entry(request_id).or_default().push(Action {
+                                id: note_id,
+                                tool: task_history::ASSISTANT_NOTE.into(),
+                                state: "completed".into(),
+                                output: serde_json::json!({"result": text}),
+                                ..Default::default()
+                            });
                         }
                         Some(services::agent::Event::Deliberation {id: step_id, title, text, state: phase}) => {
                             let mut value = state.write();
@@ -578,6 +690,17 @@ async fn send_one(
                                 value.unread_chats.insert(id);
                             }
                         }
+                        Some(services::agent::Event::LiveGesture(action)) => {
+                            let app = state.peek();
+                            if direct_gesture != Some(action) && app.live_active && app.active == Some(id) && !token.is_cancelled() {
+                                services::live::animate(action);
+                            }
+                        }
+                        Some(services::agent::Event::CanvasDraft(text)) => {
+                            if state.peek().active == Some(id) {
+                                state.write().canvas_preview = Some((request_id,text));
+                            }
+                        }
                         Some(services::agent::Event::ToolResult { .. }) => {}
                         Some(services::agent::Event::ToolStarted { id, tool, mut arguments }) => {
                             if matches!(tool.as_str(), "read_project_file" | "write_project_file") && let Some(fields) = arguments.as_object_mut() {
@@ -596,6 +719,7 @@ async fn send_one(
                         Some(services::agent::Event::ToolFinished { id: tool_id, output, seconds, interrupted }) => {
                             let mut new_chat_title = None;
                             let mut changed_project = false;
+                            let mut canvas = None;
                             if let Some(action) = state.write().action_history.entry(request_id)
                                 .or_default().iter_mut().find(|action| action.id == tool_id)
                             {
@@ -604,8 +728,23 @@ async fn send_one(
                                     new_chat_title = output["title"].as_str().map(str::to_owned);
                                 }
                                 changed_project = !interrupted && output["ok"] == true && action.tool == "write_project_file";
+                                if matches!(action.tool.as_str(),"create_canvas"|"update_canvas") {
+                                    canvas = Some(output["result"]["id"].as_str().filter(|_| action.state=="completed").map(str::to_owned));
+                                }
                                 action.output = output;
                                 action.seconds = seconds;
+                            }
+                            if let Some(target) = canvas {
+                                let mut app = state.write();
+                                if app.canvas_preview.as_ref().is_some_and(|(key,_)| *key==request_id) {
+                                    app.canvas_preview = None;
+                                }
+                                if app.watching_canvas == Some(request_id) {
+                                    app.watching_canvas = None;
+                                    if app.active == Some(id) && app.screen == super::Screen::Canvas {
+                                        app.canvas_target = target;
+                                    }
+                                }
                             }
                             if changed_project {
                                 let mut app = state.write();
@@ -628,14 +767,21 @@ async fn send_one(
             }
         }
         updates.flush(state, id, request_id);
+        {
+            let mut app = state.write();
+            if app.canvas_preview.as_ref().is_some_and(|(key,_)| *key==request_id) {
+                app.canvas_preview = None;
+            }
+            if app.watching_canvas == Some(request_id) { app.watching_canvas = None; }
+        }
         let (outcome, metrics, totals) = match task.await {
             Ok(measured) => measured,
             Err(error) => (Err(error.into()), None, Default::default()),
         };
-        let services::api_chat::ChatReply { text: answer, image } = outcome?;
         if token.is_cancelled() {
             return Ok(None);
         }
+        let services::api_chat::ChatReply { text: answer, image } = outcome?;
         let repair_reply = title_history.iter().find(|item| item.id == request_id).filter(|item| {
             item.reply_to_id().is_some() && services::code_blocks::repair_index(&item.content).is_some()
         }).map(|item| item.id);
@@ -801,6 +947,7 @@ async fn send_one(
     };
     {
         let mut value = state.write();
+        value.live_tokens.remove(&request_id);
         value.with_run_mut(id, |run| *run.approval = None);
         if value.active == Some(id) {
             value.agent_control = None;
@@ -828,6 +975,9 @@ async fn send_one(
             });
         }
     }
+    // Optional replies lack tool receipts and can contradict the result.
+    let conversation_only =
+        actions.iter().all(Action::is_service_step);
     let journal_store = store.clone();
     let journal = services::runtime::blocking(move || {
         task_history::save(
@@ -840,6 +990,7 @@ async fn send_one(
     let mut follow_totals =
         services::generation::metrics::Totals::default();
     if let Some(config) = follow_config
+        && conversation_only
         && journal.is_ok()
         && !token.is_cancelled()
         && state.peek().is_chat_queue_empty(id)
@@ -1107,10 +1258,11 @@ async fn send_follow_ups(
     }
     let (history, messages) = prepared?;
     let request_token = token.clone();
+    let request_store = store.clone();
     let (answers, call_totals) = services::runtime::background(async move {
         let usage = generation::metrics::Accumulator::default();
         let output = match config {
-            generation::Configuration::Api(api) => services::api_chat::generate_follow_ups(api, messages, request_token, Some(&usage)).await,
+            generation::Configuration::Api(api) => services::api_chat::REQUEST_STORE.scope(request_store, services::api_chat::generate_follow_ups(api, messages, request_token, Some(&usage))).await,
             local => {
                 let (tx, _) = tokio::sync::mpsc::unbounded_channel();
                 generation::reply_measured(local, messages, request_token, tx, Some(&usage)).await

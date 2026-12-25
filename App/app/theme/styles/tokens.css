@@ -1,0 +1,16 @@
+/* Общая тема окна, меню, диалогов и строки ввода. */
+:root {
+    --motion-press: 100ms;
+    --motion-quick: 180ms;
+    --motion-surface: 240ms;
+    --motion-drawer: 300ms;
+    --motion-out: cubic-bezier(.2, 0, 0, 1);
+}
+
+.app[data-platform=android] {
+    --motion-press: 90ms;
+    --motion-quick: 150ms;
+    --motion-surface: 190ms;
+    --motion-drawer: 220ms;
+    --motion-out: cubic-bezier(.22, .85, .36, 1);
+}

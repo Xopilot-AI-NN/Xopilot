@@ -51,6 +51,8 @@ pub struct Metrics {
     pub elapsed: Option<Duration>,
     /// Скорость обработки входа (prefill), если провайдер её сообщает.
     pub input_rate: Option<f64>,
+    /// Число входных токенов, взятых из кэша промпта провайдера.
+    pub cached_input: Option<u64>,
 }
 
 /// Суммарный расход одного пользовательского запроса по всем вызовам модели
@@ -58,6 +60,7 @@ pub struct Metrics {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Totals {
     pub input: u64,
+    pub cached_input: u64,
     pub output: u64,
     pub seconds: f64,
     pub calls: u32,
@@ -86,6 +89,10 @@ impl Totals {
                 (output.tokens, output.exact)
             });
         self.input = self.input.saturating_add(input);
+        self.cached_input =
+            self.cached_input.saturating_add(
+                metrics.cached_input.unwrap_or(0),
+            );
         self.output = self.output.saturating_add(output);
         self.seconds += metrics
             .elapsed
@@ -110,6 +117,9 @@ impl Totals {
             return;
         }
         self.input = self.input.saturating_add(other.input);
+        self.cached_input = self
+            .cached_input
+            .saturating_add(other.cached_input);
         self.output =
             self.output.saturating_add(other.output);
         self.calls = self.calls.saturating_add(other.calls);
@@ -131,9 +141,49 @@ impl Totals {
 #[derive(Clone, Default)]
 pub(crate) struct Accumulator(
     Arc<Mutex<(Option<Metrics>, Totals)>>,
+    Arc<Mutex<Option<LiveTokens>>>,
 );
 
+// Each call owns its stream. Late chunks from a parallel specialist cannot
+// overwrite the estimate for a more recently started call.
+#[derive(Clone)]
+pub(crate) struct LiveTokens {
+    input: u64,
+    bytes: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl LiveTokens {
+    pub(crate) fn push(&self, fragment: &str) {
+        self.bytes.fetch_add(
+            fragment.len(),
+            std::sync::atomic::Ordering::Relaxed,
+        );
+    }
+}
+
 impl Accumulator {
+    pub(crate) fn begin(&self, input: u64) -> LiveTokens {
+        let stream = LiveTokens {
+            input,
+            bytes: Default::default(),
+        };
+        *self.1.lock().unwrap_or_else(|e| e.into_inner()) =
+            Some(stream.clone());
+        stream
+    }
+
+    pub(crate) fn live(&self) -> Option<(u64, u64)> {
+        let current = self
+            .1
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let stream = current.as_ref()?;
+        let bytes = stream
+            .bytes
+            .load(std::sync::atomic::Ordering::Relaxed);
+        Some((stream.input, (bytes as u64).div_ceil(4)))
+    }
+
     pub(crate) fn snapshot(
         &self,
     ) -> (Option<Metrics>, Totals) {
@@ -204,6 +254,21 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn live_estimate_counts_fragmented_utf8_and_isolates_model_calls()
+     {
+        let usage = Accumulator::default();
+        let a = usage.begin(100);
+        a.push("Я");
+        a.push("Я");
+        assert_eq!(usage.live(), Some((100, 1)));
+        let b = usage.begin(200);
+        a.push("stale");
+        b.push("hello");
+        assert_eq!(usage.live(), Some((200, 2)));
+        assert_eq!(usage.snapshot().1.calls, 0);
+    }
+
+    #[test]
     fn estimates_text_but_not_binary_payloads() {
         let messages = [
             json!({"content":"test"}),
@@ -220,6 +285,7 @@ mod tests {
     fn resident_count_is_not_charged_as_prompt_tokens() {
         let mut totals = Totals::default();
         totals.accumulate(&Metrics {
+            cached_input: None,
             context: ContextTokens::Resident {
                 used: 165,
                 estimated_input: 130,
@@ -264,6 +330,7 @@ mod tests {
     async fn includes_child_tasks_but_keeps_requests_separate()
      {
         let make = |count| Metrics {
+            cached_input: None,
             context: ContextTokens::Input(count),
             limit: None,
             rate: None,
@@ -305,6 +372,7 @@ mod tests {
                     output: u64,
                     exact: bool| {
             Metrics {
+                cached_input: None,
                 context: if exact {
                     ContextTokens::Input(input)
                 } else {
@@ -344,6 +412,7 @@ mod tests {
     fn totals_keep_exact_only_when_every_contribution_is_exact()
      {
         let make = |exact: bool| Metrics {
+            cached_input: None,
             context: if exact {
                 ContextTokens::Input(7)
             } else {

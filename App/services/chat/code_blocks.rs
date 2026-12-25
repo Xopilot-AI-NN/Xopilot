@@ -282,10 +282,11 @@ pub fn download(name: &str, text: &str) -> Result<PathBuf> {
             "text/plain",
         )? {
             // MediaStore выбирает уникальное имя при совпадении; показываем каталог.
-            return Ok(PathBuf::from("Download/Xopilot"));
+            return Ok(PathBuf::from("Documents/Xopilot"));
         }
         #[cfg(not(target_os = "android"))]
-        if let Some(dir) = dirs::download_dir() {
+        {
+            let dir = super::exports::export_dir()?;
             return export_in(&dir, name, text);
         }
     }

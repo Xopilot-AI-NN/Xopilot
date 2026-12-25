@@ -430,6 +430,9 @@ async fn research(
                 | Event::ModelSummary { .. }
                 | Event::ModelFinished {
                     ..
+                }
+                | Event::AssistantNote {
+                    ..
                 }) => Some(event),
                 _ => None,
             };
@@ -460,7 +463,7 @@ async fn research(
     let drain = tokio::spawn(async move {
         while receiver.recv().await.is_some() {}
     });
-    let instructions = r#"You are a research specialist.
+    let instructions = r#"Task for the research specialist
 Work only on your assigned part. Read and search with available tools.
 Return verified findings, uncertainties and evidence for the main executor.
 Keep the scope to research and describe the outcome of your assigned part."#;
@@ -710,9 +713,30 @@ async fn specialists(
         super::agent_intent::canvas_count_requested(
             &latest,
         );
+    let sources =
+        super::onefast_mcp::settings(&context.store)
+            .ok()
+            .filter(|v| v.auto_mcp)
+            .map(|v| {
+                v.tools
+                    .into_iter()
+                    .filter_map(|(name, t)| {
+                        t.enabled.then_some(name)
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            })
+            .unwrap_or_default();
+    let hint = if sources.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "Для исследований доступны источники OneFast MCP ({sources}). Назначай только подходящие источники без повторных запросов.\n"
+        )
+    };
     // Координатор решает: обойтись одним исполнителем или собрать команду.
     let request = format!(
-        "Ты координатор. Оцени задачу и определи, нужны ли специалисты-исследователи.\n\n\
+        "{hint}Оцени задачу и определи, нужны ли специалисты-исследователи.\n\n\
 Правила:\n\
 - Для простого вопроса, короткого изменения, обычных новостей или задачи на 1–2 поиска верни пустой список специалистов (по умолчанию — 0): основной исполнитель сам вызовет search_web_advanced или нужный инструмент.\n\
 - Максимум {} специалиста (0–{}). Создавай специалистов только для параллельного исследования нескольких независимых тем/источников или большой многошаговой задачи.\n\
@@ -945,7 +969,13 @@ pub(crate) async fn run_reply(
     let _lifetime = context.control.close_on_drop();
     let mut rounds = 0usize;
     if context.settings.enabled
-        && !skip_local_coordinator(&config, &messages)
+        && !messages.last().is_some_and(|m| {
+            m["role"] == "user"
+                && m["content"].as_str().is_some_and(
+                    super::agent_intent::canvas_article,
+                )
+        })
+        && !skip_coordinator(&config, &messages)
     {
         let outcome = specialists(
             config.clone(),
@@ -1006,7 +1036,9 @@ pub(crate) async fn run_reply(
         );
         add_material(&mut messages, note);
     }
-    if context.settings.enabled {
+    let chat_with_tools = !context.settings.enabled
+        && !context.settings.read_only;
+    if context.settings.enabled || chat_with_tools {
         agent::run(
             config, messages, token, updates, context,
         )
@@ -1025,13 +1057,10 @@ pub(crate) async fn run_reply(
     }
 }
 
-fn skip_local_coordinator(
+fn skip_coordinator(
     config: &Configuration,
     messages: &[Value],
 ) -> bool {
-    if !matches!(config, Configuration::Local { .. }) {
-        return false;
-    }
     let Some(last_user) =
         messages.iter().rev().find(|m| m["role"] == "user")
     else {
@@ -1045,6 +1074,28 @@ fn skip_local_coordinator(
         return false;
     }
     let lower = trimmed.to_lowercase();
+    if !matches!(config, Configuration::Local { .. }) {
+        let phrase =
+            lower.trim_end_matches(['!', '.', '?']).trim();
+        return matches!(
+            phrase,
+            "привет"
+                | "здравствуй"
+                | "здравствуйте"
+                | "кто ты"
+                | "спасибо"
+                | "hello"
+                | "hi"
+                | "who are you"
+                | "thanks"
+        ) || (phrase
+            .chars()
+            .any(|c| c.is_ascii_digit())
+            && phrase.chars().all(|c| {
+                c.is_ascii_digit()
+                    || "+-*/=()., %".contains(c)
+            }));
+    }
     const TASK_HINTS: &[&str] = &[
         "файл",
         "проект",
@@ -1100,6 +1151,29 @@ mod tests {
         Depth, MAX_SPECIALISTS, TeamPlan, execution_waves,
         parse_plan, sanitize_plan,
     };
+
+    #[test]
+    fn short_cloud_turns_skip_only_coordination() {
+        let config =
+            super::Configuration::Api(Default::default());
+        for (text, skip) in [
+            ("Привет!", true),
+            ("кто ты", true),
+            ("2+2=", true),
+            ("Проверь проект", false),
+            ("Привет, найди статью", false),
+        ] {
+            assert_eq!(
+                super::skip_coordinator(
+                    &config,
+                    &[
+                        json!({"role":"user","content":text})
+                    ]
+                ),
+                skip
+            );
+        }
+    }
 
     #[test]
     fn memory_import_stays_with_primary_executor() {

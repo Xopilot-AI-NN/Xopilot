@@ -21,6 +21,7 @@ const OLD_ONEFAST_CATALOG: &str = "api_onefast_catalog_v1";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SavedApiModel {
+    pub account: String,
     pub id: String,
     pub url: String,
     pub model: String,
@@ -37,21 +38,90 @@ pub(crate) struct CatalogModel {
     pub manual: bool,
 }
 
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum KeyRotationMode {
+    #[default]
+    Auto,
+    Manual,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ProviderKeySummary {
+    pub id: String,
+    pub label: String,
+    pub preview: String,
+    pub active: bool,
+    pub retry_at: u64,
+}
+
+#[derive(
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize,
+)]
+struct ProviderKey {
+    #[serde(default)]
+    retry_at: u64,
+    id: String,
+    #[serde(default)]
+    label: String,
+    key: String,
+}
+
+pub(crate) fn mask_key(key: &str) -> String {
+    let trimmed = key.trim();
+    if trimmed.is_empty() {
+        return "Без ключа".into();
+    }
+    let tail: String = trimmed
+        .chars()
+        .rev()
+        .take(4)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    if trimmed.chars().count() <= 4 {
+        "••••".into()
+    } else {
+        format!("••••{tail}")
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ProviderSummary {
+    pub account: String,
     pub id: String,
     pub url: String,
     pub has_key: bool,
     pub http_private: bool,
     pub catalog: Option<bool>,
     pub model_count: usize,
+    pub keys: Vec<ProviderKeySummary>,
+    pub key_mode: KeyRotationMode,
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 struct Provider {
+    #[serde(default)]
+    account: String,
     id: String,
     url: String,
     key: String,
+    #[serde(default)]
+    keys: Vec<ProviderKey>,
+    #[serde(default)]
+    active_key_id: Option<String>,
+    #[serde(default)]
+    key_mode: KeyRotationMode,
     http_private: bool,
     catalog: Option<bool>,
     #[serde(default)]
@@ -63,10 +133,94 @@ struct Provider {
 }
 
 impl Provider {
+    fn sync_keys(&mut self) {
+        if self.keys.is_empty() && !self.key.is_empty() {
+            let id = uuid::Uuid::new_v4().to_string();
+            self.keys.push(ProviderKey {
+                retry_at: 0,
+                id: id.clone(),
+                label: "Ключ 1".into(),
+                key: self.key.clone(),
+            });
+            self.active_key_id = Some(id);
+            return;
+        }
+        if !self.keys.is_empty() {
+            let active = self
+                .active_key_id
+                .as_deref()
+                .and_then(|id| {
+                    self.keys.iter().find(|k| k.id == id)
+                })
+                .or_else(|| {
+                    self.keys
+                        .iter()
+                        .find(|k| k.key == self.key)
+                })
+                .or_else(|| self.keys.first());
+            if let Some(active) = active {
+                self.active_key_id =
+                    Some(active.id.clone());
+                self.key = active.key.clone();
+            }
+        }
+    }
+
+    fn key_summaries(&self) -> Vec<ProviderKeySummary> {
+        if self.keys.is_empty() {
+            return if self.key.is_empty() {
+                Vec::new()
+            } else {
+                vec![ProviderKeySummary {
+                    id: "default".into(),
+                    retry_at: 0,
+                    label: "Ключ 1".into(),
+                    preview: mask_key(&self.key),
+                    active: true,
+                }]
+            };
+        }
+        let active_id = self
+            .active_key_id
+            .as_deref()
+            .or_else(|| {
+                self.keys
+                    .iter()
+                    .find(|k| k.key == self.key)
+                    .map(|k| k.id.as_str())
+            })
+            .or_else(|| {
+                self.keys.first().map(|k| k.id.as_str())
+            });
+        self.keys
+            .iter()
+            .map(|entry| ProviderKeySummary {
+                id: entry.id.clone(),
+                retry_at: entry.retry_at,
+                label: if entry.label.trim().is_empty() {
+                    "Ключ".into()
+                } else {
+                    entry.label.clone()
+                },
+                preview: mask_key(&entry.key),
+                active: Some(entry.id.as_str())
+                    == active_id,
+            })
+            .collect()
+    }
+
     fn config(&self, model: &str) -> ApiConfig {
+        let key = self
+            .active_key_id
+            .as_deref()
+            .and_then(|id| {
+                self.keys.iter().find(|k| k.id == id)
+            })
+            .map(|k| k.key.clone())
+            .unwrap_or_else(|| self.key.clone());
         ApiConfig {
             url: self.url.clone(),
-            key: self.key.clone(),
+            key,
             http_private: self.http_private,
             model: model.into(),
         }
@@ -75,7 +229,11 @@ impl Provider {
     fn matches(&self, config: &ApiConfig) -> bool {
         !self.disconnected
             && self.url == config.url
-            && self.key == config.key
+            && (self.key == config.key
+                || self
+                    .keys
+                    .iter()
+                    .any(|k| k.key == config.key))
             && self.http_private == config.http_private
     }
 }
@@ -147,10 +305,29 @@ impl Registry {
             return provider.id.clone();
         }
         let id = uuid::Uuid::new_v4().to_string();
+        let (keys, active_key_id) = if config.key.is_empty()
+        {
+            (Vec::new(), None)
+        } else {
+            let key_id = uuid::Uuid::new_v4().to_string();
+            (
+                vec![ProviderKey {
+                    retry_at: 0,
+                    id: key_id.clone(),
+                    label: "Ключ 1".into(),
+                    key: config.key.clone(),
+                }],
+                Some(key_id),
+            )
+        };
         self.providers.push(Provider {
+            account: String::new(),
             id: id.clone(),
             url: config.url.clone(),
             key: config.key.clone(),
+            keys,
+            active_key_id,
+            key_mode: KeyRotationMode::Auto,
             http_private: config.http_private,
             catalog: None,
             disconnected: false,
@@ -321,6 +498,15 @@ impl Settings {
                 (Registry::migrate(previous), true)
             }
         };
+        for provider in &mut registry.providers {
+            if provider.disconnected {
+                provider.keys.clear();
+                provider.active_key_id = None;
+                provider.key.clear();
+            } else if !provider.keys.is_empty() {
+                provider.sync_keys();
+            }
+        }
         let old_onefast_key =
             db.get_setting(OLD_ONEFAST_KEY)?;
         let old_onefast_catalog =
@@ -388,7 +574,7 @@ impl Settings {
     }
 
     fn persist(
-        self,
+        mut self,
         db: &Database,
         selection: Option<&str>,
     ) -> Result<()> {
@@ -405,6 +591,12 @@ impl Settings {
                 self.old_onefast_catalog.clone(),
             ),
         ];
+        // Keep the legacy field only for providers without a key list.
+        for provider in &mut self.registry.providers {
+            if !provider.keys.is_empty() {
+                provider.key.clear();
+            }
+        }
         let mut updates = vec![(
             SAVED_MODELS_KEY.into(),
             serde_json::to_string(&self.registry)?,
@@ -491,18 +683,31 @@ pub fn save_configuration(
     let config = config.validate_stored()?;
     store.with(|db| {
         let mut settings = Settings::load(db)?;
-        let existing =
-            settings.registry.models.iter().position(
-                |model| {
-                    model.model == config.model
-                        && settings
-                            .registry
-                            .provider(&model.provider)
-                            .is_ok_and(|provider| {
-                                provider.url == config.url
-                            })
-                },
-            );
+        let existing = settings
+            .registry
+            .models
+            .iter()
+            .position(|model| {
+                model.model == config.model
+                    && settings
+                        .registry
+                        .provider(&model.provider)
+                        .is_ok_and(|provider| {
+                            provider.url == config.url
+                                && (provider.key
+                                    == config.key
+                                    || config
+                                        .key
+                                        .is_empty()
+                                        && settings
+                                            .registry
+                                            .current
+                                            .as_deref()
+                                            == Some(
+                                                &model.id,
+                                            ))
+                        })
+            });
         let provider =
             settings.registry.provider_or_insert(&config);
         let id = if let Some(index) = existing {
@@ -622,6 +827,7 @@ pub(crate) fn catalog_models(
                 }
                 Some(CatalogModel {
                     saved: SavedApiModel {
+                        account: provider.account.clone(),
                         id: model.id.clone(),
                         url: provider.url.clone(),
                         model: model.model.clone(),
@@ -654,6 +860,26 @@ pub fn saved_models(
         .into_iter()
         .map(|model| model.saved)
         .collect())
+}
+
+pub(crate) fn saved_configuration(
+    store: &Store,
+    id: &str,
+) -> Result<ApiConfig> {
+    store.with(|db| {
+        let settings = Settings::load(db)?;
+        let registry = &settings.registry;
+        let model =
+            &registry.models[registry.model_index(id)?];
+        ensure!(
+            !model.hidden && !model.unavailable,
+            "Модель Live недоступна"
+        );
+        registry
+            .provider(&model.provider)?
+            .config(&model.model)
+            .validate()
+    })
 }
 
 pub fn select_saved_model(
@@ -714,7 +940,7 @@ pub fn update_saved_model(
         }
         ensure!(!settings.registry.models.iter().any(|other| other.id != id
             && other.model == config.model
-            && settings.registry.provider(&other.provider).is_ok_and(|p| p.url == config.url)),
+            && settings.registry.provider(&other.provider).is_ok_and(|p| !p.disconnected && p.url==config.url)),
             "Модель с таким адресом и идентификатором уже добавлена");
         let provider = settings.registry.provider_or_insert(&config);
         let model = &mut settings.registry.models[index];
@@ -793,15 +1019,19 @@ pub(crate) fn providers(
             .iter()
             .filter(|provider| !provider.disconnected)
             .map(|provider| ProviderSummary {
+                account: provider.account.clone(),
                 id: provider.id.clone(),
                 url: provider.url.clone(),
-                has_key: !provider.key.is_empty(),
+                has_key: !provider.key.is_empty()
+                    || !provider.keys.is_empty(),
                 http_private: provider.http_private,
                 catalog: provider.catalog,
                 model_count: counts
                     .get(provider.id.as_str())
                     .copied()
                     .unwrap_or(0),
+                keys: provider.key_summaries(),
+                key_mode: provider.key_mode,
             })
             .collect();
         if settings.needs_migration() {
@@ -809,6 +1039,317 @@ pub(crate) fn providers(
         }
         Ok(providers)
     })
+}
+
+pub(crate) fn add_provider_key(
+    store: &Store,
+    provider_id: &str,
+    label: String,
+    key: String,
+) -> Result<()> {
+    let key = key.trim().to_owned();
+    let label = label.trim().to_owned();
+    ensure!(!key.is_empty(), "Введите API-ключ");
+    ensure!(
+        key.len() <= 4096
+            && !key.chars().any(char::is_control)
+            && !key.chars().any(char::is_whitespace),
+        "Недопустимый API-ключ"
+    );
+    ensure!(
+        label.chars().count() <= 48
+            && !label.chars().any(char::is_control),
+        "Название ключа должно содержать до 48 символов"
+    );
+    ensure!(
+        !label.contains(&key),
+        "Не используйте ключ в названии"
+    );
+    store.with(|db| {
+        let mut settings = Settings::load(db)?;
+        let provider = settings
+            .registry
+            .providers
+            .iter_mut()
+            .find(|p| {
+                p.id == provider_id && !p.disconnected
+            })
+            .context("Подключение API не найдено")?;
+        provider.sync_keys();
+        ensure!(
+            !provider.keys.iter().any(|k| k.key == key),
+            "Этот ключ уже добавлен к провайдеру"
+        );
+        let label = if label.is_empty() {
+            format!("Ключ {}", provider.keys.len() + 1)
+        } else {
+            label
+        };
+        let id = uuid::Uuid::new_v4().to_string();
+        provider.keys.push(ProviderKey {
+            retry_at: 0,
+            id: id.clone(),
+            label,
+            key: key.clone(),
+        });
+        if provider.active_key_id.is_none() {
+            provider.active_key_id = Some(id);
+            provider.key = key;
+        }
+        provider.revision =
+            provider.revision.saturating_add(1);
+        settings.persist(db, None)
+    })
+}
+
+pub(crate) fn remove_provider_key(
+    store: &Store,
+    provider_id: &str,
+    key_id: &str,
+) -> Result<()> {
+    store.with(|db| {
+        let mut settings = Settings::load(db)?;
+        let provider = settings
+            .registry
+            .providers
+            .iter_mut()
+            .find(|p| p.id == provider_id && !p.disconnected)
+            .context("Подключение API не найдено")?;
+        provider.sync_keys();
+        ensure!(
+            provider.keys.len() > 1,
+            "У провайдера должен оставаться хотя бы один ключ"
+        );
+        let before = provider.keys.len();
+        provider.keys.retain(|k| k.id != key_id);
+        ensure!(
+            provider.keys.len() < before,
+            "Ключ не найден"
+        );
+        if provider.active_key_id.as_deref() == Some(key_id)
+        {
+            if let Some(first) = provider.keys.first() {
+                provider.active_key_id =
+                    Some(first.id.clone());
+                provider.key = first.key.clone();
+            } else {
+                provider.active_key_id = None;
+                provider.key.clear();
+            }
+        }
+        provider.revision =
+            provider.revision.saturating_add(1);
+        settings.persist(db, None)
+    })
+}
+
+pub(crate) fn select_provider_key(
+    store: &Store,
+    provider_id: &str,
+    key_id: &str,
+) -> Result<()> {
+    store.with(|db| {
+        let mut settings = Settings::load(db)?;
+        let provider = settings
+            .registry
+            .providers
+            .iter_mut()
+            .find(|p| {
+                p.id == provider_id && !p.disconnected
+            })
+            .context("Подключение API не найдено")?;
+        provider.sync_keys();
+        let selected = provider
+            .keys
+            .iter()
+            .find(|k| k.id == key_id)
+            .context("Ключ не найден")?
+            .clone();
+        provider.active_key_id = Some(selected.id);
+        provider.key = selected.key;
+        provider.revision =
+            provider.revision.saturating_add(1);
+        settings.persist(db, None)
+    })
+}
+
+pub(crate) fn set_provider_key_mode(
+    store: &Store,
+    provider_id: &str,
+    mode: KeyRotationMode,
+) -> Result<()> {
+    store.with(|db| {
+        let mut settings = Settings::load(db)?;
+        let provider = settings
+            .registry
+            .providers
+            .iter_mut()
+            .find(|p| {
+                p.id == provider_id && !p.disconnected
+            })
+            .context("Подключение API не найдено")?;
+        provider.key_mode = mode;
+        provider.revision =
+            provider.revision.saturating_add(1);
+        settings.persist(db, None)
+    })
+}
+
+fn unix_seconds() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+
+/// One chat completion, bound to one account and one version of its settings.
+/// Never carry the entire key list across an await.
+pub(super) struct Rotation {
+    store: Store,
+    provider: String,
+    revision: u64,
+    tried: Vec<String>,
+    initial: Option<String>,
+}
+
+impl Rotation {
+    pub(super) fn begin(
+        store: Store,
+        config: &ApiConfig,
+    ) -> Result<(Option<Self>, String)> {
+        store.with(|db| {
+            let settings = Settings::load(db)?;
+            let mut matches = settings.registry.providers.iter().filter(|p| p.matches(config));
+            let Some(provider) = matches.next() else {
+                return Ok((None, config.key.clone()));
+            };
+            // Two connections may share the same base URL and credential.
+            if matches.next().is_some() {
+                return Ok((None, config.key.clone()));
+            }
+            if provider.key_mode == KeyRotationMode::Manual || provider.keys.len() < 2 {
+                return Ok((None, provider.key.clone()));
+            }
+            let mut pool = Self {
+                store: store.clone(),
+                provider: provider.id.clone(),
+                revision: provider.revision,
+                tried: Vec::new(),
+                initial: provider.active_key_id.clone(),
+            };
+            let key = pool.next(provider).ok_or_else(|| {
+                let wait = provider.keys.iter().map(|k| k.retry_at).min().unwrap_or_default().saturating_sub(unix_seconds());
+                anyhow::anyhow!("Все ключи этого подключения на паузе. Повторите через {wait} с или проверьте ключи в настройках API.")
+            })?;
+            Ok((Some(pool), key))
+        })
+    }
+
+    fn next(
+        &mut self,
+        provider: &Provider,
+    ) -> Option<String> {
+        let start = provider
+            .keys
+            .iter()
+            .position(|k| k.key == provider.key)?;
+        let now = unix_seconds();
+        let entry = provider.keys[start..]
+            .iter()
+            .chain(&provider.keys[..start])
+            .find(|k| {
+                k.retry_at <= now
+                    && !self.tried.contains(&k.id)
+            })?;
+        self.tried.push(entry.id.clone());
+        Some(entry.key.clone())
+    }
+
+    fn provider_mut<'a>(
+        &self,
+        settings: &'a mut Settings,
+    ) -> Option<&'a mut Provider> {
+        settings.registry.providers.iter_mut().find(|p| {
+            p.id == self.provider
+                && p.revision == self.revision
+                && !p.disconnected
+                && p.key_mode == KeyRotationMode::Auto
+        })
+    }
+
+    pub(super) async fn advance(
+        mut self,
+        pause: u64,
+    ) -> Result<(Self, Option<String>)> {
+        runtime::blocking(move || {
+            let store = self.store.clone();
+            let key = store.with(|db| {
+                let mut settings = Settings::load(db)?;
+                let Some(provider) =
+                    self.provider_mut(&mut settings)
+                else {
+                    return Ok(None);
+                };
+                if pause > 0 {
+                    let Some(entry) = provider
+                        .keys
+                        .iter_mut()
+                        .find(|k| {
+                            Some(&k.id) == self.tried.last()
+                        })
+                    else {
+                        return Ok(None);
+                    };
+                    entry.retry_at = entry.retry_at.max(
+                        unix_seconds()
+                            .saturating_add(pause),
+                    );
+                }
+                let next = self.next(provider);
+                if pause > 0 {
+                    settings.persist(db, None)?;
+                }
+                Ok(next)
+            })?;
+            Ok((self, key))
+        })
+        .await
+    }
+
+    pub(super) async fn accept(self) -> Result<()> {
+        if self.initial.as_ref() == self.tried.last() {
+            return Ok(());
+        }
+        runtime::blocking(move || {
+            self.store.with(|db| {
+                let mut settings = Settings::load(db)?;
+                let Some(provider) =
+                    self.provider_mut(&mut settings)
+                else {
+                    return Ok(());
+                };
+                let Some(entry) =
+                    provider.keys.iter().find(|k| {
+                        Some(&k.id) == self.tried.last()
+                    })
+                else {
+                    return Ok(());
+                };
+                if entry.retry_at > unix_seconds()
+                    || provider.key == entry.key
+                {
+                    return Ok(());
+                }
+                provider.active_key_id =
+                    Some(entry.id.clone());
+                provider.key = entry.key.clone();
+                provider.revision =
+                    provider.revision.saturating_add(1);
+                settings.persist(db, None)
+            })
+        })
+        .await
+    }
 }
 
 pub(super) fn provider_key(
@@ -839,6 +1380,8 @@ pub(crate) fn disconnect_provider(
             })
             .context("Подключение API недоступно")?;
         provider.disconnected = true;
+        provider.keys.clear();
+        provider.active_key_id = None;
         provider.key.clear();
         provider.revision =
             provider.revision.wrapping_add(1);
@@ -862,6 +1405,7 @@ pub(crate) enum ConnectResult {
 pub(crate) async fn connect_provider(
     store: Store,
     existing_id: Option<String>,
+    account: String,
     mut config: ApiConfig,
 ) -> Result<ConnectResult> {
     let manual = config.model.trim().to_owned();
@@ -873,7 +1417,13 @@ pub(crate) async fn connect_provider(
     config.model = "catalog".into();
     config = config.validate()?;
     let read = store.clone();
-    let candidate = config.clone();
+    let account = account.trim().to_owned();
+    ensure!(
+        account.chars().count() <= 48
+            && !account.chars().any(char::is_control),
+        "Название подключения должно содержать до 48 символов"
+    );
+
     let previous = runtime::blocking(move || {
         read.with(|db| {
             let settings = Settings::load(db)?;
@@ -884,17 +1434,7 @@ pub(crate) async fn connect_provider(
                         .provider(&id)?
                         .clone(),
                 ),
-                None => settings
-                    .registry
-                    .providers
-                    .iter()
-                    .find(|provider| {
-                        provider.matches(&candidate)
-                            || (provider.disconnected
-                                && provider.url
-                                    == candidate.url)
-                    })
-                    .cloned(),
+                None => None,
             };
             if settings.needs_migration() {
                 settings.persist(db, None)?;
@@ -909,8 +1449,19 @@ pub(crate) async fn connect_provider(
     {
         config.key = previous.key.clone();
     }
-    probe_and_save(store, previous, config, manual, false)
-        .await
+    ensure!(
+        config.key.is_empty()
+            || !account.contains(&config.key),
+        "Не используйте ключ в названии подключения"
+    );
+    probe_and_save(
+        store,
+        previous,
+        config,
+        manual,
+        Some(account),
+    )
+    .await
 }
 
 async fn probe_and_save(
@@ -918,7 +1469,7 @@ async fn probe_and_save(
     previous: Option<Provider>,
     config: ApiConfig,
     manual: String,
-    refreshing: bool,
+    account: Option<String>,
 ) -> Result<ConnectResult> {
     let config = config.validate()?;
     let url = reqwest::Url::parse(&config.url)?;
@@ -926,6 +1477,7 @@ async fn probe_and_save(
     if matches!(
         host,
         "api.onefast.ai"
+            | "api.groq.com"
             | "openrouter.ai"
             | "generativelanguage.googleapis.com"
     ) {
@@ -952,6 +1504,7 @@ async fn probe_and_save(
         "Недопустимый API-ключ"
     );
 
+    let refreshing = account.is_none();
     let use_known_manual = !manual.is_empty()
         && previous.as_ref().is_some_and(|provider| {
             provider.catalog == Some(false)
@@ -988,6 +1541,16 @@ async fn probe_and_save(
     runtime::blocking(move || store.with(|db| {
         let mut settings = Settings::load(db)?;
         let registry = &mut settings.registry;
+        let mut label=account.unwrap_or_else(||previous.as_ref().map(|p|p.account.clone()).unwrap_or_default());
+        let others=registry.providers.iter().filter(|p|!p.disconnected && p.url==config.url && previous.as_ref().is_none_or(|old|old.id!=p.id)).collect::<Vec<_>>();
+        ensure!(!others.iter().any(|p|p.matches(&config)),"Этот ключ уже подключён. Выберите подключение в списке");
+        let used=|name:&str|others.iter().any(|p|p.account.eq_ignore_ascii_case(name));
+        if !refreshing && label.is_empty() && used("") {
+            let mut number=2;
+            while used(&format!("№ {number}")){number+=1;}
+            label=format!("№ {number}");
+        }
+        ensure!(refreshing || !used(&label),"Выберите другое название подключения");
         let id = if let Some(previous) = &previous {
             ensure!(registry.providers.iter().find(|provider| provider.id == previous.id) == Some(previous),
                 "Подключение API изменилось. Обновите каталог");
@@ -1000,10 +1563,29 @@ async fn probe_and_save(
         let provider = registry.providers.iter_mut().find(|provider| provider.id == id)
             .context("Подключение API недоступно")?;
         if provider.url != config.url {
+            provider.keys.clear();
+            provider.active_key_id = None;
             registry.models.retain(|model| model.provider != id);
         }
+        provider.account=label;
         provider.url = config.url;
-        provider.key = config.key;
+        if provider.key != config.key {
+            provider.key = config.key;
+            if let Some(active_id) =
+                provider.active_key_id.as_deref()
+                && let Some(entry) = provider
+                    .keys
+                    .iter_mut()
+                    .find(|k| k.id == active_id)
+            {
+                entry.key = provider.key.clone();
+                entry.retry_at = 0;
+            } else {
+                provider.sync_keys();
+            }
+        } else {
+            provider.sync_keys();
+        }
         provider.http_private = config.http_private;
         provider.catalog = Some(has_catalog);
         provider.disconnected = false;
@@ -1046,7 +1628,7 @@ pub(crate) async fn refresh_provider(
         Some(previous),
         config,
         String::new(),
-        true,
+        None,
     )
     .await
 }

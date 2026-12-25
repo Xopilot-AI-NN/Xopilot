@@ -25,7 +25,7 @@ function findBinary(root, name) {
 
 // Версия совпадает с Cargo.lock. URL и проверяемый checksum берутся из одного официального релиза.
 async function main() {
-    const version = '0.7.10';
+    const version = '0.7.11';
     const windows = process.platform === 'win32';
     if (process.arch !== 'x64' || (!windows && process.platform !== 'linux')) throw Error('Этот установщик CI предназначен для x64 Linux/Windows');
     const stem = `dx-x86_64-${windows ? 'pc-windows-msvc' : 'unknown-linux-gnu'}`;

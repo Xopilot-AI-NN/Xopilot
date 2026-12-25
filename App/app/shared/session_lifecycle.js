@@ -29,14 +29,24 @@ if (document.querySelector('.app')?.dataset.platform === 'android') {
         () => dioxus.send({kind: 'close_drawer'}),
     );
 }
-// Снимок прокрутки применяется после первого пакета DOM с загруженной перепиской.
+// Снимок прокрутки применяется один раз после первого пакета DOM с загруженной перепиской.
+let restoreObserver = null;
 const restore = () => {
+    if (typeof window.xopilotChatScroll !== 'number') return;
     const messages = document.querySelector('.messages');
-    if (messages && typeof window.xopilotChatScroll === 'number') {
+    if (messages) {
         messages.scrollTop = window.xopilotChatScroll;
         delete window.xopilotChatScroll;
+        restoreObserver?.disconnect();
+        restoreObserver = null;
     }
 };
-new MutationObserver(restore).observe(document.getElementById('main') || document.body, {childList: true, subtree: true});
-restore();
+window.xopilotRestoreChatScroll = () => {
+    restore();
+    if (typeof window.xopilotChatScroll === 'number' && !restoreObserver) {
+        restoreObserver = new MutationObserver(restore);
+        restoreObserver.observe(document.getElementById('main') || document.body, {childList: true, subtree: true});
+    }
+};
+window.xopilotRestoreChatScroll();
 await new Promise(() => {});

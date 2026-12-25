@@ -20,7 +20,11 @@ pub enum Effort {
     Low,
     Medium,
     High,
+    Xhigh,
+    #[serde(alias = "max")]
     Maximum,
+    Ultra,
+    Persistent,
     Auto,
 }
 
@@ -32,7 +36,10 @@ impl Effort {
             Self::Low => "Низкое",
             Self::Medium => "Среднее",
             Self::High => "Высокое",
+            Self::Xhigh => "Сверхвысокое",
             Self::Maximum => "Максимальное",
+            Self::Ultra => "Ультра",
+            Self::Persistent => "Постоянное",
             Self::Auto => "Авто",
         }
     }
@@ -44,7 +51,10 @@ impl Effort {
             Self::Low => "Низ",
             Self::Medium => "Сред",
             Self::High => "Выс",
+            Self::Xhigh => "XHigh",
             Self::Maximum => "Макс",
+            Self::Ultra => "Ultra",
+            Self::Persistent => "Persist",
             Self::Auto => "Авто",
         }
     }
@@ -56,7 +66,10 @@ impl Effort {
             Self::Low => "low",
             Self::Medium => "medium",
             Self::High => "high",
-            Self::Maximum => "xhigh",
+            Self::Xhigh => "xhigh",
+            Self::Maximum => "max",
+            Self::Ultra => "ultra",
+            Self::Persistent => "persistent",
             Self::Auto => "auto",
         }
     }
@@ -66,16 +79,19 @@ impl Effort {
 pub enum Control {
     GeminiBudget,
     GeminiBudgetRequired,
-    GeminiLevel,
     GeminiLowHigh,
+    GeminiLevel,
     OpenAi,
     OpenAiGpt5,
+    OpenAiAstra63,
+    Claude,
 }
 
 impl Control {
     pub fn levels(self) -> &'static [Effort] {
         use Effort::{
-            Auto, High, Low, Medium, Minimal, Off,
+            Auto, High, Low, Maximum, Medium, Off,
+            Persistent, Ultra, Xhigh,
         };
         match self {
             Self::GeminiBudget => {
@@ -86,11 +102,17 @@ impl Control {
             }
             Self::GeminiLowHigh => &[Low, High],
             Self::GeminiLevel => {
-                &[Minimal, Low, Medium, High]
+                &[Low, Medium, High, Xhigh]
             }
             Self::OpenAi => &[Low, Medium, High],
             Self::OpenAiGpt5 => {
-                &[Minimal, Low, Medium, High]
+                &[Low, Medium, High, Xhigh, Ultra]
+            }
+            Self::OpenAiAstra63 => &[
+                Low, Medium, High, Xhigh, Ultra, Persistent,
+            ],
+            Self::Claude => {
+                &[Low, Medium, High, Xhigh, Maximum]
             }
         }
     }
@@ -165,6 +187,9 @@ impl Control {
             ) {
                 return Some(Self::OpenAi);
             }
+            if base == "gpt-6.3-astra" {
+                return Some(Self::OpenAiAstra63);
+            }
             if matches!(
                 base,
                 "gpt-5"
@@ -179,10 +204,17 @@ impl Control {
                     | "gpt-6-astra"
                     | "gpt-6.1-sol"
                     | "gpt-6.2-sol"
-                    | "gpt-6.3-astra"
             ) {
                 return Some(Self::OpenAiGpt5);
             }
+        }
+        let lower = model.to_ascii_lowercase();
+        let claude_name = lower
+            .rsplit('/')
+            .next()
+            .unwrap_or(lower.as_str());
+        if claude_name.starts_with("claude-") {
+            return Some(Self::Claude);
         }
         None
     }
@@ -204,7 +236,10 @@ impl Control {
                     Effort::Low => 1024,
                     Effort::Medium => 8192,
                     Effort::High => 24576,
+                    Effort::Xhigh => 28672,
                     Effort::Maximum => 32768,
+                    Effort::Ultra => 49152,
+                    Effort::Persistent => 65536,
                     Effort::Auto => -1,
                 };
                 body["extra_body"]["google"]["thinking_config"]
@@ -215,7 +250,10 @@ impl Control {
                     ["thinking_level"] =
                     json!(effort.wire_level());
             }
-            Self::OpenAi | Self::OpenAiGpt5 => {
+            Self::OpenAi
+            | Self::OpenAiGpt5
+            | Self::OpenAiAstra63
+            | Self::Claude => {
                 body["reasoning_effort"] =
                     json!(effort.wire_level())
             }

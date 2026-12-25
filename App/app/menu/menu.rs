@@ -13,12 +13,6 @@ use dioxus::prelude::*;
 
 const TOP: &[(&str, &str, &str, Screen)] = &[
     (
-        "workspaces",
-        "Рабочие пространства",
-        "navigate",
-        Screen::Workspaces,
-    ),
-    (
         "chat_bubble_outline",
         "Чаты",
         "navigate",
@@ -237,12 +231,26 @@ pub fn build_menu_overlay() -> Element {
         dioxus::mobile::use_window().webview.handle()
     };
     let profile = use_profile_summary(state);
+    let mut projects = use_signal(|| false);
+    let mut pins = use_signal(Pins::new);
+    let toggle = use_callback(move |key: String| {
+        toggle_pin(state, pins, key)
+    });
     let mut selected = use_signal(|| None::<i64>);
     let open = use_memo(move || state.read().sidebar)();
     let changing_chat =
         use_memo(move || state.read().changing_chat)();
     use_effect(use_reactive((&open,), move |(open,)| {
         if open {
+            spawn(async move {
+                let result = async {
+                    let store = state::store(state)?;
+                    let saved = services::runtime::blocking(move || store.with(|db| services::db::read_json::<Pins>(db,PIN_KEY))).await?;
+                    pins.set(saved);
+                    Ok(())
+                }.await;
+                state::report(state, result);
+            });
             #[cfg(target_os = "android")]
             {
                 spawn(async move {
@@ -314,6 +322,14 @@ pub fn build_menu_overlay() -> Element {
                         state.write().sidebar = false;
                     }
                 },
+                div { class:"drawer-tabs",
+                    for (tab,label) in [(false,"Чаты"),(true,"Рабочие пространства")] {
+                        button { "aria-pressed":projects()==tab, onclick: move |_| {selected.set(None);projects.set(tab);}, {tr(label)} }
+                    }
+                }
+                if projects() && open {
+                    DrawerProjects { pins, toggle }
+                } else {
                 nav {
                     class: "drawer-navigation",
                     button {
@@ -336,8 +352,7 @@ pub fn build_menu_overlay() -> Element {
                         }
                     }
                     for (icon, label, screen) in [
-                        ("chat_bubble_outline", "Чаты", Screen::Chats),
-                        ("workspaces", "Рабочие пространства", Screen::Workspaces),
+                        ("chat_bubble_outline", "Все чаты", Screen::Chats),
                         ("library_books_outlined", "Материалы", Screen::Materials),
                         ("lock_outlined", "Защищённые чаты", Screen::Private),
                     ]
@@ -357,7 +372,8 @@ pub fn build_menu_overlay() -> Element {
                         }
                     }
                 }
-                DrawerHistory { selected }
+                DrawerHistory { selected, pins }
+                }
                 div {
                     class: "drawer-bottom drawer-account-row",
                     button {
@@ -394,7 +410,7 @@ pub fn build_menu_overlay() -> Element {
                 }
             }
             if open && let Some(id) = selected() {
-                ChatActions { key: "{id}", id, selected }
+                ChatActions { key: "{id}", id, selected, pins, toggle }
             }
         }
     }
@@ -402,6 +418,8 @@ pub fn build_menu_overlay() -> Element {
 
 #[component]
 fn ChatActions(
+    toggle: Callback<String>,
+    pins: Signal<Pins>,
     id: i64,
     mut selected: Signal<Option<i64>>,
 ) -> Element {
@@ -450,6 +468,10 @@ fn ChatActions(
                     icons::build_icon { name: "chat_bubble_outline" }
                     {tr("Открыть")}
                 }
+                button { class:"popup-item",
+                    onclick: move |_| { selected.set(None); toggle.call(format!("chat:{id}")); },
+                    if pins.read().contains(&format!("chat:{id}")) { "★ " {tr("Открепить")} } else { "☆ " {tr("Закрепить")} }
+                }
                 button {
                     class: "popup-item",
                     onclick: move |_| {
@@ -475,6 +497,7 @@ fn ChatActions(
 
 #[component]
 fn DrawerHistory(
+    pins: Signal<Pins>,
     mut selected: Signal<Option<i64>>,
 ) -> Element {
     let mut state = use_context::<Signal<AppState>>();
@@ -484,10 +507,15 @@ fn DrawerHistory(
     let rows = use_memo(move || {
         let app = state.read();
         let needle = query.read().to_lowercase();
-        app.chats
+        let mut rows = app
+            .chats
             .iter()
             .filter(|chat| {
-                chat.title.to_lowercase().contains(&needle)
+                needle.is_empty()
+                    || chat
+                        .title
+                        .to_lowercase()
+                        .contains(&needle)
             })
             .map(|chat| {
                 (
@@ -497,7 +525,15 @@ fn DrawerHistory(
                     app.unread_chats.contains(&chat.id),
                 )
             })
-            .collect::<Vec<_>>()
+            .collect::<Vec<_>>();
+        let pinned = pins.read();
+        if !pinned.is_empty() {
+            rows.sort_by_cached_key(|(chat, ..)| {
+                !pinned
+                    .contains(&format!("chat:{}", chat.id))
+            });
+        }
+        rows
     });
     let changing_chat =
         use_memo(move || state.read().changing_chat)();
@@ -571,7 +607,7 @@ fn DrawerHistory(
                         },
                         icons::build_icon { name: "chat_bubble_outline" }
                         span { class: "recent-chat-copy",
-                            strong { {crate::app::i18n::chat_title(&chat.title)} }
+                            strong { if pins.read().contains(&format!("chat:{}",chat.id)) { "★ " } {crate::app::i18n::chat_title(&chat.title)} }
                             small { {crate::app::i18n::message_count(chat.count)} }
                         }
                         span { class: "recent-chat-tail",
@@ -596,6 +632,108 @@ fn DrawerHistory(
                                     if !changing_chat { selected.set(Some(chat.id)); }
                                 },
                                 icons::build_icon { name: "more_horiz" }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+type Pins = std::collections::BTreeSet<String>;
+const PIN_KEY: &str = "drawer_pins_v1";
+
+fn toggle_pin(
+    state: Signal<AppState>,
+    mut pins: Signal<Pins>,
+    key: String,
+) {
+    spawn(async move {
+        let result = async {
+            let store = state::store(state)?;
+            let saved =
+                services::runtime::blocking(move || {
+                    store.with(|db| {
+                        let mut saved: Pins =
+                            services::db::read_json(
+                                db, PIN_KEY,
+                            )?;
+                        if !saved.remove(&key) {
+                            saved.insert(key);
+                        }
+                        services::db::write_json(
+                            db, PIN_KEY, &saved,
+                        )?;
+                        Ok(saved)
+                    })
+                })
+                .await?;
+            pins.set(saved);
+            Ok(())
+        }
+        .await;
+        state::report(state, result);
+    });
+}
+
+#[component]
+fn DrawerProjects(
+    pins: Signal<Pins>,
+    toggle: Callback<String>,
+) -> Element {
+    let mut state = use_context::<Signal<AppState>>();
+    let mut query = use_signal(String::new);
+    let mut items = use_signal(Vec::new);
+    use_future(move || async move {
+        let result = async {
+            let store = state::store(state)?;
+            let data =
+                services::runtime::blocking(move || {
+                    services::workspaces::list_workspaces(
+                        &store,
+                    )
+                })
+                .await?;
+            items.set(data.items);
+            Ok(())
+        }
+        .await;
+        state::report(state, result);
+    });
+    let mut rows = items();
+    let pinned = pins.read();
+    rows.sort_by_key(|item| {
+        !pinned.contains(&format!("project:{}", item.id))
+    });
+    let needle = query.read().to_lowercase();
+    let mut open = move |id: String| {
+        if state.peek().unsaved
+            || state.peek().workspace_locked()
+        {
+            return;
+        }
+        state::navigate(state, Screen::Workspaces);
+        if state.peek().screen == Screen::Workspaces {
+            state.write().project_target = Some(id);
+        }
+    };
+    rsx! {
+        div { class:"drawer-history",
+            button { class:"button primary", onclick:move |_| open(String::new()), icons::build_icon {name:"add"} {tr("Новое пространство")} }
+            button { class:"drawer-item", onclick:move |_| state::navigate(state,Screen::Workspaces), icons::build_icon {name:"workspaces"} {tr("Все проекты")} }
+            label { class:"outlined-search", icons::build_icon {name:"search"}
+                input { placeholder:tr("Поиск пространств"), value:"{query}", oninput:move |e|query.set(e.value()) }
+            }
+            div {class:"recent-chats",
+                for project in rows.into_iter().filter(|p| p.name.to_lowercase().contains(&needle)) {
+                    {
+                        let key=format!("project:{}",project.id);
+                        let active=pinned.contains(&key);
+                        rsx! {
+                            div { class:"drawer-project", key:"{key}",
+                                button { class:"drawer-item", onclick:move |_|open(project.id.clone()), icons::build_icon {name:"folder_open"} "{project.name}" }
+                                button {class:"plain-icon", "aria-pressed":active, title:if active {tr("Открепить")} else {tr("Закрепить")}, onclick:move |_|toggle.call(key.clone()), if active {"★"} else {"☆"} }
                             }
                         }
                     }

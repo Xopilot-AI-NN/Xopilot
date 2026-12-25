@@ -1,0 +1,24 @@
+.app[data-theme=ocean] {
+    --bg: #173e53;
+    --surface: #102b3d;
+    --raised: #173e53;
+    --white: #173e53;
+    --outline: #255368;
+    --line: #255368;
+    --edge: #255368;
+    --text: #e5f7ff;
+    --body: #e5f7ff;
+    --muted: #a0c5d8;
+    --accent: #75d5ff;
+    --selection: #255368;
+    --rail: #173e53e6;
+    --drawer: #173e53;
+    color-scheme: dark;
+}
+
+.app[data-theme=ocean] {
+    --create-from: #1e4f69; --create-to: #184258; --create-ink: #e5f7ff; --create-edge: #35708f;
+    --navigate-from: #1c475e; --navigate-to: #163b4f; --navigate-ink: #e5f7ff; --navigate-edge: #2f6480;
+    --ai-from: #22546f; --ai-to: #1b465d; --ai-ink: #8ce0ff; --ai-edge: #3c7b9b;
+    --danger-from: #59353c; --danger-to: #4a2b31; --danger-ink: #ffd9df; --danger-edge: #834e57;
+}

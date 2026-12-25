@@ -80,6 +80,22 @@ pub fn build_workspaces_dialog() -> Element {
             value.unsaved = false;
         }
     });
+    use_effect(move || {
+        let target = state.read().project_target.clone();
+        if let Some(id) = target {
+            state.write().project_target = None;
+            if id.is_empty() {
+                edit_field.set(ProjectField::Name);
+                draft.set(Some(Workspace::default()));
+            } else {
+                draft.set(None);
+                selected.set(Some(id));
+            }
+            confirming.set(false);
+            files_open.set(false);
+            section_query.set(String::new());
+        }
+    });
     let mut load = use_resource(move || async move {
         let result = async {
             let store =
@@ -202,6 +218,9 @@ pub fn build_workspaces_dialog() -> Element {
                         {tr("Название")}
                         input {
                             disabled: operation_locked,
+                            placeholder: "Например, Сценарии для видео",
+                            maxlength: "120",
+                            required: true,
                             value: "{item.name}",
                             onmounted: move |event| async move {
                                 if *edit_field.peek() == ProjectField::Name {
@@ -224,6 +243,7 @@ pub fn build_workspaces_dialog() -> Element {
                         "Инструкции для модели"
                         textarea {
                             disabled: operation_locked,
+                            placeholder: "Опишите цель проекта, стиль ответов и важные правила…",
                             value: "{item.instructions}",
                             onmounted: move |event| async move {
                                 if *edit_field.peek() == ProjectField::Instructions {
@@ -243,7 +263,7 @@ pub fn build_workspaces_dialog() -> Element {
                     if item.id.is_empty() || *edit_field.read() == ProjectField::Folder {
                     label {
                         class: "field",
-                        "Путь к папке на этом устройстве"
+                        "Локальная папка · необязательно"
                         input {
                             disabled: operation_locked,
                             value: "{item.folder}",
@@ -264,14 +284,15 @@ pub fn build_workspaces_dialog() -> Element {
                     }
                     p {
                         class: "notice",
-                        "Папка необязательна. На Android доступны каталоги приложения; произвольный путь к общей памяти может быть недоступен."
+                        if cfg!(target_os="android") { "На Android доступны каталоги приложения." }
+                        else { "Оставьте поле пустым для работы только с чатами. Подключайте только папку проекта." }
                     }
                     }
                     div {
                         class: "row",
                         button {
                             class: "button primary",
-                            disabled: operation_locked,
+                            disabled: operation_locked || item.name.trim().is_empty() || workspaces.is_none(),
                             onclick: move |_| {
                                 let Some(mut item) = draft.peek().clone() else { return; };
                                 let Some(write) = state::WorkspaceWrite::begin(state) else { return; };
@@ -293,7 +314,7 @@ pub fn build_workspaces_dialog() -> Element {
                                     state::report(state, result);
                                 });
                             },
-                            "Сохранить проект"
+                            if item.id.is_empty() { "Создать пространство" } else { "Сохранить изменения" }
                         }
                         button {
                             class: "button",
@@ -428,6 +449,10 @@ pub fn build_workspaces_dialog() -> Element {
                             for (target, label, _) in visible_sections.iter().copied() {
                                 button { class: "button", "aria-pressed": section == target,
                                     onclick: { let id = workspace.id.clone(); move |_| { sections.write().insert(id.clone(), target); } },
+                                    icons::build_icon { name: match target {
+                                        Section::Overview=>"workspaces",Section::Files=>"folder_open",Section::Instructions=>"edit_note",
+                                        Section::Chats=>"chat_bubble_outline",Section::Tools=>"settings",Section::Editor=>"code",Section::Runtime=>"terminal"
+                                    } }
                                     "{label}"
                                 }
                             }

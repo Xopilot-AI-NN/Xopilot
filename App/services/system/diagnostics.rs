@@ -72,11 +72,7 @@ pub(crate) fn save_and_compose(
     }
     #[cfg(not(target_os = "android"))]
     {
-        let root = dirs::document_dir()
-            .or_else(|| {
-                dirs::home_dir()
-                    .map(|home| home.join("Documents"))
-            })
+        let root = super::exports::export_dir()
             .context("Не найдена папка «Документы»")?;
         let path = root.join(ARCHIVE_NAME);
         write_atomic(&path, &bytes)?;

@@ -3,7 +3,7 @@ use super::events::{Approval, ContextData, Event};
 #[cfg(target_os = "linux")]
 use super::managed_tools;
 use super::permissions::{self, PermissionDecision};
-use super::tools::{Call, available_tools, tool_scope};
+use super::tools::{Call, tool_scope};
 use crate::services::{
     canvases, pc_session, platform_capabilities, profile,
     project_inspection as project, project_tools, runtime,
@@ -94,12 +94,95 @@ fn visible_canvas(
 }
 
 // NUL cannot occur in a project path. Keep file and Canvas reads separate.
-fn canvas_key(id: &str) -> String {
+pub(super) fn canvas_key(id: &str) -> String {
     format!("\0canvas:{id}")
 }
 
 fn canvas_fingerprint(doc: &canvases::Document) -> String {
     project_tools::fingerprint(&doc.content)
+}
+
+const CHAT_SANDBOX_LIMIT_BYTES: u64 = 128 * 1024 * 1024;
+
+fn sandbox_root(chat: i64) -> Result<std::path::PathBuf> {
+    let dir = crate::services::paths::app_data_dir()?
+        .join("chat_sandbox")
+        .join(chat.to_string());
+    std::fs::create_dir_all(&dir)?;
+    Ok(dir)
+}
+
+fn sandbox_safe_path(
+    root: &std::path::Path,
+    rel: &str,
+) -> Result<std::path::PathBuf> {
+    let trimmed = rel.trim();
+    ensure!(
+        !trimmed.is_empty()
+            && !trimmed.contains('\0')
+            && !trimmed.starts_with('/')
+            && !trimmed.starts_with('\\'),
+        "Ожидается относительный путь внутри песочницы чата"
+    );
+    let candidate = std::path::Path::new(trimmed);
+    for component in candidate.components() {
+        ensure!(
+            matches!(
+                component,
+                std::path::Component::Normal(_)
+                    | std::path::Component::CurDir
+            ),
+            "Выход за пределы песочницы чата запрещён"
+        );
+    }
+    Ok(root.join(candidate))
+}
+
+fn sandbox_dir_size(root: &std::path::Path) -> u64 {
+    let mut total = 0u64;
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let Ok(meta) = entry.metadata() else {
+                continue;
+            };
+            if meta.is_dir() {
+                stack.push(entry.path());
+            } else if meta.is_file() {
+                total = total.saturating_add(meta.len());
+            }
+        }
+    }
+    total
+}
+
+fn sandbox_list_files(
+    root: &std::path::Path,
+) -> Vec<String> {
+    let mut files = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if let Ok(rel) = path.strip_prefix(root)
+            {
+                files.push(
+                    rel.to_string_lossy()
+                        .replace('\\', "/"),
+                );
+            }
+        }
+    }
+    files.sort();
+    files
 }
 
 /// Проверяет область доступа, единую политику разрешений и выполняет объявленный инструмент.
@@ -115,7 +198,7 @@ pub(super) async fn execute(
     );
     let scope = tool_scope(&call.tool).with_context(|| {
         format!(
-            "Неизвестный инструмент {}. Используйте discover_tools",
+            "Неизвестный инструмент {}. Используйте tool (или discover_tools)",
             call.tool
         )
     })?;
@@ -211,11 +294,17 @@ pub(super) async fn execute(
             )
             .await
         }
-        "discover_tools" => Ok(json!(available_tools(
-            &context.workspace,
-            &context.settings,
-            computer_granted(context),
-        ))),
+        "tool" | "discover_tools" => {
+            Ok(super::tools::filtered_tools_structured(
+                &context.workspace,
+                &context.settings,
+                computer_granted(context),
+                arguments
+                    .get("query")
+                    .and_then(Value::as_str),
+                !crate::services::onefast_mcp::prompt(&context.store)?.is_empty(),
+            ))
+        }
         #[cfg(target_os = "android")]
         "phone_control" => {
             ensure!(
@@ -338,12 +427,14 @@ pub(super) async fn execute(
                 .await?
             ))
         }
+        "onefast_mcp" => crate::services::onefast_mcp::call(&context.store,string(arguments,"name")?,arguments["arguments"].clone(),token).await,
         "search_web" => Ok(json!(
-            web::search(string(arguments, "query")?, token)
+            crate::services::onefast_mcp::search(&context.store,string(arguments, "query")?, token)
                 .await?
         )),
         "search_web_advanced" => Ok(json!(
             web::search_advanced(
+                &context.store,
                 string(arguments, "query")?,
                 arguments["site"].as_str(),
                 arguments["period"].as_str(),
@@ -419,6 +510,7 @@ pub(super) async fn execute(
             canvases::list_documents(&context.store)?
                 .into_iter()
                 .filter(|d| visible_canvas(context, d))
+                .map(|d| json!({"id":d.id,"title":d.title,"kind":d.kind}))
                 .collect::<Vec<_>>()
         )),
         "read_canvas" | "update_canvas" => {
@@ -464,16 +556,19 @@ pub(super) async fn execute(
                 .unwrap_or_else(|| {
                     content
                         .lines()
-                        .next()
+                        .map(str::trim)
+                        .find(|line| !line.is_empty())
                         .unwrap_or("Новый Canvas")
                         .chars()
                         .take(50)
                         .collect()
                 });
-            let kind = arguments["kind"]
-                .as_str()
-                .unwrap_or("text")
-                .to_owned();
+            let kind = match arguments["kind"].as_str().unwrap_or("text").trim().to_ascii_lowercase().as_str() {
+                "text" | "markdown" | "md" | "document" => "text",
+                "code" => "code",
+                "web" | "html" => "web",
+                _ => anyhow::bail!("create_canvas: kind = text, code или web"),
+            }.to_owned();
             let document = canvases::save_document(
                 &context.store,
                 canvases::Document {
@@ -496,19 +591,46 @@ pub(super) async fn execute(
             Ok(json!(document))
         }
         "search_memory" => {
-            let query =
-                string(arguments, "query")?.to_lowercase();
-            let text = profile::instructions_for_workspace(
+            let query = arguments
+                .get("query")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let matches = user_memory::search_items(
                 &context.store,
                 &context.workspace.id,
+                query,
             )?;
-            Ok(json!(
-                text.lines()
-                    .filter(|line| line
-                        .to_lowercase()
-                        .contains(&query))
-                    .collect::<Vec<_>>()
-            ))
+            Ok(json!(matches))
+        }
+        "delete_memory" => {
+            let id = string(arguments, "id")?;
+            let id = id.trim();
+            ensure!(!id.is_empty(), "Укажите id записи памяти");
+            let current = user_memory::read(&context.store)?;
+            let existing = current["items"]
+                .as_array()
+                .and_then(|items| {
+                    items.iter().find(|item| item["id"] == id)
+                })
+                .context("Запись памяти с таким id не найдена")?;
+            let original = arguments
+                .get("original")
+                .and_then(|v| v.as_str())
+                .map(ToOwned::to_owned)
+                .unwrap_or_else(|| {
+                    existing["text"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_owned()
+                });
+            user_memory::remove(
+                &context.store,
+                id,
+                &original,
+            )?;
+            Ok(
+                json!({"deleted": true, "id": id, "text": original}),
+            )
         }
         "save_memory_batch" => {
             let raw_items =
@@ -553,6 +675,11 @@ pub(super) async fn execute(
             )
         }
         "save_memory" => {
+            let id = arguments
+                .get("id")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .unwrap_or("");
             let input = string(arguments, "text")?;
             let requested_category = arguments
                 .get("category")
@@ -568,8 +695,6 @@ pub(super) async fn execute(
                     "fact",
                     input.trim().to_owned(),
                 ));
-            let category = requested_category
-                .unwrap_or(inferred_category);
             let lower = text.to_lowercase();
             ensure!(
                 ![
@@ -589,17 +714,53 @@ pub(super) async fn execute(
                 text.chars().count() <= 1000,
                 "Факт слишком длинный"
             );
-            user_memory::save(
-                &context.store,
-                "",
-                "",
-                &text,
-                category,
-                false,
-            )?;
-            Ok(
-                json!({"saved": true, "category": category, "text": text}),
-            )
+            if id.is_empty() {
+                let category = requested_category
+                    .unwrap_or(inferred_category);
+                user_memory::save(
+                    &context.store,
+                    "",
+                    "",
+                    &text,
+                    category,
+                    false,
+                )?;
+                Ok(
+                    json!({"saved": true, "updated": false, "category": category, "text": text}),
+                )
+            } else {
+                let current = user_memory::read(&context.store)?;
+                let existing = current["items"]
+                    .as_array()
+                    .and_then(|items| {
+                        items.iter().find(|item| item["id"] == id)
+                    })
+                    .context("Запись памяти с таким id не найдена")?;
+                let original = arguments
+                    .get("original")
+                    .and_then(|v| v.as_str())
+                    .map(ToOwned::to_owned)
+                    .unwrap_or_else(|| {
+                        existing["text"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .to_owned()
+                    });
+                let category = requested_category
+                    .or_else(|| existing["category"].as_str())
+                    .unwrap_or(inferred_category);
+                user_memory::save(
+                    &context.store,
+                    id,
+                    &original,
+                    &text,
+                    category,
+                    false,
+                )?;
+                Ok(
+                    json!({"saved": true, "updated": true, "id": id, "category": category, "text": text}),
+                )
+            }
         }
         "rename_chat" => {
             let raw = string(arguments, "title")?;
@@ -623,40 +784,35 @@ pub(super) async fn execute(
             ))
         }),
         "search_chats" => {
-            let query =
-                string(arguments, "query")?.to_lowercase();
-            let include_other = arguments
-                .get("include_other_chats")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false);
-            if include_other {
-                context.store.with(|db| {
-                    let mut hits = Vec::new();
-                    for (id, title, _) in
-                        db.list_chats()?.into_iter().take(200)
-                    {
-                        for message in db.get_messages(id)? {
-                            if message.content.to_lowercase().contains(&query) {
-                                hits.push(json!({"chat_id": id, "title": title, "excerpt": message.content.chars().take(400).collect::<String>()}));
-                                if hits.len() >= 20 { return Ok(json!(hits)); }
-                            }
-                        }
+            let query=string(arguments,"query")?.trim().to_lowercase();
+            ensure!(query.chars().count()<=120,"Сократите запрос до 120 символов");
+            let other=arguments["include_other_chats"].as_bool()==Some(true);
+            let target=arguments.get("chat_id").map(|id|id.as_i64().filter(|v|*v>0).context("Неверный номер чата")).transpose()?;
+            ensure!(other||target.is_none_or(|id|id==context.chat),"Для другого чата нужно подтверждение");
+            ensure!(!query.is_empty()||target.is_some(),"Укажите запрос или конкретный чат");
+            let chat=if other {target} else {Some(context.chat)};
+            let store=context.store.clone();
+            let token=token.clone();
+            runtime::blocking(move||store.with(|db|{
+                let mut hits=Vec::new();
+                db.visit_chat_text(chat,|id,title,mid,role,text|{
+                    if token.is_cancelled(){return false;}
+                    if let Some(pos)=text.to_lowercase().find(&query){
+                        // A Unicode lowercase mapping can expand into multiple characters.
+                        let mut bytes=0;
+                        let start=text.chars().take_while(|c|{
+                            if bytes>=pos{return false;}
+                            bytes+=c.to_lowercase().map(char::len_utf8).sum::<usize>();true
+                        }).count().saturating_sub(90);
+                        let excerpt=text.chars().skip(start).take(320).collect::<String>();
+                        hits.push(json!({"chat_id":id,"message_id":mid,"role":role,"title":title.chars().take(64).collect::<String>(),"excerpt":excerpt}));
                     }
-                    Ok(json!(hits))
-                })
-            } else {
-                context.store.with(|db| {
-                    let title = db.list_chats()?.into_iter().find(|(id, _, _)| *id == context.chat).map(|(_, title, _)| title).unwrap_or_default();
-                    let mut hits = Vec::new();
-                    for message in db.get_messages(context.chat)? {
-                        if message.content.to_lowercase().contains(&query) {
-                            hits.push(json!({"chat_id": context.chat, "title": title, "excerpt": message.content.chars().take(400).collect::<String>()}));
-                            if hits.len() >= 20 { return Ok(json!(hits)); }
-                        }
-                    }
-                    Ok(json!(hits))
-                })
-            }
+                    hits.len()<6
+                })?;
+                ensure!(!token.is_cancelled(),"Задача остановлена");
+                hits.reverse();
+                Ok(json!(hits))
+            })).await
         }
         "run_code" => {
             let code =
@@ -701,6 +857,43 @@ pub(super) async fn execute(
                                 .duration_since(std::time::UNIX_EPOCH)
                                 .map(|d| d.as_secs() as i64)
                                 .unwrap_or(0)
+                        });
+                    let root_dir =
+                        sandbox_root(context.chat)?;
+                    let limited =
+                        context.workspace.folder.is_empty();
+                    let r_read = root_dir.clone();
+                    let r_write = root_dir.clone();
+                    let r_list = root_dir.clone();
+                    let r_rm = root_dir.clone();
+                    engine
+                        .register_fn("read_file", move |path: &str| -> std::result::Result<String, Box<rhai::EvalAltResult>> {
+                            let target = sandbox_safe_path(&r_read, path).map_err(|e| e.to_string())?;
+                            std::fs::read_to_string(&target).map_err(|e| format!("read_file: {e}").into())
+                        })
+                        .register_fn("write_file", move |path: &str, content: &str| -> std::result::Result<(), Box<rhai::EvalAltResult>> {
+                            let target = sandbox_safe_path(&r_write, path).map_err(|e| e.to_string())?;
+                            let old_size = std::fs::metadata(&target).map(|m| m.len()).unwrap_or(0);
+                            if limited {
+                                let used = sandbox_dir_size(&r_write).saturating_sub(old_size);
+                                if used.saturating_add(content.len() as u64) > CHAT_SANDBOX_LIMIT_BYTES {
+                                    return Err("Превышен лимит песочницы чата (128 МБ)".into());
+                                }
+                            }
+                            if let Some(parent) = target.parent() {
+                                std::fs::create_dir_all(parent).map_err(|e| format!("write_file: {e}"))?;
+                            }
+                            std::fs::write(&target, content).map_err(|e| format!("write_file: {e}").into())
+                        })
+                        .register_fn("list_files", move || -> rhai::Array {
+                            sandbox_list_files(&r_list)
+                                .into_iter()
+                                .map(rhai::Dynamic::from)
+                                .collect()
+                        })
+                        .register_fn("remove_file", move |path: &str| -> std::result::Result<(), Box<rhai::EvalAltResult>> {
+                            let target = sandbox_safe_path(&r_rm, path).map_err(|e| e.to_string())?;
+                            std::fs::remove_file(&target).map_err(|e| format!("remove_file: {e}").into())
                         });
                     let value = engine
                         .eval::<rhai::Dynamic>(&code)

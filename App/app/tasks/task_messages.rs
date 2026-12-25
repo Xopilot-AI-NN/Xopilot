@@ -34,9 +34,14 @@ pub fn build_task_messages(
         "На паузе"
     } else if awaiting_approval {
         "Жду подтверждения"
-    } else if value.agent_progress.is_empty() {
+    } else if value.agent_progress.is_empty()
+        || (!value.agent.enabled
+            && value
+                .agent_progress
+                .ends_with("запрос к модели"))
+    {
         if value.streaming.is_empty() {
-            "Жду ответ модели…"
+            "Подключение · жду ответ модели…"
         } else {
             "Получаю ответ…"
         }
@@ -46,6 +51,9 @@ pub fn build_task_messages(
     rsx! {
         div {
             class: "agent-inline",
+            if !paused && !stopping && !awaiting_approval && value.streaming.is_empty() {
+                span { class:"reply-wait", "aria-hidden":"true", i {} i {} i {} }
+            }
             span {
                 class: "agent-inline-label",
                 role: "status",

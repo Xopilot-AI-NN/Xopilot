@@ -60,6 +60,7 @@ function main() {
     fs.copyFileSync('App/android/MainActivity.kt', path.join(kotlinDir, 'MainActivity.kt'));
     fs.copyFileSync('App/android/DeviceNotifications.kt', path.join(kotlinDir, 'DeviceNotifications.kt'));
     fs.copyFileSync('App/android/SnippetService.kt', path.join(kotlinDir, 'SnippetService.kt'));
+    fs.copyFileSync('App/android/BackgroundWorkService.kt', path.join(kotlinDir, 'BackgroundWorkService.kt'));
     const webViewPath = path.join(kotlinDir, 'RustWebView.kt');
     if (fs.existsSync(webViewPath)) {
         const webViewKt = fs.readFileSync(webViewPath, 'utf8')
@@ -72,11 +73,16 @@ function main() {
         clientKt = clientKt.replace(
             '    override fun onPageFinished(view: WebView, url: String) {',
             `    override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
-        Logger.warn("WebView render process gone (didCrash=\${detail.didCrash()}), recreating activity")
+        Logger.warn("WebView render process gone (didCrash=\${detail.didCrash()}), restarting task")
         (view.parent as? android.view.ViewGroup)?.removeView(view)
         view.destroy()
         val ctx = view.context
-        if (ctx is android.app.Activity) {
+        val launch = ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)
+        if (launch != null) {
+            launch.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK)
+            ctx.startActivity(launch)
+            android.os.Process.killProcess(android.os.Process.myPid())
+        } else if (ctx is android.app.Activity) {
             ctx.runOnUiThread { ctx.recreate() }
         }
         return true

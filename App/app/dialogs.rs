@@ -15,6 +15,62 @@ use dioxus::prelude::*;
 #[component]
 pub fn build_overlay() -> Element {
     let state = use_context::<Signal<AppState>>();
+    // Keep the editor mounted in its own slot while a modal covers the chat.
+    let panel = use_memo(move || {
+        let app = state.read();
+        match app.screen {
+            Screen::Canvas | Screen::Workspaces => {
+                Some(app.screen)
+            }
+            Screen::Chat => None,
+            _ if app.panel_docked => app
+                .dialog_history
+                .iter()
+                .rev()
+                .find(|screen| {
+                    matches!(
+                        screen,
+                        Screen::Canvas | Screen::Workspaces
+                    )
+                })
+                .copied(),
+            _ => None,
+        }
+    });
+    let content = match panel() {
+        Some(Screen::Workspaces) => {
+            rsx! {
+                dialog::build_dialog {
+                    title: "Рабочие пространства",
+                    variant: "workspaces",
+                    dockable: true,
+                    workspace::workspace_browser::build_workspaces_dialog {
+                    }
+                }
+            }
+        }
+        Some(Screen::Canvas) => {
+            rsx! {
+                dialog::build_dialog {
+                    title: "Canvas",
+                    variant: "canvas",
+                    dockable: true,
+                    canvas::canvas_editor::build_canvas_dialog {
+                    }
+                }
+            }
+        }
+        _ => rsx! {},
+    };
+    rsx! {
+        {content}
+        ForegroundDialog {}
+    }
+}
+
+#[component]
+fn ForegroundDialog() -> Element {
+    let state = use_context::<Signal<AppState>>();
     let (screen, from_settings, has_back) =
         use_memo(move || {
             let app = state.read();
@@ -58,26 +114,7 @@ pub fn build_overlay() -> Element {
                 }
             }
         }
-        Screen::Workspaces => {
-            rsx! {
-                dialog::build_dialog {
-                    title: "Рабочие пространства",
-                    variant: "workspaces",
-                    workspace::workspace_browser::build_workspaces_dialog {
-                    }
-                }
-            }
-        }
-        Screen::Canvas => {
-            rsx! {
-                dialog::build_dialog {
-                    title: "Canvas",
-                    variant: "canvas",
-                    canvas::canvas_editor::build_canvas_dialog {
-                    }
-                }
-            }
-        }
+        Screen::Workspaces | Screen::Canvas => rsx! {},
         Screen::Templates => {
             rsx! {
                 dialog::build_dialog {

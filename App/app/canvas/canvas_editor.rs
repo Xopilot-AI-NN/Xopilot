@@ -41,6 +41,57 @@ fn canvas_kind(document: &Document) -> &str {
     }
 }
 
+fn canvas_kind_icon(kind: &str) -> &'static str {
+    match kind {
+        "table" => "table_chart",
+        "code" => "code",
+        "web" => "language",
+        "site" => "public",
+        "drawing" => "draw",
+        _ => "description",
+    }
+}
+
+fn code_extension(language: Option<&str>) -> &'static str {
+    match language
+        .unwrap_or("rhai")
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "rust" | "rs" => "rs",
+        "python" | "py" => "py",
+        "javascript" | "js" => "js",
+        "typescript" | "ts" => "ts",
+        "html" => "html",
+        "css" => "css",
+        "json" => "json",
+        "sql" => "sql",
+        "bash" | "sh" | "shell" => "sh",
+        "toml" => "toml",
+        "yaml" | "yml" => "yaml",
+        "c" => "c",
+        "cpp" | "c++" => "cpp",
+        "go" => "go",
+        _ => "rhai",
+    }
+}
+
+fn canvas_export_formats(
+    kind: &str,
+    language: Option<&str>,
+) -> Vec<&'static str> {
+    let mut out = match kind {
+        "table" => vec!["csv", "tsv", "xlsx", "md", "txt"],
+        "web" => vec!["html", "txt", "md"],
+        "code" => {
+            vec![code_extension(language), "txt", "md"]
+        }
+        _ => vec!["md", "txt", "html", "docx", "xlsx"],
+    };
+    out.dedup();
+    out
+}
+
 fn set_canvas_kind(document: &mut Document, kind: String) {
     if kind == "table" {
         document.kind = "text".into();
@@ -160,7 +211,11 @@ pub fn build_canvas_dialog() -> Element {
     use_effect(move || {
         state.write().unsaved = *dirty.read()
     });
-    use_drop(move || state.write().unsaved = false);
+    use_drop(move || {
+        let mut app = state.write();
+        app.unsaved = false;
+        app.watching_canvas = None;
+    });
     let mut open_document = move |next: Document| {
         baseline.set(next.content.clone());
         current.set(next);
@@ -185,9 +240,32 @@ pub fn build_canvas_dialog() -> Element {
         if imported {
             state.write().canvas_import = None;
         }
-        if state.peek().canvas_target.is_some() {
+        let next_target =
+            state.read().canvas_target.clone();
+        if let Some(next_target) = next_target {
+            target.set(Some(next_target));
+            revision += 1;
             state.write().canvas_target = None;
         }
+    });
+    let running = use_memo(move || state.read().busy);
+    // Пока ИИ выполняет запрос, обновляем список и открытый Canvas в реальном времени.
+    use_effect(move || {
+        if !running() {
+            return;
+        }
+        spawn(async move {
+            while state.peek().busy {
+                tokio::time::sleep(
+                    std::time::Duration::from_millis(1200),
+                )
+                .await;
+                if state.peek().busy {
+                    revision += 1;
+                }
+            }
+            revision += 1;
+        });
     });
     let _load = use_resource(move || {
         let _revision = *revision.read();
@@ -208,16 +286,34 @@ pub fn build_canvas_dialog() -> Element {
                         .iter()
                         .find(|doc| doc.id == id)
                     {
-                        if !*dirty.peek()
-                            && *editor_session.peek() == 0
-                        {
-                            focus_target.set(true);
-                            open_document(next.clone());
-                        }
+                        focus_target.set(true);
+                        choose_document(next.clone());
                     } else {
                         status.set(
                             "Документ Canvas не найден"
                                 .into(),
+                        );
+                    }
+                } else if !*dirty.peek() {
+                    let active_id =
+                        current.peek().id.clone();
+                    if !active_id.is_empty()
+                        && let Some(fresh) = documents
+                            .iter()
+                            .find(|doc| doc.id == active_id)
+                        && (fresh.content
+                            != current.peek().content
+                            || fresh.title
+                                != current.peek().title
+                            || fresh.kind
+                                != current.peek().kind
+                            || fresh.extra
+                                != current.peek().extra)
+                    {
+                        baseline.set(fresh.content.clone());
+                        current.set(fresh.clone());
+                        status.set(
+                            "Canvas обновлён ИИ".into(),
                         );
                     }
                 }
@@ -289,53 +385,116 @@ pub fn build_canvas_dialog() -> Element {
     } else {
         tr("Новый документ")
     };
+    let app = state.read();
+    if let Some((key, text)) = &app.canvas_preview
+        && app.watching_canvas == Some(*key)
+        && app.active_request == Some(*key)
+        && !*dirty.read()
+    {
+        return rsx! {
+            style { {include_str!("workbench.css")} }
+            section { class:"canvas-live",
+                strong { {tr("Пишу в Canvas")} }
+                pre { "{text}" }
+            }
+        };
+    }
     rsx! {
         style { {include_str!("workbench.css")} }
         div {
             class: "canvas-workbench",
             onmounted: move |_| { document::eval(include_str!("shortcuts.js")); },
             inert: if *removing.read() { Some("") } else { None },
-            header { class: "canvas-header",
-                div { class: "canvas-library",
-                    icons::build_icon { name: "folder_open" }
-                    build_select {
-                        id: "canvas-document",
-                        label: tr("Документ"),
-                        value: document.id.clone(),
-                        options: std::iter::once((String::new(), tr("Новый документ").to_owned()))
-                            .chain(docs.read().iter().map(|doc| (doc.id.clone(), doc.title.clone())))
-                            .collect::<Vec<_>>(),
-                        onchange: move |id: String| {
-                            if !id.is_empty() && id == current.peek().id { return; }
-                            let selected = if id.is_empty() {
-                                Some(new_document(state))
-                            } else {
-                                docs.peek().iter().find(|doc| doc.id == id).cloned()
-                            };
-                            if let Some(selected) = selected { choose_document(selected); }
-                        },
-                    }
+            aside { class: "canvas-sidebar", "aria-label": tr("Список Canvas"),
+                div { class: "canvas-sidebar-head",
                     button {
                         class: "canvas-tool canvas-new",
                         title: tr("Новый Canvas"),
                         "aria-label": tr("Новый Canvas"),
                         onclick: move |_| choose_document(new_document(state)),
                         icons::build_icon { name: "add" }
-                        span { {tr("Новый")} }
+                        span { {tr("Новый Canvas")} }
                     }
                 }
-                div { class: "canvas-titlebar",
-                    label { class: "canvas-title-field",
-                        span { {tr("Название")} }
-                        input {
-                            id: "canvas-title",
-                            placeholder: "Без названия",
-                            value: "{document.title}",
-                            oninput: move |e| {
-                                current.write().title = e.value();
-                                mark_dirty();
-                            },
+                div { class: "canvas-sidebar-label",
+                    span { {tr("Все Canvas")} }
+                    span { class: "canvas-sidebar-count", "{docs.read().len()}" }
+                }
+                nav { class: "canvas-list", "aria-label": tr("Документы Canvas"),
+                    if document.id.is_empty() {
+                        button {
+                            class: "canvas-item",
+                            "data-active": "true",
+                            "aria-current": "true",
+                            onclick: move |_| {},
+                            icons::build_icon { name: canvas_kind_icon(kind) }
+                            span { class: "canvas-item-title",
+                                if document.title.trim().is_empty() {
+                                    {tr("Новый документ")}
+                                } else {
+                                    "{document.title}"
+                                }
+                            }
                         }
+                    }
+                    for doc in docs.read().iter().cloned() {
+                        {
+                            let doc_id = doc.id.clone();
+                            let active = !document.id.is_empty() && doc_id == document.id;
+                            let item_title = if doc.title.trim().is_empty() {
+                                tr("Без названия").to_owned()
+                            } else {
+                                doc.title.clone()
+                            };
+                            let item_icon = canvas_kind_icon(canvas_kind(&doc));
+                            rsx! {
+                                button {
+                                    key: "{doc_id}",
+                                    class: "canvas-item",
+                                    "data-active": active,
+                                    "aria-current": if active { Some("true") } else { None },
+                                    title: "{item_title}",
+                                    onclick: move |_| {
+                                        if doc.id == current.peek().id { return; }
+                                        choose_document(doc.clone());
+                                    },
+                                    icons::build_icon { name: item_icon }
+                                    span { class: "canvas-item-title", "{item_title}" }
+                                }
+                            }
+                        }
+                    }
+                    if docs.read().is_empty() && !document.id.is_empty() {
+                        p { class: "canvas-list-empty", {tr("Сохранённых Canvas пока нет")} }
+                    }
+                }
+            }
+            div { class: "canvas-main",
+                header { class: "canvas-header",
+                    div { class: "canvas-titlebar",
+                    input {
+                        id: "canvas-title",
+                        class: "canvas-title-input",
+                        "aria-label": tr("Название"),
+                        placeholder: "Без названия",
+                        value: "{document.title}",
+                        oninput: move |e| {
+                            current.write().title = e.value();
+                            mark_dirty();
+                        },
+                    }
+                    build_select {
+                        id: "canvas-kind",
+                        label: tr("Вид Canvas"),
+                        value: kind.to_owned(),
+                        options: KINDS.iter().map(|(id, name, _)| ((*id).into(), tr(name).into())).collect::<Vec<_>>(),
+                        onchange: move |kind: String| {
+                            if canvas_kind(&current.peek()) == kind { return; }
+                            set_canvas_kind(&mut current.write(), kind);
+                            editor_session += 1;
+                            view.set(View::Edit);
+                            mark_dirty();
+                        },
                     }
                     div { class: "canvas-actions",
                         if !drawing || can_delete {
@@ -356,7 +515,10 @@ pub fn build_canvas_dialog() -> Element {
                                     anchor: "canvas-actions-trigger",
                                     onclose: move |_| actions.set(false),
                                     if !drawing {
-                                        for format in ["docx", "xlsx"] {
+                                        for format in canvas_export_formats(
+                                            kind,
+                                            document.extra.get("language").and_then(|v| v.as_str()),
+                                        ) {
                                             button {
                                                 class: "popup-item",
                                                 role: "menuitem",
@@ -366,11 +528,15 @@ pub fn build_canvas_dialog() -> Element {
                                                     let document = current.peek().clone();
                                                     spawn(async move {
                                                         let result = services::runtime::blocking(move || {
-                                                            services::office::save(&document.title, &document.content, format)
+                                                            if matches!(format, "docx" | "xlsx") {
+                                                                services::office::save(&document.title, &document.content, format)
+                                                            } else {
+                                                                services::exports::save_canvas_file(&document.title, &document.content, format)
+                                                            }
                                                         }).await;
                                                         match result {
                                                             Ok(path) if *editor_session.peek() == session => {
-                                                                status.set(format!("Документ сохранён: {}", path.display()));
+                                                                status.set(format!("Файл сохранён: {}", path.display()));
                                                             }
                                                             Ok(_) => {},
                                                             Err(error) => state::report(state, Err(error)),
@@ -378,7 +544,7 @@ pub fn build_canvas_dialog() -> Element {
                                                     });
                                                 },
                                                 icons::build_icon { name: "download" }
-                                                "Экспорт {format}"
+                                                "Экспорт .{format}"
                                             }
                                         }
                                     }
@@ -487,24 +653,8 @@ pub fn build_canvas_dialog() -> Element {
                 }
             }
             div { class: "canvas-artifact",
-                div { class: "canvas-toolbar",
-                    div { class: "canvas-format",
-                        span { {tr("Вид")} }
-                        build_select {
-                            id: "canvas-kind",
-                            label: tr("Вид Canvas"),
-                            value: kind.to_owned(),
-                            options: KINDS.iter().map(|(id, name, _)| ((*id).into(), tr(name).into())).collect::<Vec<_>>(),
-                            onchange: move |kind: String| {
-                                if canvas_kind(&current.peek()) == kind { return; }
-                                set_canvas_kind(&mut current.write(), kind);
-                                editor_session += 1;
-                                view.set(View::Edit);
-                                mark_dirty();
-                            },
-                        }
-                    }
-                    if !drawing {
+                if !drawing {
+                    div { class: "canvas-toolbar",
                         div { class: "canvas-views", role: "group", "aria-label": tr("Режим просмотра Canvas"),
                             for (choice, label) in [
                                 (View::Edit, "Редактор"), (View::Split, "Рядом"),
@@ -549,6 +699,22 @@ pub fn build_canvas_dialog() -> Element {
                                             },
                                             span { class: "canvas-history-icon", "aria-hidden": "true", "{icon}" }
                                         }
+                                    }
+                                    button {
+                                        class: "canvas-tool",
+                                        title: tr("Копировать содержимое Canvas"),
+                                        "aria-label": tr("Копировать содержимое Canvas"),
+                                        onclick: move |_| {
+                                            let text = current.peek().content.clone();
+                                            let encoded = serde_json::to_string(&text).unwrap_or_else(|_| "\"\"".into());
+                                            spawn(async move {
+                                                let ok = document::eval(&format!(
+                                                    r#"const text={encoded};try{{if(navigator.clipboard){{await navigator.clipboard.writeText(text);return true;}}}}catch(_){{}}const item=document.createElement('textarea');item.value=text;item.style.position='fixed';item.style.left='-10000px';document.body.appendChild(item);const from=document.activeElement;item.select();const ok=document.execCommand('copy');item.remove();from?.focus();return ok;"#
+                                                )).await.and_then(|v| v.as_bool().ok_or_else(|| dioxus::document::EvalError::Communication("copy".into()))).unwrap_or(false);
+                                                status.set(if ok { "Скопировано в буфер обмена" } else { "Не удалось скопировать" }.into());
+                                            });
+                                        },
+                                        icons::build_icon { name: "content_copy" }
                                     }
                                     button {
                                         class: "canvas-tool", title: tr("Добавить выделенный фрагмент в черновик чата"),
@@ -703,6 +869,7 @@ pub fn build_canvas_dialog() -> Element {
             footer { class: "canvas-footer",
                 span { class: "canvas-save-state", "data-dirty": dirty(), "{state_label}" }
                 span { class: "canvas-feedback", role: "status", "{status}" }
+            }
             }
         }
     }

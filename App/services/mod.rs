@@ -95,6 +95,8 @@ pub mod model_updates;
 // HTTP-клиент, поиск и чтение веб-страниц.
 #[path = "network/http_client.rs"]
 pub mod http_client;
+#[path = "network/onefast_mcp.rs"]
+pub(crate) mod onefast_mcp;
 #[path = "network/web.rs"]
 pub mod web;
 
