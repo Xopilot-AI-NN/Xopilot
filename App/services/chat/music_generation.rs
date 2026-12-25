@@ -53,7 +53,8 @@ pub fn extension_for_mime(mime: &str) -> &'static str {
     let mime = mime.trim().to_ascii_lowercase();
     if mime.contains("wav") {
         "wav"
-    } else if mime.contains("ogg") || mime.contains("opus") {
+    } else if mime.contains("ogg") || mime.contains("opus")
+    {
         "ogg"
     } else if mime.contains("flac") {
         "flac"
@@ -63,7 +64,10 @@ pub fn extension_for_mime(mime: &str) -> &'static str {
 }
 
 /// Формирует data URL для встроенного `<audio controls>` плеера в чате.
-pub fn data_url(bytes: &[u8], mime: &str) -> Result<String> {
+pub fn data_url(
+    bytes: &[u8],
+    mime: &str,
+) -> Result<String> {
     ensure!(
         !bytes.is_empty() && bytes.len() <= MAX_AUDIO_BYTES,
         "Некорректный размер аудиофайла"
@@ -110,7 +114,8 @@ pub async fn generate(
         "response_format": "b64_json",
     });
     if let Some(duration) = duration_seconds {
-        body["duration_seconds"] = json!(duration.clamp(5, 180));
+        body["duration_seconds"] =
+            json!(duration.clamp(5, 180));
     }
     let client = http_client::builder()?
         .timeout(Duration::from_secs(180))
@@ -131,10 +136,10 @@ pub async fn generate(
             status.as_u16()
         );
     }
-    let parsed: MusicResponse = response
-        .json()
-        .await
-        .context("Не удалось разобрать ответ генерации музыки")?;
+    let parsed: MusicResponse =
+        response.json().await.context(
+            "Не удалось разобрать ответ генерации музыки",
+        )?;
     let item = parsed
         .data
         .into_iter()
@@ -195,7 +200,10 @@ mod tests {
     fn maps_mime_to_extension_and_data_url() {
         assert_eq!(extension_for_mime("audio/wav"), "wav");
         assert_eq!(extension_for_mime("audio/ogg"), "ogg");
-        assert_eq!(extension_for_mime("audio/flac"), "flac");
+        assert_eq!(
+            extension_for_mime("audio/flac"),
+            "flac"
+        );
         assert_eq!(extension_for_mime("audio/mpeg"), "mp3");
         let url = data_url(b"ID3", "audio/mpeg").unwrap();
         assert!(url.starts_with("data:audio/mpeg;base64,"));

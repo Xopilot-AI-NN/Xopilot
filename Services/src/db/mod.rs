@@ -748,6 +748,7 @@ impl Database {
     }
 
     /// Метаданные материала в БД без чтения всего BLOB.
+    #[allow(clippy::type_complexity)]
     pub fn get_material_meta(
         &self,
         path: &str,

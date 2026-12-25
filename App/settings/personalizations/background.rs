@@ -172,9 +172,8 @@ pub fn BackgroundSettings() -> Element {
                 ondragover: move |e| e.prevent_default(),
                 ondrop: move |e| {
                     e.prevent_default();
-                    if !cfg!(target_os = "android") {
-                        if let Some(file) = e.files().into_iter().next() { import_file(state, working, file.path()); }
-                    }
+                    if !cfg!(target_os = "android")
+                        && let Some(file) = e.files().into_iter().next() { import_file(state, working, file.path()); }
                 },
                 if !value.image.is_empty() { img { src: value.source(), alt: "" } }
                 span { {tr("Выбрать изображение")} }
@@ -182,9 +181,8 @@ pub fn BackgroundSettings() -> Element {
                 input { id: "custom-background-file", r#type: "file", accept: "image/png,image/jpeg,image/webp",
                     disabled: *working.read(),
                     onchange: move |e| {
-                        if !cfg!(target_os = "android") {
-                            if let Some(file) = e.files().into_iter().next() { import_file(state, working, file.path()); }
-                        }
+                        if !cfg!(target_os = "android")
+                            && let Some(file) = e.files().into_iter().next() { import_file(state, working, file.path()); }
                     }
                 }
             }
