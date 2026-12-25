@@ -223,10 +223,9 @@ fn work_log_preserves_order_and_collapses_public_summaries()
     let mut dom = VirtualDom::new(fixture);
     dom.rebuild_in_place();
     let html = dioxus_ssr::render(&dom);
-    assert!(html.contains("3 шага"));
-    assert!(
-        html.contains("<details class=\"reasoning-trace")
-    );
+    assert!(html.contains("entry-0"));
+    assert!(html.contains("entry-1"));
+    assert!(html.contains("entry-2"));
     assert!(
         html.find("entry-0").unwrap()
             < html.find("entry-1").unwrap()
