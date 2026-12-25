@@ -507,11 +507,6 @@
     overflow-anchor: none;
 }
 
-.composer:focus-within {
-    border-color: var(--accent);
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent);
-}
-
 /* Живые, плавные и тактильные анимации интерфейса. */
 @media (prefers-reduced-motion: no-preference) {
     @keyframes chip-pop-in {

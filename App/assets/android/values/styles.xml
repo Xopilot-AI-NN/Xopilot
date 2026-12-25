@@ -3,4 +3,5 @@
         <item name="android:windowBackground">@color/xopilot_launch_background</item>
     </style>
     <color name="xopilot_launch_background">#FFFFFF</color>
+    <color name="xopilot_icon_background">#0F2422</color>
 </resources>

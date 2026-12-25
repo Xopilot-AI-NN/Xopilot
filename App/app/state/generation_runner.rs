@@ -208,6 +208,61 @@ pub(crate) fn retry(
     });
 }
 
+/// Продолжает прерванный или завершившийся ошибкой запрос в том же сообщении без создания нового.
+pub(crate) fn continue_request(
+    mut state: Signal<AppState>,
+    request_id: i64,
+) {
+    let chat_id = {
+        let mut value = state.write();
+        let Some(chat_id) = value.active else {
+            return;
+        };
+        if value.busy
+            || value.workspace_locked()
+            || value.live_active
+            || value.active_request.is_some()
+            || value.message_queue.contains(&request_id)
+            || !value.messages.iter().any(|message| {
+                message.id == request_id
+                    && message.role == "user"
+            })
+        {
+            return;
+        }
+        let Some(store) = value.store.as_ref() else {
+            return;
+        };
+        let mut kept = value
+            .action_history
+            .get(&request_id)
+            .cloned()
+            .unwrap_or_default();
+        kept.retain(|a| {
+            a.tool != task_history::REPLY_ACTIVITY
+        });
+        if let Err(error) = store.with(|db| {
+            RequestStatus::Queued.save(db, request_id)?;
+            task_history::save_in(db, request_id, &kept)
+        }) {
+            value.error = Some(format!("{error:#}"));
+            return;
+        }
+        value.action_history.insert(request_id, kept);
+        value
+            .requests
+            .statuses
+            .insert(request_id, RequestStatus::Queued);
+        value.history_revision += 1;
+        value.message_queue.push_back(request_id);
+        chat_id
+    };
+    dioxus::core::spawn_forever(async move {
+        let result = send_pending_for(state, chat_id).await;
+        report(state, result.map(|_| ()));
+    });
+}
+
 /// Владелец очереди выбирается до первого await. Следующие отправки только добавляют ID.
 pub(crate) async fn send_pending(
     state: Signal<AppState>,
@@ -355,7 +410,13 @@ async fn send_one(
             *run.cancelled = Some(token.clone());
             *run.agent_control = Some(control.clone());
         });
-        value.action_history.remove(&request_id);
+        if let Some(actions) =
+            value.action_history.get_mut(&request_id)
+        {
+            actions.retain(|a| {
+                a.tool != task_history::REPLY_ACTIVITY
+            });
+        }
         if value.shown_reply_request == Some(request_id) {
             value.shown_reply_request = None;
         }
@@ -583,6 +644,16 @@ async fn send_one(
                                 action.state = phase.into();
                                 action.seconds = seconds;
                             }
+                        }
+                        Some(services::agent::Event::AssistantNote { id: note_id, text }) => {
+                            updates.flush(state, id, request_id);
+                            state.write().action_history.entry(request_id).or_default().push(Action {
+                                id: note_id,
+                                tool: task_history::ASSISTANT_NOTE.into(),
+                                state: "completed".into(),
+                                output: serde_json::json!({"result": text}),
+                                ..Default::default()
+                            });
                         }
                         Some(services::agent::Event::Deliberation {id: step_id, title, text, state: phase}) => {
                             let mut value = state.write();

@@ -430,6 +430,9 @@ async fn research(
                 | Event::ModelSummary { .. }
                 | Event::ModelFinished {
                     ..
+                }
+                | Event::AssistantNote {
+                    ..
                 }) => Some(event),
                 _ => None,
             };

@@ -525,8 +525,8 @@ Available tools (name, arguments, purpose). Call by exact name. Use tool only to
 {tools}
 
 Response format — output exactly ONE structured control message (no Markdown fences or extra prose around a tool call):
-- Single tool call: {{"tool": "tool_name", "arguments": {{...}}}} (use {{}} if no arguments).
-- 1–4 independent calls: {{"actions": [{{"tool": "tool_name", "arguments": {{...}}}}]}} (wait for results before dependent calls).
+- Single tool call: {{"tool": "tool_name", "arguments": {{...}}}} (use {{}} if no arguments). Optional: add `"message": "short note for the user"` inside the JSON to share a brief natural update right before calling the tool.
+- 1–4 independent calls: {{"actions": [{{"tool": "tool_name", "arguments": {{...}}}}]}} (optional `"message": "short note"` allowed; wait for results before dependent calls).
 - Final reply: {{"final": "reply text"}}
 - Gemma 4 native tool calls are also accepted: emit exactly <|tool_call>call:NAME{{key:<|"|>string<|"|>}}<tool_call|> with object braces, unquoted keys, and <|"|> string delimiters. Do not print these markers as ordinary user-facing text.
 {write_examples}

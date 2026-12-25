@@ -743,8 +743,12 @@ pub(crate) fn search_items(
         }
         let mut entry = serde_json::Map::new();
         entry.insert("id".into(), json!(id));
-        entry.insert("category".into(), json!(category_key));
-        entry.insert("category_label".into(), json!(category));
+        entry
+            .insert("category".into(), json!(category_key));
+        entry.insert(
+            "category_label".into(),
+            json!(category),
+        );
         if list_all {
             let preview: String =
                 text.chars().take(90).collect();
@@ -757,10 +761,9 @@ pub(crate) fn search_items(
         } else {
             entry.insert("text".into(), json!(text));
         }
-        for (field, key) in [
-            ("created", "created"),
-            ("updated", "updated"),
-        ] {
+        for (field, key) in
+            [("created", "created"), ("updated", "updated")]
+        {
             if let Some((y, m, d)) = date(&item[field]) {
                 entry.insert(
                     key.into(),
@@ -827,9 +830,10 @@ pub(crate) fn context_for_workspace(
         if let Some(label) = category_label {
             labels.push(label.to_owned());
         }
-        for (field, label) in
-            [("created", "создано"), ("updated", "обновлено")]
-        {
+        for (field, label) in [
+            ("created", "создано"),
+            ("updated", "обновлено"),
+        ] {
             if let Some((year, month, day)) =
                 date(&item[field])
             {
@@ -844,7 +848,8 @@ pub(crate) fn context_for_workspace(
             format!("- [{}] {text}\n", labels.join(", "))
         };
         let full_len = full_line.chars().count();
-        if !full_done && used + full_len <= FULL_BUDGET_CHARS
+        if !full_done
+            && used + full_len <= FULL_BUDGET_CHARS
         {
             out.push_str(&full_line);
             used += full_len;

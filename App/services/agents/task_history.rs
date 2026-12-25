@@ -21,6 +21,7 @@ pub(crate) const TEAM_SUMMARY: &str = "adaptive_team_v1";
 pub(crate) const REPLY_ACTIVITY: &str = "reply_activity_v1";
 pub(crate) const MODEL_STEP: &str = "model_step_v1";
 pub(crate) const WORK_STEP: &str = "work_step_v1";
+pub(crate) const ASSISTANT_NOTE: &str = "assistant_note_v1";
 
 impl Action {
     pub(crate) fn is_service_step(&self) -> bool {

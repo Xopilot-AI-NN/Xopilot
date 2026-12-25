@@ -229,14 +229,8 @@ pub(crate) fn instructions_with_memory(
         let personal = db
             .get_setting("personal_instructions")?
             .unwrap_or_default();
-        let english =
-            db.get_setting("response_language")?.as_deref()
-                == Some("en");
-        let language = if english {
-            "Reply in English."
-        } else {
-            "Отвечай по-русски."
-        };
+        let english = crate::app::i18n::tr("Мышление") == "Thinking";
+        let language = "Отвечай на языке последнего сообщения пользователя и контекста разговора. Заголовки и краткие сводки размышлений тоже пиши на языке разговора.";
 
         let local_name =
             clean_text(profile["name"].as_str())

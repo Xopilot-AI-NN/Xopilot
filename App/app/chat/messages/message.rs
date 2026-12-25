@@ -389,8 +389,16 @@ pub fn build_message(
                         name: "content_copy",
                     }
                 }
-                if let Some(request) = retry_request {
-                    RetryReply { request }
+                if user {
+                    button {
+                        class: "message-action",
+                        r#type: "button",
+                        title: tr("Повторить запрос"),
+                        "aria-label": tr("Повторить запрос"),
+                        disabled: locked || *editing.read(),
+                        onclick: move |_| state::retry(state, id),
+                        icons::build_icon { name: "refresh" }
+                    }
                 }
                 div {
                     class: "message-action-menu",
@@ -556,7 +564,7 @@ pub fn build_message(
 }
 
 #[component]
-pub(crate) fn RetryReply(request: i64) -> Element {
+pub(crate) fn RecoveryActions(request: i64) -> Element {
     let app = use_context::<Signal<AppState>>();
     let disabled = use_memo(move || {
         let value = app.read();
@@ -565,14 +573,25 @@ pub(crate) fn RetryReply(request: i64) -> Element {
             || value.live_active
     });
     rsx! {
-        button {
-            class: "message-action message-retry",
-            r#type: "button",
-            title: tr("Повторить запрос"),
-            disabled: disabled(),
-            onclick: move |_| state::retry(app, request),
-            icons::build_icon { name: "refresh" }
-            span { {tr("Повторить")} }
+        div { class: "reply-recovery-actions",
+            button {
+                class: "message-action message-retry message-recovery-btn",
+                r#type: "button",
+                title: tr("Повторить запрос"),
+                disabled: disabled(),
+                onclick: move |_| state::retry(app, request),
+                icons::build_icon { name: "refresh" }
+                span { {tr("Повторить")} }
+            }
+            button {
+                class: "message-action message-retry message-recovery-btn",
+                r#type: "button",
+                title: tr("Продолжить в этом же сообщении"),
+                disabled: disabled(),
+                onclick: move |_| state::continue_request(app, request),
+                icons::build_icon { name: "play_arrow" }
+                span { {tr("Продолжить")} }
+            }
         }
     }
 }

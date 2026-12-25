@@ -1,3 +1,16 @@
+.team-inline-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 8px;
+    min-inline-size: 0;
+}
+
+.team-inline {
+    flex: 1 1 auto;
+    min-inline-size: 0;
+}
+
 .team-card {
     margin: 4px 8px 6px;
     padding: 10px 12px;
@@ -85,8 +98,6 @@
 .team-card-details {
     display: flex;
     flex-direction: column;
-    border-top: 1px solid var(--line);
-    padding-top: 2px;
 }
 
 .team-member-detail {

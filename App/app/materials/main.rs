@@ -64,7 +64,9 @@ fn classify_kind(name: &str, mime: &str) -> &'static str {
     if mime.starts_with("image/") {
         return "image";
     }
-    if mime.starts_with("audio/") || mime.starts_with("video/") {
+    if mime.starts_with("audio/")
+        || mime.starts_with("video/")
+    {
         return "media";
     }
     let ext = name
@@ -112,13 +114,12 @@ fn format_size(bytes: i64) -> String {
 }
 
 fn make_thumbnail(bytes: &[u8]) -> Option<String> {
-    let reader = image::ImageReader::new(Cursor::new(bytes))
-        .with_guessed_format()
-        .ok()?;
+    let reader =
+        image::ImageReader::new(Cursor::new(bytes))
+            .with_guessed_format()
+            .ok()?;
     let img = reader.decode().ok()?;
-    let thumb = img
-        .thumbnail(160, 160)
-        .to_rgb8();
+    let thumb = img.thumbnail(160, 160).to_rgb8();
     let mut out = Vec::new();
     image::codecs::jpeg::JpegEncoder::new_with_quality(
         &mut out, 78,
@@ -134,10 +135,7 @@ fn make_thumbnail(bytes: &[u8]) -> Option<String> {
 fn is_text_like(name: &str, mime: &str) -> bool {
     mime.starts_with("text/")
         || mime == "application/json"
-        || matches!(
-            classify_kind(name, mime),
-            "code"
-        )
+        || matches!(classify_kind(name, mime), "code")
 }
 
 fn icon_for_kind(kind: &str) -> &'static str {
@@ -156,9 +154,10 @@ fn load_and_sync_materials(
     let list = store.with(|db| Ok(db.list_materials()?))?;
     let mut items = Vec::with_capacity(list.len());
     for (name, path) in list {
-        let meta =
-            store.with(|db| Ok(db.get_material_meta(&path)?))?;
-        if let Some((db_name, mime, size, thumbnail)) = meta {
+        let meta = store
+            .with(|db| Ok(db.get_material_meta(&path)?))?;
+        if let Some((db_name, mime, size, thumbnail)) = meta
+        {
             let kind = classify_kind(&db_name, &mime);
             items.push(MaterialItem {
                 name: db_name,
@@ -229,7 +228,9 @@ pub fn build_materials() -> Element {
     let mut query = use_signal(String::new);
     let mut filter = use_signal(|| "all".to_owned());
     let mut selected =
-        use_signal(|| None::<(MaterialItem, PreviewContent)>);
+        use_signal(
+            || None::<(MaterialItem, PreviewContent)>,
+        );
     let mut renaming =
         use_signal(|| None::<(String, String)>);
     let mut busy = use_signal(|| false);
@@ -237,10 +238,11 @@ pub fn build_materials() -> Element {
     use_future(move || async move {
         let result = async {
             let store = state::store(state)?;
-            let items = services::runtime::blocking(move || {
-                load_and_sync_materials(&store)
-            })
-            .await?;
+            let items =
+                services::runtime::blocking(move || {
+                    load_and_sync_materials(&store)
+                })
+                .await?;
             materials.set(items);
             Ok(())
         }

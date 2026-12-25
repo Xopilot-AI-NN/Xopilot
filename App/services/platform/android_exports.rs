@@ -11,13 +11,43 @@ pub(super) fn publish_png(
     name: &str,
     bytes: &[u8],
 ) -> Result<bool> {
-    publish_download(name, bytes, "image/png")
+    publish_in(
+        name,
+        bytes,
+        "image/png",
+        "Download/Xopilot",
+        true,
+    )
 }
 
 pub(super) fn publish_download(
     name: &str,
     bytes: &[u8],
     mime: &str,
+) -> Result<bool> {
+    publish_document(name, bytes, mime)
+}
+
+pub(super) fn publish_document(
+    name: &str,
+    bytes: &[u8],
+    mime: &str,
+) -> Result<bool> {
+    publish_in(
+        name,
+        bytes,
+        mime,
+        "Documents/Xopilot",
+        false,
+    )
+}
+
+fn publish_in(
+    name: &str,
+    bytes: &[u8],
+    mime: &str,
+    relative_path: &str,
+    use_downloads: bool,
 ) -> Result<bool> {
     with_context(|env, activity| {
         let sdk = env
@@ -40,15 +70,29 @@ pub(super) fn publish_download(
                 &[],
             )?
             .l()?;
-        let downloads = env
-            .get_static_field(
+        let collection = if use_downloads {
+            env.get_static_field(
                 jni_str!(
                     "android/provider/MediaStore$Downloads"
                 ),
                 jni_str!("EXTERNAL_CONTENT_URI"),
                 jni_sig!("Landroid/net/Uri;"),
             )?
-            .l()?;
+            .l()?
+        } else {
+            let volume = env.new_string("external")?;
+            env.call_static_method(
+                jni_str!(
+                    "android/provider/MediaStore$Files"
+                ),
+                jni_str!("getContentUri"),
+                jni_sig!(
+                    "(Ljava/lang/String;)Landroid/net/Uri;"
+                ),
+                &[JValue::Object(&volume)],
+            )?
+            .l()?
+        };
         let values = env.new_object(
             jni_str!("android/content/ContentValues"),
             jni_sig!("()V"),
@@ -57,7 +101,7 @@ pub(super) fn publish_download(
         for (key, value) in [
             ("_display_name", name),
             ("mime_type", mime),
-            ("relative_path", "Download/Xopilot"),
+            ("relative_path", relative_path),
         ] {
             let key = env.new_string(key)?;
             let value = env.new_string(value)?;
@@ -73,11 +117,11 @@ pub(super) fn publish_download(
             &resolver,
             jni_str!("insert"),
             jni_sig!("(Landroid/net/Uri;Landroid/content/ContentValues;)Landroid/net/Uri;"),
-            &[JValue::Object(&downloads), JValue::Object(&values)],
+            &[JValue::Object(&collection), JValue::Object(&values)],
         )?.l()?;
         ensure!(
             !uri.is_null(),
-            "Android не создал файл в Загрузках"
+            "Android не создал файл в {relative_path}"
         );
 
         // Медиа становится видимым после записи. При ошибке удаляем незавершённую запись.
@@ -130,7 +174,7 @@ pub(super) fn publish_download(
             )?.i()?;
             ensure!(
                 updated == 1,
-                "Android не опубликовал PNG"
+                "Android не опубликовал файл"
             );
             Ok(())
         })();

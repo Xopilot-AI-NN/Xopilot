@@ -751,6 +751,26 @@ pub async fn run(
                 return Ok(answer);
             }
             Ok(Reply::Calls(mut calls)) => {
+                if let Some(note) =
+                    crate::services::agent_protocol::extract_note(
+                        &raw_answer,
+                    )
+                {
+                    let note_id = 6_000_000
+                        + context
+                            .control
+                            .model_step_ids
+                            .fetch_add(
+                                1,
+                                std::sync::atomic::Ordering::Relaxed,
+                            );
+                    let _ = context.events.send(
+                        Event::AssistantNote {
+                            id: note_id,
+                            text: note,
+                        },
+                    );
+                }
                 // A proposed edit without a snapshot cannot be applied. Read through
                 // the normal permission path and let the model regenerate the edit.
                 let recorded = if let [call] =
@@ -1142,7 +1162,11 @@ async fn summarize(
     let memory_saved = receipts.iter().any(|r| {
         matches!(
             r["tool"].as_str(),
-            Some("save_memory" | "save_memory_batch" | "delete_memory")
+            Some(
+                "save_memory"
+                    | "save_memory_batch"
+                    | "delete_memory"
+            )
         ) && r["output"]["ok"] == true
     });
     let summary_prompt = if crate::services::agent_modes::is_memory_update_request(goal) && !memory_saved {

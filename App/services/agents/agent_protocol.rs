@@ -578,10 +578,19 @@ pub fn parse(text: &str) -> Result<Reply> {
             "Нельзя смешивать final с действиями"
         );
         if let Some(actions) = value.get("actions") {
+            let valid_keys =
+                value.as_object().is_some_and(|o| {
+                    o.keys().all(|k| {
+                        k == "actions"
+                            || (k == "message"
+                                && o.get("message")
+                                    .is_some_and(
+                                        Value::is_string,
+                                    ))
+                    })
+                });
             ensure!(
-                value
-                    .as_object()
-                    .is_some_and(|o| o.len() == 1),
+                valid_keys,
                 "Не смешивайте actions с другими полями"
             );
             let packet: Vec<Value> =
@@ -602,6 +611,49 @@ pub fn parse(text: &str) -> Result<Reply> {
         "В пакете должно быть от 1 до 4 действий"
     );
     Ok(Reply::Calls(calls))
+}
+
+/// Извлекает необязательный промежуточный комментарий модели (`"message"`) из пакета вызова инструмента.
+pub fn extract_note(text: &str) -> Option<String> {
+    let text = text.trim();
+    let unwrapped = text
+        .strip_prefix("```json")
+        .or_else(|| text.strip_prefix("```xopilot"))
+        .or_else(|| text.strip_prefix("```"))
+        .and_then(|s| s.trim().strip_suffix("```"))
+        .or_else(|| {
+            let start = text
+                .find("```json\n")
+                .or_else(|| text.find("```json\r\n"))
+                .or_else(|| text.find("```xopilot\n"))
+                .or_else(|| text.find("```xopilot\r\n"))?;
+            let after_open = text[start..].find('\n')?;
+            let inner = &text[start + after_open + 1..];
+            let end = inner.find("```")?;
+            Some(inner[..end].trim())
+        })
+        .unwrap_or(text)
+        .trim();
+    let values = if unwrapped.starts_with('{') {
+        serde_json::Deserializer::from_str(unwrapped)
+            .into_iter::<Value>()
+            .take(5)
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .ok()?
+    } else {
+        embedded(unwrapped).ok()?
+    };
+    for value in values {
+        if let Some(note) = value
+            .get("message")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return Some(note.to_owned());
+        }
+    }
+    None
 }
 #[cfg(test)]
 mod tests {

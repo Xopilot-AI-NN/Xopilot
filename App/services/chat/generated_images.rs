@@ -217,9 +217,8 @@ pub(crate) fn download(path: &str) -> Result<PathBuf> {
         );
     }
     #[cfg(not(target_os = "android"))]
-    if !cfg!(feature = "dev-test")
-        && let Some(dir) = dirs::download_dir()
-    {
+    if !cfg!(feature = "dev-test") {
+        let dir = super::super::exports::export_dir()?;
         return save_download(&dir, &name, &png);
     }
     save_download(

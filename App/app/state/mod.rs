@@ -17,7 +17,9 @@ pub use chat_ops::{
 pub use generation_runner::{
     answer_action, cancel, send, send_live,
 };
-pub(crate) use generation_runner::{retry, send_pending};
+pub(crate) use generation_runner::{
+    continue_request, retry, send_pending,
+};
 pub(crate) use session::{
     ChatChange, WorkspaceWrite, refresh_active_model,
     use_migrated_model_discovery,

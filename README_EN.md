@@ -17,7 +17,7 @@
 
 **Language:** [Русский](README.md) · **English**
 
-> **In development · Rust 2.0.13.** The UI and services have been migrated to Rust / Dioxus. Some features from the previous version are still being ported; see [MIGRATION.md](MIGRATION.md) for the status of each area. Test results are available for [Rust / Linux](tests/RUST_DIOXUS.md) and [Android](tests/ANDROID_DEVICE.md). A successful local build does not mean that a new release has already been published.
+> **In development · Rust 2.0.15.** The UI and services have been migrated to Rust / Dioxus. Some features from the previous version are still being ported; see [MIGRATION.md](MIGRATION.md) for the status of each area. Test results are available for [Rust / Linux](tests/RUST_DIOXUS.md) and [Android](tests/ANDROID_DEVICE.md). A successful local build does not mean that a new release has already been published.
 
 ## Screenshots
 
@@ -45,7 +45,20 @@
     </td>
   </tr>
 </table>
-## What's new in dev-v2.0.13
+## What's new in dev-v2.0.15
+
+Recent changes:
+
+- Redesigned the thinking and agent step stream: assistant notes, tool actions, reasoning summaries, and a compact collapsible adaptive team row interleave in one clean flow without heavy outer borders. Long single-line headers fade out smoothly at the right edge without oversized hover tooltips.
+- Moved **Retry** into the action bar under user messages; failed replies now show in-place **Retry** and **Continue** pills without duplicating the user prompt.
+- Added the **Connecting · waiting for model…** status before the first streamed token arrives.
+- Made response and reasoning-summary language automatic based on the conversation context, removing the separate AI response language toggle.
+- Unified all exports (Markdown chats, Canvas files, DOCX/XLSX, code snippets, generated images, and diagnostics) under `~/Documents/Xopilot/` on desktop and `Documents/Xopilot` via `MediaStore` on Android 10+ (Android Canvas/generated PNGs remain under `Download/Xopilot`).
+- Raised the LiteRT-LM context window from `4,096` to `32,768` tokens on desktop and `16,384` on Android (up to `4,096` output tokens).
+- Fixed text selection and cursor-jump issues in the WebKitGTK composer, removed unwanted composer focus-within highlights, and matched the navigation rail and drawer scrim corner radii to `16px`.
+- On Android, fixed `requestAnimationFrame` cancellation reset on resume, changed `onRenderProcessGone` to perform a clean task restart (preventing dead WebView/IPC bridges after sleep), and updated the adaptive launcher icon with `roundIcon` and `<monochrome>`.
+
+Previous changes in dev-v2.0.13:
 
 Compared with the latest published prerelease, [dev-v2.0.12](https://github.com/Xopilot-AI-NN/Xopilot/releases/tag/dev-v2.0.12):
 
@@ -84,7 +97,7 @@ Compared with the latest published prerelease, [dev-v2.0.12](https://github.com/
 
 Local models and your own API key can be used without purchasing a Xopilot cloud model. The built-in model runs without an external server. You can also connect Ollama or llama-server through an API, but those servers must be started separately. Image and audio support depends on the selected model.
 
-Local model weights remain in memory between requests. When a conversation continues, the existing context is extended; editing the history or instructions rebuilds the context without reloading the weights. The native context window is currently limited to 4,096 tokens, and automatic summarization of long conversations has not yet been ported. Extended tool history is shortened before the window fills up. The original messages remain in the database.
+Local model weights remain in memory between requests. When a conversation continues, the existing context is extended; editing the history or instructions rebuilds the context without reloading the weights. The native LiteRT-LM context window is 32,768 tokens on desktop and 16,384 on Android (up to 4,096 output tokens), and automatic summarization of long conversations has not yet been ported. Extended tool history is shortened before the window fills up. The original messages remain in the database.
 
 The agent validates response formats and tool results. Typical claims of completion without a successful tool action are returned to the model for correction; this is not a guarantee that every request will be understood correctly. Explicitly quoted text for Canvas creation is checked before being written. The app restricts access to the selected project directory and verifies approvals independently of model output.
 

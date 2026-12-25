@@ -49,6 +49,131 @@ fn model_summary(action: &Action) -> Option<&str> {
         .filter(|text| !text.trim().is_empty())
 }
 
+fn summary_preview(
+    text: &str,
+    max_chars: usize,
+) -> Option<String> {
+    let line = text
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())?
+        .trim_start_matches(['#', '*', '-', ' ', '>'])
+        .trim_end_matches('*')
+        .trim();
+    if line.is_empty() {
+        return None;
+    }
+    // В русском интерфейсе не выносим чисто английскую сводку провайдера в свёрнутый заголовок.
+    let ru_ui = tr("Мышление") == "Мышление";
+    if ru_ui
+        && !line
+            .chars()
+            .any(|c| ('\u{0400}'..='\u{04FF}').contains(&c))
+    {
+        return None;
+    }
+    if line.chars().count() > max_chars {
+        let short: String =
+            line.chars().take(max_chars - 1).collect();
+        Some(format!("{short}…"))
+    } else {
+        Some(line.to_owned())
+    }
+}
+
+fn action_display_title(action: &Action) -> &str {
+    match action.tool.as_str() {
+        "search_memory" => "Память извлечена",
+        "read_user_memory" => "Чтение памяти",
+        "save_memory" | "save_memory_batch" => {
+            "Память обновлена"
+        }
+        "delete_memory" => "Запись удалена",
+        "search_chats" => "Поиск по чатам",
+        "list_recent_chats" => "Список прошлых чатов",
+        _ => action.arguments["label"]
+            .as_str()
+            .or_else(|| action.arguments["title"].as_str())
+            .unwrap_or_else(|| {
+                task_history::title(&action.tool)
+            }),
+    }
+}
+
+fn step_dynamic_label(action: &Action) -> Option<String> {
+    if let Some(text) = model_summary(action) {
+        return summary_preview(text, 72);
+    }
+    if compact_step(action) {
+        return action.arguments["label"]
+            .as_str()
+            .map(|label| tr(label).to_owned());
+    }
+    if action.is_service_step() {
+        return Some(
+            tr(action_display_title(action)).to_owned(),
+        );
+    }
+    let title = tr(action_display_title(action));
+    let subject = action_subject(action);
+    if subject.is_empty() {
+        Some(title.to_owned())
+    } else {
+        let short = summary_preview(&subject, 48)
+            .unwrap_or(subject);
+        Some(format!("{title} {short}"))
+    }
+}
+
+fn group_summary_label(
+    items: &[&Action],
+    is_running: bool,
+    group_seconds: f64,
+) -> String {
+    if is_running {
+        if let Some(label) = items
+            .iter()
+            .rev()
+            .filter(|a| a.state == "running")
+            .find_map(|a| step_dynamic_label(a))
+        {
+            return label;
+        }
+        if let Some(label) = items
+            .iter()
+            .rev()
+            .find_map(|a| step_dynamic_label(a))
+        {
+            return label;
+        }
+        return tr("Думает…").to_owned();
+    }
+    if let Some(label) = items
+        .iter()
+        .rev()
+        .filter_map(|a| model_summary(a))
+        .find_map(|text| summary_preview(text, 72))
+    {
+        return label;
+    }
+    if let Some(label) = items
+        .iter()
+        .rev()
+        .find_map(|a| step_dynamic_label(a))
+    {
+        return label;
+    }
+    if group_seconds > 0.05 {
+        format!(
+            "{} {group_seconds:.1} {}",
+            tr("Думал"),
+            tr("с")
+        )
+    } else {
+        tr("Мышление").to_owned()
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum WorkGroup {
     Commands,
@@ -101,8 +226,9 @@ fn work_group(action: &Action) -> WorkGroup {
         | "read_website" => WorkGroup::Search,
         "read_user_memory" | "search_memory"
         | "save_memory" | "save_memory_batch"
-        | "delete_memory"
-        | "list_recent_chats" => WorkGroup::Memory,
+        | "delete_memory" | "list_recent_chats" => {
+            WorkGroup::Memory
+        }
         _ => WorkGroup::Other,
     }
 }
@@ -152,14 +278,33 @@ pub fn build_action_cards(
             && model_summary(action).is_some()
     });
     let step_count = timeline.len();
-    // Соседние обращения без публичной сводки и повторные записи в память сворачиваются.
-    let entries = timeline.chunk_by(|a, b| {
-        compact_step(a) && compact_step(b)
-            || matches!(
-                a.tool.as_str(),
-                "save_memory" | "save_memory_batch"
-            ) && b.tool == a.tool
-    });
+    enum FlowSegment<'a> {
+        Note(&'a str),
+        Work(Vec<&'a Action>),
+    }
+    let mut segments: Vec<FlowSegment<'_>> = Vec::new();
+    for action in &timeline {
+        if action.tool == task_history::ASSISTANT_NOTE {
+            if let Some(text) = action.output["result"]
+                .as_str()
+                .filter(|t| !t.trim().is_empty())
+            {
+                segments.push(FlowSegment::Note(text));
+            }
+            continue;
+        }
+        // Пустые завершённые шаги модели не засоряют свёрнутую группу.
+        if compact_step(action) && !active {
+            continue;
+        }
+        if let Some(FlowSegment::Work(items)) =
+            segments.last_mut()
+        {
+            items.push(action);
+        } else {
+            segments.push(FlowSegment::Work(vec![action]));
+        }
+    }
 
     let mut overview = Vec::new();
     if total_seconds > 0.05 {
@@ -239,23 +384,124 @@ pub fn build_action_cards(
     };
 
     rsx! {
-        div { class: "chat-work-activity",
-            details {
-                class: "chat-work-log work-disclosure",
-                "data-request": request_id.to_string(),
-                summary { class: "work-log-header",
-                    span { class: "work-log-symbol",
-                        "data-state": if active { "running" } else { "idle" },
-                        icons::build_icon { name: "psychology_outlined" }
-                    }
-                    span { class: "work-log-heading",
-                        strong { {tr("Размышляю")} }
-                        if !overview.is_empty() {
-                            span { class: "work-log-meta-pill", "{overview}" }
+        div {
+            class: "chat-work-activity claude-stream",
+            "data-request": request_id.to_string(),
+            if let Some(team) = team {
+                super::team_card::build_team_card { team }
+            }
+            if step_count > 0 {
+                div { class: "claude-work-flow",
+                    for (seg_idx, segment) in segments.into_iter().enumerate() {
+                        match segment {
+                            FlowSegment::Note(text) => rsx! {
+                                div {
+                                    key: "note-{seg_idx}",
+                                    class: "claude-assistant-note markdown",
+                                    dangerous_inner_html: markdown_html(text),
+                                }
+                            },
+                            FlowSegment::Work(items) => {
+                                let is_running = items.iter().any(|a| a.state == "running");
+                                let group_seconds: f64 = items.iter().map(|a| a.seconds.max(0.0)).sum();
+                                let visible_count = items.len();
+                                let first_id = items[0].id;
+                                if visible_count == 1 {
+                                    let action = items[0];
+                                    rsx! {
+                                        div {
+                                            key: "single-{seg_idx}-{first_id}",
+                                            class: "claude-flow-item",
+                                            "data-state": action.state.clone(),
+                                            if compact_step(action) {
+                                                span { class: "work-service-title claude-muted-step",
+                                                    {tr(action.arguments["label"].as_str().unwrap_or("Анализирую запрос"))}
+                                                }
+                                            } else if let Some(text) = model_summary(action) {
+                                                ReasoningCard { text: text.to_owned(), phase: action.state.clone(), seconds: action.seconds }
+                                            } else if action.is_service_step() {
+                                                ServiceStep { action: action.clone() }
+                                            } else {
+                                                ToolCard { action: action.clone(), group_label: work_group(action).label() }
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    let group_title = group_summary_label(&items, is_running, group_seconds);
+                                    let group_fade = group_title.chars().count() > 48;
+                                    let groups = items.chunk_by(|a, b| {
+                                        compact_step(a) && compact_step(b)
+                                            || matches!(
+                                                a.tool.as_str(),
+                                                "save_memory" | "save_memory_batch"
+                                            ) && b.tool == a.tool
+                                    });
+                                    rsx! {
+                                        details {
+                                            key: "group-{seg_idx}-{first_id}",
+                                            class: "claude-inline-disclosure claude-thought-group work-disclosure",
+                                            "data-state": if is_running { "running" } else { "completed" },
+                                            summary { class: "claude-inline-summary",
+                                                span {
+                                                    class: "claude-inline-title",
+                                                    "data-fade": group_fade,
+                                                    "{group_title}"
+                                                }
+                                                span { class: "work-caret claude-caret", icons::build_icon { name: "expand_more" } }
+                                            }
+                                            div { class: "claude-group-body work-reveal",
+                                                for (index, group) in groups.enumerate() {
+                                                    {
+                                                        let action = group[0];
+                                                        rsx! {
+                                                            div {
+                                                                key: "step-{seg_idx}-{index}-{action.id}",
+                                                                class: "claude-flow-item",
+                                                                "data-state": action.state.clone(),
+                                                                if compact_step(action) {
+                                                                    span { class: "work-service-title claude-muted-step",
+                                                                        if group.len() == 1 { {tr(action.arguments["label"].as_str().unwrap_or("Анализирую запрос"))} }
+                                                                        else { {tr("Анализирую запрос")} " · {group.len()}" }
+                                                                    }
+                                                                } else if matches!(action.tool.as_str(), "save_memory" | "save_memory_batch") && group.len() > 1 {
+                                                                    details { class: "claude-inline-disclosure work-disclosure",
+                                                                        summary { class: "claude-inline-summary",
+                                                                            span { class: "claude-inline-title", {tr("Обновления памяти")} " · {group.len()}" }
+                                                                            span { class: "work-caret claude-caret", icons::build_icon { name: "expand_more" } }
+                                                                        }
+                                                                        div { class: "claude-group-body work-reveal",
+                                                                            for step in group.iter().copied() {
+                                                                                ToolCard { key: "{step.id}", action: step.clone(), group_label: work_group(step).label() }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                } else if let Some(text) = model_summary(action) {
+                                                                    ReasoningCard { text: text.to_owned(), phase: action.state.clone(), seconds: action.seconds }
+                                                                } else if action.is_service_step() {
+                                                                    ServiceStep { action: action.clone() }
+                                                                } else {
+                                                                    ToolCard { action: action.clone(), group_label: work_group(action).label() }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
+                }
+            }
+            if active || !overview.is_empty() && pause_control.is_some() {
+                div { class: "work-active-bar",
                     if let Some((phase, label)) = status {
                         span { class: "work-state work-log-state", "data-state": phase, {tr(label)} }
+                    }
+                    if !overview.is_empty() {
+                        span { class: "work-log-meta-pill", "{overview}" }
                     }
                     if let Some(control) = pause_control {
                         {
@@ -284,68 +530,12 @@ pub fn build_action_cards(
                             }
                         }
                     }
-                    span { class: "work-caret", icons::build_icon { name: "expand_more" } }
                 }
-                div { class: "work-log-panel work-reveal",
-                    if let Some(team) = team {
-                        super::team_card::build_team_card { team }
-                    }
-                    if step_count > 0 {
-                        div { class: "work-timeline claude-work-flow",
-                            for (index, group) in entries.enumerate() {
-                                {
-                                    let action = group[0];
-                                    rsx! {
-                                        div {
-                                            key: "step-{index}-{action.id}",
-                                            class: "claude-flow-item",
-                                            "data-state": action.state.clone(),
-                                            if compact_step(action) {
-                                                details { class: "work-services work-disclosure",
-                                                    summary { class: "work-entry-header",
-                                                        span { class: "work-service-title",
-                                                            if group.len() == 1 { {tr(action.arguments["label"].as_str().unwrap_or("Анализирую запрос"))} }
-                                                            else { {tr("Анализирую запрос")} " · {group.len()}" }
-                                                        }
-                                                        span { class: "work-caret", icons::build_icon { name: "expand_more" } }
-                                                    }
-                                                    div { class: "work-reveal",
-                                                        for step in group.iter().copied() {
-                                                            ServiceStep { action: step.clone() }
-                                                        }
-                                                    }
-                                                }
-                                            } else if matches!(action.tool.as_str(), "save_memory" | "save_memory_batch") && group.len() > 1 {
-                                                details { class: "work-services work-disclosure",
-                                                    summary { class: "work-entry-header",
-                                                        span { class: "work-service-title", {tr("Обновления памяти")} " · {group.len()}" }
-                                                        span { class: "work-caret", icons::build_icon { name: "expand_more" } }
-                                                    }
-                                                    div { class: "work-reveal",
-                                                        for step in group.iter().copied() {
-                                                            ToolCard { key: "{step.id}", action: step.clone(), group_label: work_group(step).label() }
-                                                        }
-                                                    }
-                                                }
-                                            } else if let Some(text) = model_summary(action) {
-                                                ReasoningCard { text: text.to_owned(), phase: action.state.clone(), seconds: action.seconds }
-                                            } else if action.is_service_step() {
-                                                ServiceStep { action: action.clone() }
-                                            } else {
-                                                ToolCard { action: action.clone(), group_label: work_group(action).label() }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    if let Some(error) = reply_status.and_then(|action| action.output["result"].as_str()) {
-                        div { class: "work-log-error-banner", role: "alert",
-                            icons::build_icon { name: "info_outline" }
-                            p { class: "work-log-error", "{error}" }
-                        }
-                    }
+            }
+            if let Some(error) = reply_status.and_then(|action| action.output["result"].as_str()) {
+                div { class: "work-log-error-banner", role: "alert",
+                    icons::build_icon { name: "info_outline" }
+                    p { class: "work-log-error", "{error}" }
                 }
             }
             if active && state.read().canvas_preview.as_ref().is_some_and(|(key,_)| *key==request_id) {
@@ -395,7 +585,7 @@ fn ReasoningCard(
     phase: String,
     seconds: f64,
 ) -> Element {
-    let thought_label = if phase == "running" {
+    let duration_label = if phase == "running" {
         if seconds > 0.05 {
             format!(
                 "{} · {seconds:.1} {}",
@@ -410,17 +600,21 @@ fn ReasoningCard(
     } else {
         tr("Мышление").to_owned()
     };
+    let preview = summary_preview(&text, 72);
+    let summary_label =
+        preview.unwrap_or_else(|| duration_label.clone());
     rsx! {
         details {
             class: "reasoning-trace work-disclosure claude-thought-box",
             "data-state": phase.clone(),
             summary { class: "claude-thought-meta",
-                span { "{thought_label}" }
-                span { class: "work-caret", icons::build_icon { name: "expand_more" } }
+                span { class: "claude-inline-title", "{summary_label}" }
+                span { class: "work-caret claude-caret", icons::build_icon { name: "expand_more" } }
             }
             div {
-                class: "work-reasoning-body markdown work-reveal",
-                dangerous_inner_html: markdown_html(&text),
+                class: "claude-expanded-body work-reasoning-body markdown work-reveal",
+                small { class: "claude-duration", "{duration_label}" }
+                div { dangerous_inner_html: markdown_html(&text) }
             }
         }
     }
@@ -434,20 +628,32 @@ fn ServiceStep(action: Action) -> Element {
         .unwrap_or_else(|| {
             task_history::title(&action.tool)
         });
+    let detail = action.output["result"]
+        .as_str()
+        .filter(|text| !text.trim().is_empty());
     rsx! {
-        div {
-            class: "work-service-step",
+        details {
+            class: "claude-inline-disclosure work-disclosure",
             "data-tool": action.tool.clone(),
             "data-state": action.state.clone(),
-            span { class: "work-service-title", {tr(title)} }
-            span { class: "work-service-meta",
-                if action.seconds > 0.0 {
-                    small { "{action.seconds:.1} " {tr("с")} }
+            summary { class: "claude-inline-summary",
+                span { class: "claude-inline-title", {tr(title)} }
+                if action.state != "completed" {
+                    span { class: "work-timeline-status", "data-state": action.state.clone(), {tr(action.status_label())} }
                 }
-                span { class: "work-timeline-status", "data-state": action.state.clone(), {tr(action.status_label())} }
+                if detail.is_some() || action.seconds > 0.0 {
+                    span { class: "work-caret claude-caret", icons::build_icon { name: "expand_more" } }
+                }
             }
-            if let Some(text) = action.output["result"].as_str().filter(|text| !text.trim().is_empty()) {
-                p { "{text}" }
+            if detail.is_some() || action.seconds > 0.0 {
+                div { class: "claude-expanded-body work-reveal",
+                    if action.seconds > 0.0 {
+                        small { class: "claude-duration", "{action.seconds:.1} " {tr("с")} }
+                    }
+                    if let Some(text) = detail {
+                        p { "{text}" }
+                    }
+                }
             }
         }
     }
@@ -479,28 +685,6 @@ fn ToolCard(
                         .is_none_or(|id| id == w.id)
             },
         );
-    let icon = match action.tool.as_str() {
-        "create_execution"
-        | "run_project_command"
-        | "read_execution_output"
-        | "run_code" => "code",
-        "read_project_file" | "read_canvas" => {
-            "description"
-        }
-        "write_project_file" | "create_canvas"
-        | "update_canvas" => "edit_note",
-        "search_project"
-        | "search_web"
-        | "search_web_advanced"
-        | "search_chats"
-        | "search_memory" => "search",
-        "read_user_memory" => "bookmarks",
-        "save_memory" | "save_memory_batch" => {
-            "bookmark_add"
-        }
-        "delete_memory" => "bookmark_remove",
-        _ => "construction",
-    };
     let display_title = match action.tool.as_str() {
         "search_memory" => "Память извлечена",
         "read_user_memory" => "Чтение памяти",
@@ -519,39 +703,40 @@ fn ToolCard(
     rsx! {
         div { class: "agent-action-row",
             details {
-                class: "agent-action work-disclosure",
+                class: "agent-action claude-inline-disclosure work-disclosure",
                 "data-tool": action.tool.clone(),
                 "data-state": action.state.clone(),
-                summary { class: "work-entry-header",
-                    span { class: "work-entry-icon", icons::build_icon { name: icon } }
-                    span { class: "action-heading",
-                        strong { {tr(display_title)} }
-                        if can_open && let Some(path) = file.clone() {
-                            button { class: "work-tool-target work-file-link", r#type: "button", title: "Открыть {path} в редакторе проекта",
-                                onclick: move |event| {
-                                    event.prevent_default();
-                                    event.stop_propagation();
-                                    let mut app = state.write();
-                                    if let Some(chat) = app.active {
-                                        app.workspace_view = true;
-                                        app.workspace_file = Some((chat, path.clone()));
-                                    }
-                                }, "{path}" }
-                        } else if !subject.is_empty() {
-                            small { class: "work-tool-target", title: "{subject}", "{subject}" }
-                        } else {
-                            small { "{group_label}" }
+                summary { class: "claude-inline-summary",
+                    span { class: "claude-inline-title", {tr(display_title)} }
+                    if can_open && let Some(path) = file.clone() {
+                        button { class: "claude-inline-target work-file-link", r#type: "button", title: "Открыть {path} в редакторе проекта",
+                            onclick: move |event| {
+                                event.prevent_default();
+                                event.stop_propagation();
+                                let mut app = state.write();
+                                if let Some(chat) = app.active {
+                                    app.workspace_view = true;
+                                    app.workspace_file = Some((chat, path.clone()));
+                                }
+                            }, "{path}" }
+                    } else if !subject.is_empty() {
+                        span {
+                            class: "claude-inline-target",
+                            "data-fade": subject.chars().count() > 42,
+                            "{subject}"
                         }
-                        if let Some(agent) = action.arguments["_agent"].as_str() {
-                            small { "{agent}" }
-                        }
+                    } else {
+                        span { class: "claude-inline-target", "{group_label}" }
+                    }
+                    if let Some(agent) = action.arguments["_agent"].as_str() {
+                        span { class: "claude-inline-target", "{agent}" }
                     }
                     if action.state != "completed" {
                         span { class: "work-timeline-status", "data-state": action.state.clone(), {tr(action.status_label())} }
                     }
-                    span { class: "work-caret", icons::build_icon { name: "expand_more" } }
+                    span { class: "work-caret claude-caret", icons::build_icon { name: "expand_more" } }
                 }
-                div { class: "action-details work-reveal",
+                div { class: "action-details claude-expanded-body work-reveal",
                     if let Some(error) = action.output["error"].as_str() {
                         p { class: "work-log-error", "{error}" }
                         if error.contains("Подключите папку") {
@@ -563,8 +748,7 @@ fn ToolCard(
                         }
                     }
                     if let Some(result) = action.output.get("result") {
-                        div { class: "work-tool-result",
-                            strong { {tr("Результат")} }
+                        div { class: "work-tool-result claude-tool-result",
                             pre { {result.as_str().map(str::to_owned).unwrap_or_else(|| serde_json::to_string_pretty(result).unwrap_or_default())} }
                         }
                     }

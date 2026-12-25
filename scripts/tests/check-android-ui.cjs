@@ -178,6 +178,14 @@ function screenshot(name) {
     execFileSync(adbPath, ["exec-out", "screencap", "-p"], { timeout: 10000 }),
   );
 }
+function preview(name) {
+  if (process.env.XOPILOT_SAVE_PREVIEWS === "1") {
+    fs.writeFileSync(
+      path.resolve("previews", name + ".png"),
+      execFileSync(adbPath, ["exec-out", "screencap", "-p"], { timeout: 10000 }),
+    );
+  }
+}
 (async () => {
   fs.mkdirSync(root, { recursive: true, mode: 0o700 });
   const devices = adb("devices")
@@ -237,6 +245,8 @@ function screenshot(name) {
   const ui = require("./ui/client.cjs")(evaluate, results);
   await ui.until("return document.querySelector('.app')?.dataset.devTest==='true';", "Запущен Xopilot без режима dev-test");
   await ui.until("return document.querySelector('.app')?.dataset.ready==='true';", "История не открылась");
+  await wait(300);
+  preview("dioxus-mobile");
   await ui.until("return document.documentElement.dataset.xopilotDrawerEdge==='true';", "Полоса свайпа не появилась");
   await swipeDrawerFromEdge();
   await ui.check("Свайп от левого края открывает меню", "return !!document.querySelector('.drawer-layer.open');");
@@ -244,6 +254,9 @@ function screenshot(name) {
   await ui.until("return !document.querySelector('.drawer-layer.open');", "Android Back не закрыл меню после свайпа");
   await ui.click("Открыть меню");
   await ui.click("Настройки");
+  await ui.until("return !!document.querySelector('.settings-dialog');", "Настройки не открылись");
+  await wait(300);
+  preview("dioxus-mobile-settings");
   await ui.click("Интеграции");
   await ui.until("return !!document.querySelector('.web-tools select');","Нет настроек внешних инструментов");
   await ui.check("На телефоне можно искать без подключения OneFast", "const s=document.querySelector('.web-tools select');return s.value==='duck' && s.options[1].disabled;");
@@ -339,6 +352,7 @@ function screenshot(name) {
     "return document.querySelector('.composer').getBoundingClientRect().bottom<=visualViewport.height+1;",
   );
   screenshot("keyboard");
+  preview("android-keyboard");
   await ui.check(
     "Полоса свайпа активна при открытой клавиатуре",
     "return document.documentElement.dataset.xopilotDrawerEdge==='true';",

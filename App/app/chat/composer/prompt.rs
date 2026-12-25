@@ -165,6 +165,15 @@ pub fn build_prompt() -> Element {
             !app.message_queue.is_empty(),
         )
     })();
+    use_effect(move || {
+        let next = state.read().draft.text.clone();
+        let json = serde_json::to_string(&next)
+            .unwrap_or_else(|_| "\"\"".into());
+        let script = format!(
+            "const field=document.getElementById('chat-prompt');if(field&&field.value!=={json}){{field.value={json};field.style.height='auto';const cs=getComputedStyle(field);const minH=parseFloat(cs.minHeight)||52;const maxH=parseFloat(cs.maxHeight)||148;field.style.height=Math.max(minH,Math.min(field.scrollHeight,maxH))+'px';}}"
+        );
+        document::eval(&script);
+    });
     let image_key = use_memo(move || {
         let app = state.read();
         (
@@ -331,7 +340,6 @@ pub fn build_prompt() -> Element {
                     rows: 1,
                     placeholder: if images { tr("Опишите изображение…") } else { tr("Напишите сообщение…") },
                     "aria-label": if images { tr("Описание изображения") } else { tr("Сообщение") },
-                    value: "{draft.text}",
                     "aria-autocomplete": if images { None } else { Some("list") },
                     "aria-controls": open.then_some("prompt-mentions"),
                     "aria-activedescendant": (!no_choices).then(|| format!("prompt-mention-{highlighted}")),

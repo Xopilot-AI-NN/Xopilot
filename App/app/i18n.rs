@@ -814,6 +814,21 @@ pub fn english(label: &str) -> &str {
             "Cached this session"
         }
         "Размышляю" => "Thinking",
+        "Размышлял" => "Thought",
+        "Память извлечена" => {
+            "Memory retrieved"
+        }
+        "Чтение памяти" => "Reading memory",
+        "Память обновлена" => {
+            "Memory updated"
+        }
+        "Запись удалена" => "Entry deleted",
+        "Список прошлых чатов" => {
+            "Recent chats"
+        }
+        "Продолжить в этом же сообщении" => {
+            "Continue in this message"
+        }
         "Анализирую запрос" => {
             "Analyzing request"
         }
@@ -1219,6 +1234,9 @@ pub fn english(label: &str) -> &str {
         "Жду ответ модели…" => {
             "Waiting for model…"
         }
+        "Подключение · жду ответ модели…" => {
+            "Connecting · waiting for model…"
+        }
         "Получаю ответ…" => {
             "Receiving reply…"
         }
@@ -1238,7 +1256,9 @@ pub fn english(label: &str) -> &str {
             "Dock to the right of chat"
         }
         "Звук и захват" => "Audio and capture",
-        "Импортировать чат" => "Import chat",
+        "Импортировать чат" => {
+            "Import chat"
+        }
         "Копировать содержимое Canvas" => {
             "Copy Canvas content"
         }
@@ -1253,7 +1273,9 @@ pub fn english(label: &str) -> &str {
         }
         "Развернуть код" => "Expand code",
         "Свернуть код" => "Collapse code",
-        "Сохранить изменения" => "Save changes",
+        "Сохранить изменения" => {
+            "Save changes"
+        }
         "Сохранённых Canvas пока нет" => {
             "No saved Canvas yet"
         }

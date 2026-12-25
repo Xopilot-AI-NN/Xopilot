@@ -156,8 +156,7 @@ pub(crate) fn classify(
             RiskLevel::Medium,
         )),
         "save_memory" | "save_memory_batch"
-        | "delete_memory"
-        | "list_recent_chats" => Some((
+        | "delete_memory" | "list_recent_chats" => Some((
             OperationKind::SensitivePrivacy,
             RiskLevel::High,
         )),

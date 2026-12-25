@@ -85,7 +85,10 @@ if (!window.xopilotSetInsets) {
     window.addEventListener('resize', schedule);
     window.addEventListener('xopilot-resume', () => {
         // Кадр, заказанный перед уходом в фон, мог так и не выполниться.
-        if (frame) window.cancelAnimationFrame(frame);
+        if (frame) {
+            window.cancelAnimationFrame(frame);
+            frame = 0;
+        }
         resetComposer();
         lastHeight = null;
         update();

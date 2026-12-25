@@ -27,7 +27,7 @@
     align-items: center;
     padding: 8px 0;
     border: 2px solid var(--outline);
-    border-radius: 8px;
+    border-radius: 16px;
     background: var(--rail);
 }
 
@@ -397,11 +397,35 @@
     font-size: 14px;
 }
 
+.reply-recovery-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    inline-size: calc(100% - 40px);
+    margin: 2px auto 0;
+}
+
 .message-action.message-retry {
     width: auto;
     gap: 4px;
     padding-inline: 5px;
     font-size: .75rem;
+}
+
+.message-action.message-recovery-btn {
+    min-height: 26px;
+    padding: 2px 9px;
+    border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--surface) 60%, transparent);
+    font-size: .74rem;
+    line-height: 1.2;
+}
+
+.message-action.message-recovery-btn:hover:not(:disabled) {
+    border-color: var(--accent);
+    color: var(--text);
 }
 
 .message-retry:disabled {

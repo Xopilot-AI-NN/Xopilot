@@ -7,14 +7,36 @@ fn escaped(text: &str) -> String {
     quick_xml::escape::escape(text).into_owned()
 }
 
-/// Создаёт переносимый документ OOXML и атомарно публикует его в exports.
+/// Создаёт переносимый документ OOXML и атомарно публикует его в `Documents/Xopilot`.
 pub fn save(
     title: &str,
     content: &str,
     format: &str,
 ) -> Result<PathBuf> {
-    let root =
-        super::paths::app_data_dir()?.join("exports");
+    #[cfg(target_os = "android")]
+    if !cfg!(feature = "dev-test") {
+        let temp = tempfile::tempdir()?;
+        let generated =
+            save_at(temp.path(), title, content, format)?;
+        let name = generated
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("document.bin")
+            .to_owned();
+        let bytes = std::fs::read(&generated)?;
+        let mime = if format == "docx" {
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        } else {
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        };
+        if super::android_exports::publish_document(
+            &name, &bytes, mime,
+        )? {
+            return Ok(PathBuf::from("Documents/Xopilot")
+                .join(name));
+        }
+    }
+    let root = super::exports::export_dir()?;
     save_at(&root, title, content, format)
 }
 

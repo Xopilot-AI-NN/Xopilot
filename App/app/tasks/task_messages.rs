@@ -41,7 +41,7 @@ pub fn build_task_messages(
                 .ends_with("запрос к модели"))
     {
         if value.streaming.is_empty() {
-            "Жду ответ модели…"
+            "Подключение · жду ответ модели…"
         } else {
             "Получаю ответ…"
         }

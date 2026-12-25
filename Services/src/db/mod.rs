@@ -751,13 +751,20 @@ impl Database {
     pub fn get_material_meta(
         &self,
         path: &str,
-    ) -> Result<Option<(String, String, i64, Option<String>)>> {
+    ) -> Result<Option<(String, String, i64, Option<String>)>>
+    {
         let mut stmt = self.conn.prepare(
             "SELECT name, mime, size, thumbnail FROM material_blobs WHERE path = ?1",
         )?;
-        let mut rows = stmt.query_map(params![path], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
-        })?;
+        let mut rows =
+            stmt.query_map(params![path], |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                ))
+            })?;
         match rows.next() {
             Some(row) => Ok(Some(row?)),
             None => Ok(None),
@@ -772,9 +779,10 @@ impl Database {
         let mut stmt = self.conn.prepare(
             "SELECT name, mime, data FROM material_blobs WHERE path = ?1",
         )?;
-        let mut rows = stmt.query_map(params![path], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-        })?;
+        let mut rows =
+            stmt.query_map(params![path], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            })?;
         match rows.next() {
             Some(row) => Ok(Some(row?)),
             None => Ok(None),
@@ -782,7 +790,10 @@ impl Database {
     }
 
     /// Удаляет кэшированное тело материала из БД.
-    pub fn delete_material_blob(&self, path: &str) -> Result<bool> {
+    pub fn delete_material_blob(
+        &self,
+        path: &str,
+    ) -> Result<bool> {
         Ok(self.conn.execute(
             "DELETE FROM material_blobs WHERE path = ?1",
             params![path],

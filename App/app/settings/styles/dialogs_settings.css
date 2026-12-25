@@ -311,7 +311,7 @@
     align-items: center;
     justify-content: center;
     border-radius: 50%;
-    background: linear-gradient(135deg, #00d6a3, #08a9d9, #7657ff);
+    /*background: linear-gradient(135deg, #00d6a3, #08a9d9, #7657ff);*/
     color: #fff;
     overflow: hidden;
 }

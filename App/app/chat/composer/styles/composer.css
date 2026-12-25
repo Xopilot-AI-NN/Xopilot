@@ -26,6 +26,14 @@
     color: var(--body);
     line-height: 24px;
     resize: none;
+    user-select: text;
+    -webkit-user-select: text;
+}
+
+.composer textarea:focus,
+.composer textarea:focus-visible {
+    outline: 0;
+    box-shadow: none;
 }
 
 .prompt-mentions {

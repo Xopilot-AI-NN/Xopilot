@@ -4,6 +4,9 @@
 pub(crate) mod generated_images;
 #[path = "../image_generation.rs"]
 pub(crate) mod image_generation;
+#[allow(dead_code)]
+#[path = "../music_generation.rs"]
+pub(crate) mod music_generation;
 #[path = "../reasoning.rs"]
 pub mod reasoning;
 

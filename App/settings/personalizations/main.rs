@@ -23,7 +23,6 @@ pub fn build_personalizations(
     let editor_form = use_signal(|| None);
     let mut saving = use_signal(|| false);
     let mut saving_ui = use_signal(|| false);
-    let mut language = use_signal(|| "ru".to_owned());
     let mut auto_chat_title = use_signal(|| true);
     let mut status = use_signal(String::new);
     let mut loaded = use_signal(|| false);
@@ -57,7 +56,7 @@ pub fn build_personalizations(
                     .unwrap_or_else(|| "auto".into()))
             })?;
             backend.set(selected_backend);
-            let (personal, saved_language, saved_auto_title) =
+            let (personal, saved_auto_title) =
                 services::runtime::blocking(move || {
                     store.with(|db| {
                         Ok((
@@ -65,10 +64,6 @@ pub fn build_personalizations(
                                 "personal_instructions",
                             )?
                             .unwrap_or_default(),
-                            db.get_setting(
-                                "response_language",
-                            )?
-                            .unwrap_or_else(|| "ru".into()),
                             db.get_setting(
                                 services::chat_title::SETTING_KEY,
                             )?
@@ -80,7 +75,6 @@ pub fn build_personalizations(
                 .await?;
             saved_memory.set(personal.clone());
             memory.set(personal);
-            language.set(saved_language);
             auto_chat_title.set(saved_auto_title);
             loaded.set(true);
             Ok(())
@@ -256,53 +250,6 @@ pub fn build_personalizations(
                         spawn(async move {
                             let _ = done_rx.await;
                             saving_ui.set(false);
-                        });
-                    },
-                }
-            }
-            div {
-                class: "preference-row",
-                div {
-                    class: "preference-heading",
-                    span {
-                        class: "preference-icon tone-navigate",
-                        icons::build_icon {
-                            name: "language",
-                        }
-                    }
-                    span {
-                        class: "catalog-copy",
-                        strong {
-                            {tr("Язык ответов ИИ")}
-                        }
-                        small {
-                            {tr("Предпочтительный язык обычного чата и Live")}
-                        }
-                    }
-                }
-                crate::app::shared::select::build_select {
-                    id: "language-choice",
-                    label: tr("Язык ответов ИИ"),
-                    value: language.read().clone(),
-                    options: vec![("ru".into(), "Русский".into()), ("en".into(), "English".into())],
-                    onchange: move |value: String| {
-                        language.set(value.clone());
-                        spawn(async move {
-                            let result = async {
-                                let store = state::store(state)?;
-                                services::runtime::blocking(move || {
-                                        store
-                                            .with(|db| {
-                                                db.set_setting("response_language", &value)?;
-                                                Ok(())
-                                            })
-                                    })
-                                    .await?;
-                                status.set("Язык ответов сохранён".into());
-                                Ok(())
-                            }
-                                .await;
-                            state::report(state, result);
                         });
                     },
                 }

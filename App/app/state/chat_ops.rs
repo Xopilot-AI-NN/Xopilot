@@ -330,7 +330,6 @@ pub async fn export_chat(
     mut state: Signal<AppState>,
 ) -> Result<()> {
     let store = store(state)?;
-    let root = services::paths::app_data_dir()?;
     let id =
         state.read().active.context("Чат не выбран")?;
     let path = services::runtime::blocking(move || {
@@ -341,8 +340,7 @@ pub async fn export_chat(
                 .find(|c| c.0 == id)
                 .map(|c| c.1)
                 .unwrap_or_default();
-            services::exports::save_markdown_at(
-                &root,
+            services::exports::save_markdown(
                 &title,
                 &db.get_messages(id)?,
             )
@@ -362,8 +360,9 @@ pub async fn import_chat(
     file_name: String,
     bytes: Vec<u8>,
 ) -> Result<()> {
-    let text = String::from_utf8(bytes)
-        .context("Файл чата должен быть в кодировке UTF-8")?;
+    let text = String::from_utf8(bytes).context(
+        "Файл чата должен быть в кодировке UTF-8",
+    )?;
     let (parsed_title, messages) =
         services::exports::parse_markdown(&text);
     anyhow::ensure!(
@@ -387,7 +386,12 @@ pub async fn import_chat(
             let id = db.create_chat(&title)?;
             for (role, content) in messages {
                 db.append_chat_message(
-                    id, &role, &content, None, &[], None,
+                    id,
+                    &role,
+                    &content,
+                    None,
+                    &[],
+                    None,
                     false,
                 )?;
             }

@@ -14,6 +14,19 @@ case "${1:-quick}" in
     ./scripts/build_desktop.sh --dev-test
     node scripts/tests/check-ui.cjs
     ;;
+  both|previews)
+    if [[ "$1" == "previews" ]]; then
+      export XOPILOT_SAVE_PREVIEWS=1
+    fi
+    node scripts/tests/check-ui.cjs &
+    pid_desktop=$!
+    node scripts/tests/check-android-ui.cjs "${2:-target/xopilot-dev-test.apk}" &
+    pid_android=$!
+    status=0
+    wait "$pid_desktop" || status=1
+    wait "$pid_android" || status=1
+    exit "$status"
+    ;;
   apk)
     if [[ $# -eq 1 ]]; then
       ./scripts/build_android.sh --dev-test
@@ -53,6 +66,6 @@ case "${1:-quick}" in
     fi
     cargo run -p xopilot --no-default-features --locked --example local_team_smoke -- "$2"
     ;;
-  *) echo 'Режимы: quick | full | ui | bridges | flowmap | apk | apk-check [путь/к/APK] | model /путь/к/модели | team /путь/к/модели' >&2; exit 2 ;;
+  *) echo 'Режимы: quick | full | ui | both | previews | bridges | flowmap | apk | apk-check [путь/к/APK] | model /путь/к/модели | team /путь/к/модели' >&2; exit 2 ;;
 esac
 echo 'Проверки завершились успешно.'

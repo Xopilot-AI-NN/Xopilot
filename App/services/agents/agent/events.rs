@@ -55,6 +55,10 @@ pub enum Event {
         state: &'static str,
         seconds: f64,
     },
+    AssistantNote {
+        id: usize,
+        text: String,
+    },
     ResetText,
     Text(String),
     Progress(String),

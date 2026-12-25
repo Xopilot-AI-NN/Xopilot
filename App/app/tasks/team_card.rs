@@ -25,6 +25,7 @@ fn state_label(state: &str) -> &'static str {
     }
 }
 
+#[cfg(test)]
 fn coordinator_subtitle(team: &TeamState) -> String {
     if team.done {
         team.summary.clone().unwrap_or_else(|| {
@@ -42,6 +43,7 @@ fn coordinator_subtitle(team: &TeamState) -> String {
     }
 }
 
+#[cfg(test)]
 fn count_summary(team: &TeamState) -> String {
     let total = team.members.len();
     let active = team.active_count();
@@ -76,58 +78,44 @@ fn member_status_text(member: &TeamMemberState) -> String {
 #[component]
 pub fn build_team_card(team: TeamState) -> Element {
     let state = use_context::<Signal<AppState>>();
-    let mut expanded = use_signal(|| false);
     if team.members.is_empty() {
         return rsx! {};
     }
     let busy = use_memo(move || state.read().busy);
     let active_run = !team.done && busy();
-    let subtitle = coordinator_subtitle(&team);
-    let counts = count_summary(&team);
-    let details_open = *expanded.read();
+    let total = team.members.len();
+    let active = team.active_count();
+    let done = team
+        .members
+        .iter()
+        .filter(|m| m.state == "completed")
+        .count();
+    let inline_label = if team.done {
+        format!("{} · {done}/{total}", tr("Команда"))
+    } else if active > 0 {
+        format!(
+            "{} · {active}/{total}",
+            tr("Команда · в работе")
+        )
+    } else {
+        format!("{} · {total}", tr("Команда"))
+    };
     rsx! {
-
-        section {
-            class: "team-card",
+        div {
+            class: "team-inline-row",
             role: "status",
             "aria-label": "Команда адаптивного агента",
-            div { class: "team-card-header",
-                div { class: "team-card-title",
-                    span { class: "team-member-marker",
-                        if team.done { "✓" } else { "◌" }
-                    }
-                    strong { {tr("Адаптивный агент")} }
-                    span { class: "team-card-subtitle", "{subtitle}" }
-                    span { class: "team-card-meta", "· {counts}" }
-                }
-                div { class: "team-card-actions",
-                    button {
-                        class: "team-card-stop",
-                        r#type: "button",
-                        "aria-expanded": details_open,
-                        onclick: move |_| expanded.toggle(),
-                        if details_open { "Скрыть" } else { "Подробнее" }
-                    }
-                    if active_run {
-                        button {
-                            class: "team-card-stop team-card-stop-danger",
-                            r#type: "button",
-                            onclick: move |_| {
-                                let app = state.read();
-                                if let Some(control) = app.agent_control.as_ref() {
-                                    control.cancel_team();
-                                }
-                                if let Some(token) = app.cancelled.as_ref() {
-                                    token.cancel();
-                                }
-                            },
-                            {tr("Остановить")}
-                        }
+            details {
+                class: "claude-inline-disclosure work-disclosure team-inline",
+                "data-state": if active_run { "running" } else { "completed" },
+                summary { class: "claude-inline-summary",
+                    span { class: "claude-inline-title", "{inline_label}" }
+                    span {
+                        class: "work-caret claude-caret",
+                        crate::app::shared::icons::build_icon { name: "expand_more" }
                     }
                 }
-            }
-            if details_open {
-                div { class: "team-card-details",
+                div { class: "claude-expanded-body team-card-details work-reveal",
                     for (index, member) in team.members.iter().enumerate() {
                         div {
                             key: "detail-{index}",
@@ -165,6 +153,22 @@ pub fn build_team_card(team: TeamState) -> Element {
                             }
                         }
                     }
+                }
+            }
+            if active_run {
+                button {
+                    class: "team-card-stop team-card-stop-danger",
+                    r#type: "button",
+                    onclick: move |_| {
+                        let app = state.read();
+                        if let Some(control) = app.agent_control.as_ref() {
+                            control.cancel_team();
+                        }
+                        if let Some(token) = app.cancelled.as_ref() {
+                            token.cancel();
+                        }
+                    },
+                    {tr("Остановить")}
                 }
             }
         }

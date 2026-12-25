@@ -586,9 +586,6 @@ pub fn build_chat() -> Element {
                             if let Some(status) = statuses.get(&item.id) {
                                 if *status != RequestStatus::Completed {
                                     small { class: "chat-request-status", role: "status", {status.label()} }
-                                    if matches!(status, RequestStatus::Failed | RequestStatus::Interrupted) && !replies.contains_key(&item.id) {
-                                        message::RetryReply { request: item.id }
-                                    }
                                 } else if clarifications.contains(&item.id) {
                                     small { class: "chat-request-status", {tr("Уточнение обработано")} }
                                 }
@@ -602,6 +599,11 @@ pub fn build_chat() -> Element {
                                     actions: actions.get(&item.id).cloned().unwrap_or_default(),
                                     active: active_request == Some(item.id),
                                 }
+                            }
+                            if statuses.get(&item.id).is_some_and(|status| matches!(status, RequestStatus::Failed | RequestStatus::Interrupted))
+                                && !replies.contains_key(&item.id)
+                            {
+                                message::RecoveryActions { request: item.id }
                             }
                             if stream_after == Some(item.id) {
                                 crate::app::shared::components::reply_activity::build_reply_activity {
