@@ -20,6 +20,7 @@ pub struct Prepared {
     pub session: ui_session::Session,
     pub english_ui: bool,
     pub notifications_muted: bool,
+    pub privacy_blur_media: bool,
 }
 
 static PREPARATION: OnceLock<
@@ -65,6 +66,10 @@ fn load() -> Result<Prepared> {
         Ok(db.get_setting("app_notifications")?.as_deref()
             == Some("false"))
     })?;
+    let privacy_blur_media = store.with(|db| {
+        Ok(db.get_setting("privacy_blur_media")?.as_deref()
+            == Some("true"))
+    })?;
     tracing::info!(
         prepare_ms = began.elapsed().as_millis(),
         "Хранилище подготовлено"
@@ -77,6 +82,7 @@ fn load() -> Result<Prepared> {
         actions,
         session,
         notifications_muted,
+        privacy_blur_media,
         english_ui,
     })
 }

@@ -15,7 +15,7 @@ pub use chat_ops::{
     new_chat, new_project_chat, switch_chat,
 };
 pub use generation_runner::{
-    answer_action, cancel, send, send_live,
+    answer_action, answer_question, cancel, send, send_live,
 };
 pub(crate) use generation_runner::{
     continue_request, retry, send_pending,

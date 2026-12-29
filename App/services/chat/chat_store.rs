@@ -15,6 +15,8 @@ pub struct Chat {
     pub id: i64,
     pub title: String,
     pub count: i64,
+    #[serde(default)]
+    pub workspace_name: Option<String>,
 }
 
 pub struct Snapshot {
@@ -31,10 +33,23 @@ pub struct Snapshot {
 
 /// Собирает элементы истории с названиями и привязками к проектам.
 pub fn list_chat_items(db: &Database) -> Result<Vec<Chat>> {
+    let spaces = super::workspaces::read_workspaces(db).ok();
     Ok(db
         .list_chat_summaries()?
         .into_iter()
-        .map(|(id, title, count)| Chat { id, title, count })
+        .map(|(id, title, count)| {
+            let workspace_name = spaces
+                .as_ref()
+                .and_then(|s| s.for_chat(id))
+                .map(|w| w.name.clone())
+                .filter(|n| !n.trim().is_empty());
+            Chat {
+                id,
+                title,
+                count,
+                workspace_name,
+            }
+        })
         .collect())
 }
 
@@ -90,4 +105,64 @@ pub async fn snapshot(
     requested: Option<i64>,
 ) -> Result<Snapshot> {
     store.run(move |db| load(db, requested)).await
+}
+
+/// Находит пустой чат, который можно открыть вместо создания нового.
+/// Чаты проектов и чаты с черновиком не подходят.
+pub(crate) fn reusable_empty_chat(
+    db: &Database,
+) -> Result<Option<i64>> {
+    let spaces = super::workspaces::read_workspaces(db)?;
+    for (id, title, _) in db.list_chats()? {
+        if title == "Новый чат"
+            && spaces.for_chat(id).is_none()
+            && read_draft(db, id).is_ok_and(|saved| {
+                saved == Draft::default()
+            })
+            && db.get_messages(id)?.is_empty()
+        {
+            return Ok(Some(id));
+        }
+    }
+    Ok(None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::services::drafts::write_draft;
+
+    #[test]
+    fn only_an_empty_chat_without_a_draft_is_reused() {
+        let db =
+            Database::open(":memory:", "test-key").unwrap();
+        let chat = db.create_chat("Новый чат").unwrap();
+        assert_eq!(
+            reusable_empty_chat(&db).unwrap(),
+            Some(chat)
+        );
+        let draft = Draft {
+            text: "длинный текст".into(),
+            ..Draft::default()
+        };
+        write_draft(&db, chat, &draft).unwrap();
+        assert_eq!(reusable_empty_chat(&db).unwrap(), None);
+    }
+
+    #[test]
+    fn empty_project_chat_is_not_reused() {
+        let db =
+            Database::open(":memory:", "test-key").unwrap();
+        let chat = db.create_chat("Новый чат").unwrap();
+        db.set_setting(
+            crate::services::workspaces::KEY,
+            &serde_json::json!({
+                "items": [{"id": "w", "name": "Проект"}],
+                "chats": {chat.to_string(): "w"}
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert_eq!(reusable_empty_chat(&db).unwrap(), None);
+    }
 }

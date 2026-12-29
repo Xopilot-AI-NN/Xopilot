@@ -232,6 +232,7 @@ pub fn build_menu_overlay() -> Element {
     };
     let profile = use_profile_summary(state);
     let mut projects = use_signal(|| false);
+    let mut tab_switched = use_signal(|| false);
     let mut pins = use_signal(Pins::new);
     let toggle = use_callback(move |key: String| {
         toggle_pin(state, pins, key)
@@ -324,55 +325,71 @@ pub fn build_menu_overlay() -> Element {
                 },
                 div { class:"drawer-tabs",
                     for (tab,label) in [(false,"Чаты"),(true,"Рабочие пространства")] {
-                        button { "aria-pressed":projects()==tab, onclick: move |_| {selected.set(None);projects.set(tab);}, {tr(label)} }
+                        button {
+                            "aria-pressed": projects() == tab,
+                            onclick: move |_| {
+                                if projects() != tab {
+                                    tab_switched.set(true);
+                                }
+                                selected.set(None);
+                                projects.set(tab);
+                            },
+                            {tr(label)}
+                        }
                     }
                 }
-                if projects() && open {
-                    DrawerProjects { pins, toggle }
-                } else {
-                nav {
-                    class: "drawer-navigation",
-                    button {
-                        class: "drawer-item",
-                        disabled: changing_chat,
-                        onclick: move |_| {
-                            spawn(async move {
-                                let result = state::new_chat(state).await;
-                                state::report(state, result);
-                            });
-                        },
-                        span {
-                            class: "drawer-badge tone-create",
-                            icons::build_icon {
-                                name: "add_comment",
-                            }
-                        }
-                        span {
-                            {tr("Новый чат")}
-                        }
-                    }
-                    for (icon, label, screen) in [
-                        ("chat_bubble_outline", "Все чаты", Screen::Chats),
-                        ("library_books_outlined", "Материалы", Screen::Materials),
-                        ("lock_outlined", "Защищённые чаты", Screen::Private),
-                    ]
-                    {
-                        button {
-                            class: "drawer-item",
-                            onclick: move |_| state::navigate(state, screen),
-                            span {
-                                class: "drawer-badge tone-navigate",
-                                icons::build_icon {
-                                    name: icon,
+                div {
+                    key: if projects() { "drawer-tab-projects" } else { "drawer-tab-chats" },
+                    class: "drawer-tab-panel",
+                    "data-tab": if projects() { "projects" } else { "chats" },
+                    "data-switched": if tab_switched() { "true" } else { "false" },
+                    if projects() && open {
+                        DrawerProjects { pins, toggle }
+                    } else {
+                        nav {
+                            class: "drawer-navigation",
+                            button {
+                                class: "drawer-item",
+                                disabled: changing_chat,
+                                onclick: move |_| {
+                                    spawn(async move {
+                                        let result = state::new_chat(state).await;
+                                        state::report(state, result);
+                                    });
+                                },
+                                span {
+                                    class: "drawer-badge tone-create",
+                                    icons::build_icon {
+                                        name: "add_comment",
+                                    }
+                                }
+                                span {
+                                    {tr("Новый чат")}
                                 }
                             }
-                            span {
-                                {tr(label)}
+                            for (icon, label, screen) in [
+                                ("chat_bubble_outline", "Все чаты", Screen::Chats),
+                                ("library_books_outlined", "Материалы", Screen::Materials),
+                                ("lock_outlined", "Защищённые чаты", Screen::Private),
+                            ]
+                            {
+                                button {
+                                    class: "drawer-item",
+                                    onclick: move |_| state::navigate(state, screen),
+                                    span {
+                                        class: "drawer-badge tone-navigate",
+                                        icons::build_icon {
+                                            name: icon,
+                                        }
+                                    }
+                                    span {
+                                        {tr(label)}
+                                    }
+                                }
                             }
                         }
+                        DrawerHistory { selected, pins }
                     }
-                }
-                DrawerHistory { selected, pins }
                 }
                 div {
                     class: "drawer-bottom drawer-account-row",
@@ -438,8 +455,17 @@ fn ChatActions(
             label: tr("Действия чата"),
             onclose: move |_| selected.set(None),
             if confirm() {
-                p { class: "popover-description", {tr("Удалить чат?")} }
-                button { class: "popup-item", onclick: move |_| selected.set(None), {tr("Отмена")} }
+                p {
+                    class: "popover-description",
+                    style: "margin: 0 0 4px; padding: 6px 12px 8px; font-weight: 600; font-size: 13px; border-bottom: 1px solid var(--line);",
+                    {tr("Удалить чат?")}
+                }
+                button {
+                    class: "popup-item",
+                    onclick: move |_| selected.set(None),
+                    icons::build_icon { name: "close" }
+                    {tr("Отмена")}
+                }
                 button {
                     class: "popup-item danger",
                     disabled: locked,
@@ -468,9 +494,17 @@ fn ChatActions(
                     icons::build_icon { name: "chat_bubble_outline" }
                     {tr("Открыть")}
                 }
-                button { class:"popup-item",
+                button {
+                    class: "popup-item",
                     onclick: move |_| { selected.set(None); toggle.call(format!("chat:{id}")); },
-                    if pins.read().contains(&format!("chat:{id}")) { "★ " {tr("Открепить")} } else { "☆ " {tr("Закрепить")} }
+                    icons::build_icon {
+                        name: if pins.read().contains(&format!("chat:{id}")) {
+                            "star"
+                        } else {
+                            "star_outline"
+                        }
+                    }
+                    if pins.read().contains(&format!("chat:{id}")) { {tr("Открепить")} } else { {tr("Закрепить")} }
                 }
                 button {
                     class: "popup-item",
@@ -608,7 +642,7 @@ fn DrawerHistory(
                         icons::build_icon { name: "chat_bubble_outline" }
                         span { class: "recent-chat-copy",
                             strong { if pins.read().contains(&format!("chat:{}",chat.id)) { "★ " } {crate::app::i18n::chat_title(&chat.title)} }
-                            small { {crate::app::i18n::message_count(chat.count)} }
+                            small { {crate::app::i18n::chat_subtitle(chat.workspace_name.as_deref(), chat.count)} }
                         }
                         span { class: "recent-chat-tail",
                             if busy {

@@ -25,6 +25,8 @@ pub(super) struct Prepared {
     pub(super) frames: Vec<Frame>,
     pub(super) audio: Option<String>,
     pub(super) warning: String,
+    #[serde(default)]
+    pub(super) transcript: Option<String>,
 }
 #[derive(Serialize, Deserialize)]
 struct Response {
@@ -234,7 +236,14 @@ pub fn read(
             .images
             .push(BASE64_STANDARD.decode(frame.data)?);
     }
-    if let Some(audio) = result.audio {
+    if let Some(transcript) = result.transcript {
+        let transcript = transcript.trim();
+        if !transcript.is_empty() {
+            parts.text_notes.push(format!(
+                "Расшифровка аудио:\n{transcript}"
+            ));
+        }
+    } else if let Some(audio) = result.audio {
         parts.audio.push(BASE64_STANDARD.decode(audio)?);
     }
     Ok(parts)
@@ -375,6 +384,128 @@ pub async fn prepare_history(
     Ok(())
 }
 
+fn write_cache(cache: &Path, response: &Response) -> Result<()> {
+    let parent = cache
+        .parent()
+        .context("Некорректный путь кеша медиа")?;
+    std::fs::create_dir_all(parent)?;
+    let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
+    let bytes = serde_json::to_vec(response)?;
+    ensure!(
+        bytes.len() as u64 <= MAX_CACHE,
+        "Кеш медиа слишком большой"
+    );
+    std::io::Write::write_all(temporary.as_file_mut(), &bytes)?;
+    temporary.persist(cache).map_err(|error| error.error)?;
+    Ok(())
+}
+
+/// Расшифровывает аудиодорожки вложений через выбранную «Модель Live»,
+/// если она отличается от модели чата. Результат кешируется рядом с кадрами.
+pub async fn transcribe_history(
+    store: &super::db::Store,
+    history: &[advanced_xopilot::db::StoredMessage],
+    token: &CancellationToken,
+) -> Result<()> {
+    let choice_store = store.clone();
+    let audio_config = super::runtime::blocking(move || {
+        if super::generation::live_choice(&choice_store)? == "chat" {
+            return Ok(None);
+        }
+        match super::generation::audio_configuration(&choice_store) {
+            Ok(config) => Ok(Some(config)),
+            Err(error) => {
+                tracing::warn!("Модель Live недоступна для расшифровки вложения: {error}");
+                Ok(None)
+            }
+        }
+    })
+    .await?;
+    let Some(audio_config) = audio_config else {
+        return Ok(());
+    };
+    for message in history {
+        for (_, path) in &message.attachments {
+            let path = PathBuf::from(path);
+            if kind(&path).is_none() {
+                continue;
+            }
+            ensure!(
+                !token.is_cancelled(),
+                "Подготовка медиа отменена"
+            );
+            let loaded = super::runtime::blocking(move || {
+                let mut bytes = Vec::new();
+                std::fs::File::open(&path)?
+                    .take(MAX_FILE_BYTES + 1)
+                    .read_to_end(&mut bytes)?;
+                ensure!(
+                    bytes.len() as u64 <= MAX_FILE_BYTES,
+                    "Размер файла превышает 32 МиБ"
+                );
+                let cache = cache_path(&path, &bytes)?;
+                let response = cached(&cache)?;
+                if !response.ok {
+                    return Ok(None);
+                }
+                let Some(result) = response.result.as_ref() else {
+                    return Ok(None);
+                };
+                if result.transcript.is_some() {
+                    return Ok(None);
+                }
+                let Some(audio) = result.audio.as_ref() else {
+                    return Ok(None);
+                };
+                let wav = BASE64_STANDARD.decode(audio)?;
+                Ok(Some((cache, response, wav)))
+            })
+            .await;
+            let Some((cache, mut response, wav)) = (match loaded {
+                Ok(value) => value,
+                Err(error) => {
+                    tracing::warn!(
+                        "Не удалось прочитать кеш аудио для расшифровки: {error}"
+                    );
+                    continue;
+                }
+            }) else {
+                continue;
+            };
+            let transcript = match super::api_chat::REQUEST_STORE
+                .scope(
+                    store.clone(),
+                    super::voice::transcribe(
+                        audio_config.clone(),
+                        wav,
+                        token.clone(),
+                    ),
+                )
+                .await
+            {
+                Ok(text) => text,
+                Err(error) => {
+                    if token.is_cancelled() {
+                        return Err(error);
+                    }
+                    tracing::warn!(
+                        "Не удалось расшифровать аудио вложения: {error}"
+                    );
+                    continue;
+                }
+            };
+            if let Some(result) = response.result.as_mut() {
+                result.transcript = Some(transcript);
+            }
+            super::runtime::blocking(move || {
+                write_cache(&cache, &response)
+            })
+            .await?;
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -401,6 +532,7 @@ mod tests {
             frames: vec![],
             audio: None,
             warning: String::new(),
+            transcript: None,
         };
         assert!(validate(&prepared).is_err());
         prepared.audio =

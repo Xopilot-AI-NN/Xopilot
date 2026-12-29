@@ -337,9 +337,25 @@ pub(super) struct ReplyUpdates {
     pub(super) text: String,
     pub(super) summaries:
         std::collections::HashMap<usize, String>,
+    finished: bool,
+    replace: bool,
 }
 
 impl ReplyUpdates {
+    /// Готовый ответ агента заменяет показанный черновик целиком.
+    pub(super) fn finish(&mut self, answer: &str) {
+        self.text = answer.to_owned();
+        self.finished = true;
+        self.replace = true;
+    }
+
+    /// Добавляет фрагмент черновика, пока готовый ответ не пришёл.
+    pub(super) fn preview(&mut self, text: &str) {
+        if !self.finished {
+            self.text.push_str(text);
+        }
+    }
+
     pub(super) fn pending(&self) -> bool {
         !self.text.is_empty() || !self.summaries.is_empty()
     }
@@ -355,7 +371,11 @@ impl ReplyUpdates {
         }
         let mut app = state.write();
         if !self.text.is_empty() {
+            let replace = std::mem::take(&mut self.replace);
             app.with_run_mut(chat, |run| {
+                if replace {
+                    run.streaming.clear();
+                }
                 run.streaming.push_str(&self.text)
             });
             self.text.clear();
@@ -485,6 +505,7 @@ async fn send_one(
         // Кодеки WebView работают в UI-контексте. Подготовленные данные
         // кешируются по содержимому и повторно используются из истории.
         services::media::prepare_history(&history, &token).await?;
+        services::media::transcribe_history(&store, &history, &token).await?;
         let worker_store = store.clone();
         let worker_workspace = workspace.clone();
         let messages = services::runtime::blocking(move || {
@@ -587,7 +608,7 @@ async fn send_one(
                     match delta {
                         Some(delta) => {
                             if agent_settings.enabled {
-                                updates.text.push_str(&delta);
+                                updates.finish(&delta);
                             }
                         },
                         None => text_open = false,
@@ -596,9 +617,9 @@ async fn send_one(
                 event = event_rx.recv(), if events_open => {
                     match event {
                         Some(services::agent::Event::Text(text)) => {
-                            updates.text.push_str(&text);
+                            updates.preview(&text);
                         },
-                        Some(services::agent::Event::ResetText) => {
+                        Some(services::agent::Event::ResetText) => if !updates.finished {
                             updates.text.clear();
                             state.write().with_run_mut(id, |run| run.streaming.clear());
                         }
@@ -686,6 +707,17 @@ async fn send_one(
                                 action.state = "approval".into();
                             }
                             value.with_run_mut(id, |run| *run.approval = Some(approval));
+                            if value.active != Some(id) {
+                                value.unread_chats.insert(id);
+                            }
+                        }
+                        Some(services::agent::Event::Question(question)) => {
+                            let mut value = state.write();
+                            if let Some(action) = value.action_history.entry(request_id).or_default().iter_mut().rev()
+                                .find(|a| a.state == "running" && !a.is_service_step() && a.tool != task_history::TEAM_SUMMARY) {
+                                action.state = "approval".into();
+                            }
+                            value.with_run_mut(id, |run| *run.question = Some(question));
                             if value.active != Some(id) {
                                 value.unread_chats.insert(id);
                             }
@@ -948,7 +980,7 @@ async fn send_one(
     {
         let mut value = state.write();
         value.live_tokens.remove(&request_id);
-        value.with_run_mut(id, |run| *run.approval = None);
+        value.clear_pending_prompts(id);
         if value.active == Some(id) {
             value.agent_control = None;
             value.agent_progress.clear();
@@ -1075,6 +1107,33 @@ pub fn answer_action(
     }
 }
 
+/// Передаёт выбранный вариант или текст «Другое» в ожидающий инструмент ask_user.
+pub fn answer_question(
+    mut state: Signal<AppState>,
+    answer: Option<String>,
+) {
+    let mut value = state.write();
+    if let Some(question) = value.question.take() {
+        if let Some(request) = value.active_request
+            && let Some(actions) =
+                value.action_history.get_mut(&request)
+        {
+            for action in actions
+                .iter_mut()
+                .filter(|action| action.state == "approval")
+            {
+                action.state = if answer.is_some() {
+                    "running"
+                } else {
+                    "failed"
+                }
+                .into();
+            }
+        }
+        question.answer(answer);
+    }
+}
+
 /// Отменяет активную генерацию и выполняемые инструменты через общий токен.
 pub fn cancel(state: Signal<AppState>) {
     // Отмена останавливает текущую серию. Другие отправленные сообщения ждут своей очереди.
@@ -1138,7 +1197,7 @@ fn set_request_statuses_for(
     }
 }
 
-fn update_team(
+pub(super) fn update_team(
     actions: &mut Vec<Action>,
     event: services::agent::TeamSignal,
 ) {
@@ -1149,14 +1208,22 @@ fn update_team(
             "role": member.role, "task": member.task, "state": "pending"
         })).collect::<Vec<_>>();
         actions.push(Action {
-            id: usize::MAX - 3,
+            id: usize::MAX
+                - 1000
+                - actions
+                    .iter()
+                    .filter(|action| {
+                        action.tool
+                            == task_history::TEAM_SUMMARY
+                    })
+                    .count(),
             tool: task_history::TEAM_SUMMARY.into(),
             state: "running".into(),
             output: json!({"members": members}),
             ..Default::default()
         });
     } else if let Some(action) =
-        actions.iter_mut().find(|action| {
+        actions.iter_mut().rev().find(|action| {
             action.tool == task_history::TEAM_SUMMARY
         })
     {

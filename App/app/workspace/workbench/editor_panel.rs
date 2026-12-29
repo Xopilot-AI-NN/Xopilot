@@ -4,10 +4,7 @@ use super::bench::{
     Bench, Buffer, BufferContent, Confirm, DiskChange,
 };
 use super::file_panel::file_name;
-use super::layout_queue::{
-    EDITOR_WIDTH, select_valid_tabs,
-};
-use super::panels::WidthControl;
+use super::layout_queue::select_valid_tabs;
 use crate::app::chat::messages::message::markdown_html;
 use dioxus::prelude::*;
 
@@ -19,15 +16,11 @@ pub(super) fn EditorPanel() -> Element {
     let Some(layout) = layout.as_ref() else {
         return rsx! {};
     };
-    let mut width = bench.clone();
     let mut split = bench.clone();
     rsx! {
         aside { class: "workbench-editor", "aria-label": "Редактор проекта",
             "data-open": layout.editor_open.to_string(),
             style: "--workbench-editor-width: {layout.editor_width}px",
-            WidthControl { label: "Ширина редактора", value: layout.editor_width, limits: EDITOR_WIDTH,
-                onchange: move |value| width.change_layout(|layout| layout.editor_width = value),
-            }
             if !layout.tabs.is_empty() {
                 ul { class: "workbench-tabs", "aria-label": "Открытые файлы",
                     for (index, path) in layout.tabs.iter().enumerate() {
@@ -63,7 +56,10 @@ pub(super) fn EditorPanel() -> Element {
                     }
                 }
             } else {
-                p { class: "workbench-hint", "Откройте файл из дерева или списка недавних." }
+                div { class: "workbench-empty",
+                    crate::app::shared::icons::build_icon { name: "description" }
+                    p { "Откройте файл из дерева или списка недавних." }
+                }
             }
         }
     }
@@ -228,7 +224,7 @@ fn DocumentPane(
                 }
             }
             if let Some(error) = buffer.and_then(|buffer| buffer.error.as_ref()) {
-                p { class: "workbench-hint", role: "alert", "{error}" }
+                p { class: "workbench-alert", role: "alert", "{error}" }
             }
             if !secondary && let Some(disk) = buffer.and_then(|buffer| buffer.disk.as_ref()) {
                 match disk {

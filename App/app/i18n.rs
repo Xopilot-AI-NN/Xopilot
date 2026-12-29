@@ -48,6 +48,21 @@ pub fn message_count(
     }
 }
 
+pub fn chat_subtitle(
+    workspace_name: Option<&str>,
+    count: impl std::fmt::Display,
+) -> String {
+    if let Some(name) = workspace_name.filter(|n| !n.trim().is_empty()) {
+        if ENGLISH() {
+            format!("{name} · Messages: {count}")
+        } else {
+            format!("{name} · сообщений: {count}")
+        }
+    } else {
+        message_count(count)
+    }
+}
+
 pub fn tr(label: &str) -> &str {
     if dioxus::core::Runtime::try_current().is_some()
         && ENGLISH()

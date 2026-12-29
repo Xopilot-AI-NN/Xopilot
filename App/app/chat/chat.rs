@@ -194,6 +194,7 @@ pub fn build_chat() -> Element {
             previous_chat.set(active);
         },
     ));
+    let mut visible_limit = use_signal(|| 40usize);
     use_effect(use_reactive(
         (&reply_jump,),
         move |(target,)| {
@@ -201,14 +202,28 @@ pub fn build_chat() -> Element {
                 query.set(String::new());
                 searching.set(false);
                 bookmarks_only.set(false);
+                // Старое сообщение сначала должно попасть в список.
+                let position = state
+                    .peek()
+                    .messages
+                    .iter()
+                    .rev()
+                    .position(|m| m.id == id);
+                if let Some(position) = position
+                    && position >= *visible_limit.peek()
+                {
+                    visible_limit.set(position + 1);
+                }
                 state.write().reply_jump = None;
                 document::eval(&format!(
-                    "requestAnimationFrame(() => requestAnimationFrame(() => document.getElementById('chat-message-{id}')?.scrollIntoView({{block:'center'}})));"
+                    "let tries=60; const jump=()=>{{ const item=document.getElementById('chat-message-{id}'); if(item) requestAnimationFrame(()=>item.scrollIntoView({{block:'center'}})); else if(tries-->0) requestAnimationFrame(jump); }}; requestAnimationFrame(jump);"
                 ));
             }
         },
     ));
     let needle = query.read().to_lowercase();
+    let filtering =
+        !needle.is_empty() || *bookmarks_only.read();
     let filtered: Vec<_> = messages
         .iter()
         .rev()
@@ -221,6 +236,18 @@ pub fn build_chat() -> Element {
                     || bookmarks.contains(&m.id))
         })
         .collect();
+    let hidden_older = if filtering {
+        0
+    } else {
+        filtered.len().saturating_sub(*visible_limit.read())
+    };
+    let visible = if filtering {
+        filtered.as_slice()
+    } else {
+        let cap =
+            (*visible_limit.read()).min(filtered.len());
+        &filtered[..cap]
+    };
     #[cfg(all(
         feature = "desktop",
         not(target_os = "android")
@@ -573,13 +600,13 @@ pub fn build_chat() -> Element {
                             request: None,
                         }
                     }
-                    for item in filtered {
+                    for item in visible {
                         div {
                             key: "{item.id}",
                             id: "chat-message-{item.id}",
                             class: "message-turn",
                             message::build_message {
-                                message: item.clone(),
+                                message: (*item).clone(),
                                 partial: incomplete.get(&item.id).copied(),
                                 retry_request: reply_requests.get(&item.id).copied(),
                             }
@@ -613,6 +640,18 @@ pub fn build_chat() -> Element {
                             }
                         }
                     }
+                    if hidden_older > 0 {
+                        div { class: "message-turn",
+                            button {
+                                class: "button",
+                                onclick: move |_| {
+                                    let current = *visible_limit.peek();
+                                    visible_limit.set(current + 40);
+                                },
+                                {format!("Показать более ранние ({hidden_older})")}
+                            }
+                        }
+                    }
                 }
                 if *scrolled_up.read() {
                     button {
@@ -633,6 +672,7 @@ pub fn build_chat() -> Element {
         }
         SelectionQuoteButton {}
         ApprovalCard {}
+        QuestionCard {}
         composer::prompt::build_prompt {
         }
         if *deleting.read() {
@@ -683,6 +723,87 @@ pub fn build_chat() -> Element {
                             },
                             {tr("Удалить")}
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn QuestionCard() -> Element {
+    let app = use_context::<Signal<AppState>>();
+    let mut other_open = use_signal(|| false);
+    let mut other_text = use_signal(String::new);
+    let pending = use_memo(move || {
+        let value = app.read();
+        let q = value.question.as_ref()?;
+        Some((q.question.clone(), q.options.clone()))
+    });
+    let Some((question, options)) = pending() else {
+        return rsx! {};
+    };
+    let send_other = move |_| {
+        let text = other_text.peek().trim().to_owned();
+        if !text.is_empty() {
+            other_open.set(false);
+            other_text.set(String::new());
+            state::answer_question(app, Some(text));
+        }
+    };
+    rsx! {
+        section {
+            class: "chat-approval chat-question",
+            "aria-labelledby": "chat-question-title",
+            div { class: "chat-approval-heading", role: "status",
+                icons::build_icon { name: "chat_bubble_outline" }
+                h2 { id: "chat-question-title", "{question}" }
+            }
+            div { class: "row chat-approval-buttons",
+                for option in options {
+                    button {
+                        key: "{option}",
+                        class: "button",
+                        onclick: {
+                            let choice = option.clone();
+                            move |_| {
+                                other_open.set(false);
+                                other_text.set(String::new());
+                                state::answer_question(app, Some(choice.clone()));
+                            }
+                        },
+                        "{option}"
+                    }
+                }
+                button {
+                    class: if other_open() { "button primary" } else { "button" },
+                    onclick: move |_| other_open.toggle(),
+                    {tr("Другое")}
+                }
+                button {
+                    class: "button danger",
+                    onclick: move |_| {
+                        other_open.set(false);
+                        other_text.set(String::new());
+                        state::answer_question(app, None);
+                    },
+                    {tr("Отмена")}
+                }
+            }
+            if other_open() {
+                div { class: "row chat-question-other",
+                    input {
+                        class: "field",
+                        r#type: "text",
+                        placeholder: tr("Напиши свой вариант…"),
+                        value: "{other_text}",
+                        oninput: move |event| other_text.set(event.value()),
+                    }
+                    button {
+                        class: "button primary",
+                        disabled: other_text.read().trim().is_empty(),
+                        onclick: send_other,
+                        {tr("Отправить")}
                     }
                 }
             }

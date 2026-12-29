@@ -1189,3 +1189,32 @@ fn compatible_cache_counts_are_bounded() {
     );
     assert_eq!(usage.cached_prompt, None);
 }
+
+#[test]
+fn provider_error_text_is_never_echoed() {
+    for (error, expected) in [
+        (
+            json!({"message":"Invalid token SECRET"}),
+            "Ошибка API: запрос отклонён провайдером",
+        ),
+        (
+            json!("Invalid token SECRET"),
+            "Ошибка API: запрос отклонён провайдером",
+        ),
+        (
+            json!({"code":"bad_request","message":"SECRET"}),
+            "Ошибка API: запрос отклонён провайдером (bad_request)",
+        ),
+        (
+            json!({"code":"key SECRET"}),
+            "Ошибка API: запрос отклонён провайдером",
+        ),
+    ] {
+        let message = messages::check_provider_error(
+            &json!({"error": error}),
+        )
+        .unwrap_err()
+        .to_string();
+        assert_eq!(message, expected);
+    }
+}

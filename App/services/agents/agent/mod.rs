@@ -12,7 +12,8 @@ mod tools;
 
 pub use control::{Control, ControlLifetime};
 pub use events::{
-    Approval, ContextData, Event, TeamMember, TeamSignal,
+    Approval, ContextData, Event, Question, TeamMember,
+    TeamSignal,
 };
 pub use permissions::{
     ApprovalMode, OperationKind, PermissionDecision,

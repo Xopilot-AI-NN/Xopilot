@@ -11,6 +11,9 @@ pub struct Control {
     pub(super) inbox: Arc<Mutex<Inbox>>,
     pub(super) model_step_ids:
         Arc<std::sync::atomic::AtomicUsize>,
+    /// Число запусков команды: их действия не должны делить ID в журнале.
+    pub(in crate::services) delegations:
+        Arc<std::sync::atomic::AtomicUsize>,
     pub(super) metrics:
         Option<generation::metrics::Accumulator>,
     /// Токены специалистов команды: интерфейс может остановить одного,
@@ -31,6 +34,7 @@ impl Default for Control {
             pause: watch::channel(false).0,
             inbox: Default::default(),
             model_step_ids: Default::default(),
+            delegations: Default::default(),
             metrics: None,
             specialists: Default::default(),
         }
@@ -144,6 +148,7 @@ impl Control {
             pause: self.pause.clone(),
             inbox: Default::default(),
             model_step_ids: self.model_step_ids.clone(),
+            delegations: self.delegations.clone(),
             metrics: self.metrics.clone(),
             specialists: Default::default(),
         }

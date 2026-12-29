@@ -15,6 +15,8 @@ pub const THUMBNAIL_SIDE: u32 = 160;
 
 const IMAGE_EXTENSIONS: &[&str] =
     &["jpg", "jpeg", "png", "webp", "bmp", "gif"];
+const VIDEO_EXTENSIONS: &[&str] =
+    &["mp4", "m4v", "mov", "avi", "mkv", "webm"];
 
 pub fn is_image_name(name: &str) -> bool {
     Path::new(name)
@@ -25,6 +27,106 @@ pub fn is_image_name(name: &str) -> bool {
                 &ext.to_ascii_lowercase().as_str(),
             )
         })
+}
+
+pub fn is_video_name(name: &str) -> bool {
+    Path::new(name)
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| {
+            VIDEO_EXTENSIONS.contains(
+                &ext.to_ascii_lowercase().as_str(),
+            )
+        })
+}
+
+/// Извлекает один кадр из локального видеофайла через ffmpeg и возвращает JPEG data URL.
+#[cfg(not(target_os = "android"))]
+pub fn video_thumbnail_data_url(
+    path: &Path,
+) -> Result<String> {
+    use base64::{Engine, prelude::BASE64_STANDARD};
+    use std::process::{Command, Stdio};
+
+    const MAX_THUMB_BYTES: u64 = 512 * 1024;
+    ensure!(path.is_file(), "Файл недоступен на диске");
+    ensure!(
+        path.metadata()?.len() <= MAX_FILE_BYTES,
+        "Размер вложения превышает 32 МиБ"
+    );
+
+    let extract = |seek: &str| -> Result<Vec<u8>> {
+        let mut child = Command::new("ffmpeg")
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-ss",
+                seek,
+                "-i",
+            ])
+            .arg(path)
+            .args([
+                "-frames:v",
+                "1",
+                "-vf",
+                "scale='min(320,iw)':'-2'",
+                "-f",
+                "image2pipe",
+                "-vcodec",
+                "mjpeg",
+                "-q:v",
+                "4",
+                "-",
+            ])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .context("ffmpeg недоступен для генерации миниатюры")?;
+        let mut bytes = Vec::new();
+        if let Some(stdout) = child.stdout.take() {
+            stdout
+                .take(MAX_THUMB_BYTES + 1)
+                .read_to_end(&mut bytes)?;
+        }
+        let status = child.wait()?;
+        ensure!(status.success(), "ffmpeg не смог извлечь кадр");
+        ensure!(
+            !bytes.is_empty()
+                && bytes.len() as u64 <= MAX_THUMB_BYTES,
+            "Некорректный размер миниатюры видео"
+        );
+        Ok(bytes)
+    };
+
+    let bytes =
+        extract("0.5").or_else(|_| extract("0"))?;
+    Ok(format!(
+        "data:image/jpeg;base64,{}",
+        BASE64_STANDARD.encode(bytes)
+    ))
+}
+
+#[cfg(target_os = "android")]
+pub fn video_thumbnail_data_url(
+    _path: &Path,
+) -> Result<String> {
+    anyhow::bail!("Миниатюры видео недоступны на Android")
+}
+
+/// Возвращает data URL миниатюры для изображения или видеофайла.
+pub fn preview_thumbnail_data_url(
+    name: &str,
+    path: &Path,
+) -> Result<String> {
+    if is_image_name(name) {
+        thumbnail_data_url(path)
+    } else if is_video_name(name) {
+        video_thumbnail_data_url(path)
+    } else {
+        anyhow::bail!("Формат не поддерживает миниатюру")
+    }
 }
 
 /// Читает локальное изображение с диска и формирует компактный JPEG data URL для миниатюры.

@@ -70,6 +70,7 @@ pub struct AppState {
     pub dismissed_downloads:
         std::collections::HashSet<String>,
     pub approval: Option<services::agent::Approval>,
+    pub question: Option<services::agent::Question>,
     pub busy: bool,
     pub uploading: bool,
     pub live_active: bool,
@@ -93,6 +94,7 @@ pub struct AppState {
     pub workspace_name: String,
     pub notice: Option<String>,
     pub notifications_muted: bool,
+    pub privacy_blur_media: bool,
     pub settings_section: Option<usize>,
     pub api_provider_target: Option<&'static str>,
     pub api_connection_target: Option<String>,
@@ -112,6 +114,7 @@ pub struct ChatRunState {
     pub requests: task_history::Requests,
     pub active_request: Option<i64>,
     pub approval: Option<services::agent::Approval>,
+    pub question: Option<services::agent::Question>,
     pub request_started: Option<std::time::Instant>,
     pub follow_up: Option<(i64, CancellationToken)>,
     pub agent_control: Option<services::agent::Control>,
@@ -127,6 +130,7 @@ pub(crate) struct ChatRunMut<'a> {
     pub requests: &'a mut task_history::Requests,
     pub active_request: &'a mut Option<i64>,
     pub approval: &'a mut Option<services::agent::Approval>,
+    pub question: &'a mut Option<services::agent::Question>,
     pub request_started: &'a mut Option<std::time::Instant>,
     pub follow_up: &'a mut Option<(i64, CancellationToken)>,
     pub agent_control:
@@ -353,6 +357,7 @@ impl AppState {
                 requests: &mut self.requests,
                 active_request: &mut self.active_request,
                 approval: &mut self.approval,
+                question: &mut self.question,
                 request_started: &mut self.request_started,
                 follow_up: &mut self.follow_up,
                 agent_control: &mut self.agent_control,
@@ -370,6 +375,7 @@ impl AppState {
                 requests: &mut run.requests,
                 active_request: &mut run.active_request,
                 approval: &mut run.approval,
+                question: &mut run.question,
                 request_started: &mut run.request_started,
                 follow_up: &mut run.follow_up,
                 agent_control: &mut run.agent_control,
@@ -379,6 +385,17 @@ impl AppState {
             };
             f(&mut view)
         }
+    }
+
+    /// Убирает карточки, на которые завершённый запрос уже не ждёт ответа.
+    pub(crate) fn clear_pending_prompts(
+        &mut self,
+        chat_id: i64,
+    ) {
+        self.with_run_mut(chat_id, |run| {
+            *run.approval = None;
+            *run.question = None;
+        });
     }
 
     pub(crate) fn cleanup_run(&mut self, chat_id: i64) {
@@ -412,6 +429,7 @@ impl AppState {
                 ),
                 active_request: self.active_request.take(),
                 approval: self.approval.take(),
+                question: self.question.take(),
                 request_started: self
                     .request_started
                     .take(),
@@ -432,6 +450,7 @@ impl AppState {
             self.message_queue.clear();
             self.active_request = None;
             self.approval = None;
+            self.question = None;
             self.request_started = None;
             self.follow_up = None;
             self.agent_control = None;
@@ -619,6 +638,7 @@ impl AppState {
             self.requests = run.requests;
             self.active_request = run.active_request;
             self.approval = run.approval;
+            self.question = run.question;
             self.request_started = run.request_started;
             self.follow_up = run.follow_up;
             self.agent_control = run.agent_control;

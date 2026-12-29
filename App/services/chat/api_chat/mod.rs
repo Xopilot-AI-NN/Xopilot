@@ -11,10 +11,12 @@ pub(crate) mod music_generation;
 pub mod reasoning;
 
 mod client;
+pub mod codex_auth;
 mod config;
 mod messages;
 pub(crate) mod onefast;
 mod registry;
+mod responses;
 
 #[cfg(test)]
 #[path = "../inline_png_tests.rs"]

@@ -53,7 +53,7 @@ function webView() {
 
 const init = (id, mime = 'audio/wav', length = 3) => ({id, mime, length});
 
-test('loads bounded blobs without autoplay and frees the previous player and detached player', async () => {
+test('loads bounded blobs without autoplay, pauses other players on play, and frees detached players', async () => {
     const {card, send, blobs, watchers} = webView();
     const first = card('first');
     const second = card('second');
@@ -64,11 +64,15 @@ test('loads bounded blobs without autoplay and frees the previous player and det
     assert.equal(blob.type, 'audio/wav');
     assert.deepEqual([...new Uint8Array(await blob.arrayBuffer())], [1, 2, 3]);
     assert.deepEqual(await send([init('second', 'video/mp4'), 'AQID', null]), [true, true, true]);
+    assert.equal(first.media.hidden, false);
+    assert.equal(second.media.hidden, false);
+    assert.equal(blobs.size, 2);
+    second.media.dispatchEvent(new Event('play'));
     assert.equal(first.media.pauses, 1);
-    assert.equal(first.media.resets, 1);
+    assert.equal(second.media.pauses, 0);
+    first.detach();
     assert.equal(first.media.src, undefined);
     assert.equal(first.load.hidden, false);
-    assert.equal(second.media.hidden, false);
     assert.equal(blobs.size, 1);
     second.detach();
     assert.equal(second.media.pauses, 1);

@@ -334,6 +334,8 @@ pub fn build_window() -> Element {
     )))]
     let main_content =
         rsx! { chat::chat::build_chat {} {pet} };
+    let privacy_blur =
+        use_memo(move || state.read().privacy_blur_media)();
     rsx! {
         document::Title {
             "Xopilot"
@@ -353,6 +355,7 @@ pub fn build_window() -> Element {
             class: "app",
             lang: crate::app::i18n::code(),
             "data-theme": theme,
+            "data-privacy-blur": if privacy_blur { "true" } else { "false" },
             "data-platform": if cfg!(target_os = "android") { "android" } else { "desktop" },
             "data-ready": ready.to_string(),
             "data-dev-test": cfg!(feature = "dev-test").to_string(),

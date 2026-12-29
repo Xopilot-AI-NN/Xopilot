@@ -59,7 +59,7 @@ impl Effort {
         }
     }
 
-    fn wire_level(self) -> &'static str {
+    pub(super) fn wire_level(self) -> &'static str {
         match self {
             Self::Off => "none",
             Self::Minimal => "minimal",
@@ -146,6 +146,8 @@ impl Control {
                 "gemini-4-argon",
                 "gemini-4-neon",
                 "gemini-4-hydrogen",
+                "gemini-4-helium",
+                "gemini-helium",
             ]
             .iter()
             .any(|base| {
@@ -153,14 +155,16 @@ impl Control {
                     || model.strip_prefix(base).is_some_and(
                         |suffix| suffix.starts_with('-'),
                     )
-            }) {
+            }) || model.contains("helium") {
                 Some(Self::GeminiLevel)
             } else {
                 None
             };
         }
-        if url.host_str() == Some("api.openai.com")
-            && url.path() == "/v1/chat/completions"
+        let is_codex = super::codex_auth::is_codex_url(url.as_str());
+        if is_codex
+            || (url.host_str() == Some("api.openai.com")
+                && url.path() == "/v1/chat/completions")
         {
             // Снимки по дате наследуют уровни базовой модели. Chat Latest и Pro
             // могут иметь фиксированный режим или не поддерживать Chat Completions.
@@ -193,18 +197,38 @@ impl Control {
             if matches!(
                 base,
                 "gpt-5"
+                    | "gpt-5-codex"
                     | "gpt-5-mini"
                     | "gpt-5-nano"
                     | "gpt-5.1"
+                    | "gpt-5.1-codex"
+                    | "gpt-5.1-codex-max"
+                    | "gpt-5.1-codex-mini"
                     | "gpt-5.2"
+                    | "gpt-5.2-codex"
+                    | "gpt-5.3-codex"
+                    | "gpt-5.3-codex-spark"
                     | "gpt-5.4"
                     | "gpt-5.4-mini"
                     | "gpt-5.4-nano"
                     | "gpt-5.5"
+                    | "gpt-5.6-luna"
+                    | "gpt-5.6-sol"
+                    | "gpt-5.6-terra"
                     | "gpt-6-astra"
+                    | "gpt-6-luna"
+                    | "gpt-6-sol"
                     | "gpt-6.1-sol"
+                    | "gpt-6.1-terra"
+                    | "gpt-6.2-astra"
                     | "gpt-6.2-sol"
             ) {
+                return Some(Self::OpenAiGpt5);
+            }
+            if is_codex
+                && (base.starts_with("gpt-5")
+                    || base.starts_with("gpt-6"))
+            {
                 return Some(Self::OpenAiGpt5);
             }
         }
@@ -342,6 +366,7 @@ pub(super) fn gemini_summaries(model: &str) -> bool {
     ]
     .iter()
     .any(|prefix| model.starts_with(prefix))
+        || model.contains("helium")
         || matches!(
             model,
             "gemini-flash-latest"

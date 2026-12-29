@@ -139,6 +139,7 @@ pub(super) fn build_privacy() -> Element {
             )
         }
     };
+    let privacy_blur = state.read().privacy_blur_media;
     rsx! {
         div { class: "storage-privacy-page",
             section { class: "storage-privacy-card storage-summary privacy-summary", "aria-labelledby": "privacy-mode-title",
@@ -147,6 +148,35 @@ pub(super) fn build_privacy() -> Element {
                     h2 { id: "privacy-mode-title", "Режим обработки запросов" }
                     strong { class: "privacy-mode", "data-mode": mode, "{label}" }
                     p { "{description}" }
+                }
+            }
+            section { class: "storage-privacy-card", "aria-labelledby": "privacy-visual-title",
+                h2 { id: "privacy-visual-title", "Приватный режим" }
+                div { class: "settings-panel-actions",
+                    button {
+                        class: "settings-navigation-row",
+                        r#type: "button",
+                        role: "switch",
+                        "aria-label": "Приватный режим",
+                        "aria-checked": privacy_blur.to_string(),
+                        onclick: move |_| {
+                            let mut state = state;
+                            let next = !state.peek().privacy_blur_media;
+                            let result = state::store(state).and_then(|store| store.with(|db| {
+                                Ok(db.set_setting("privacy_blur_media", if next { "true" } else { "false" })?)
+                            }));
+                            if result.is_ok() {
+                                state.write().privacy_blur_media = next;
+                            }
+                            state::report(state, result);
+                        },
+                        div { class: "settings-panel-icon", icons::build_icon { name: "visibility_off" } }
+                        span { class: "settings-row-copy",
+                            strong { "Размывать миниатюры" }
+                            small { "Скрывает превью материалов блюром (~85%) в строке ввода и чате" }
+                        }
+                        span { if privacy_blur { "Вкл" } else { "Выкл" } }
+                    }
                 }
             }
             div { class: "storage-privacy-notes",

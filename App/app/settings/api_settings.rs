@@ -225,19 +225,32 @@ pub fn build_api_settings() -> Element {
             if let Some(connections) = connections.filter(|connections| !connections.is_empty()) {
                 div { class: "api-card",
                     div { class: "api-section-label", {tr("Подключённые провайдеры")} }
-                    div { class: "api-presets-grid",
+                    div { class: "api-connected-grid",
                         for provider in connections.iter().cloned() {
-                            button { key: "{provider.id}",
-                                class: if Some(&provider.id) == selected_id.as_ref() { "api-preset-btn active" } else { "api-preset-btn" },
-                                "aria-pressed": Some(&provider.id) == selected_id.as_ref(),
-                                r#type: "button", disabled: locked,
-                                onclick: {
-                                    let provider = provider.clone();
-                                    move |_| choose(provider.url.clone(), Some(provider.clone()))
-                                },
-                                strong { "{crate::settings::models::main::account_label(&provider.url,&provider.account)}" }
-                                small { title: "{provider.url}", "{provider.url}" }
-                                small { "Моделей · {provider.model_count}" }
+                            {
+                                let host = reqwest::Url::parse(&provider.url)
+                                    .ok()
+                                    .and_then(|u| u.host_str().map(str::to_owned))
+                                    .unwrap_or_else(|| provider.url.clone());
+                                let active = Some(&provider.id) == selected_id.as_ref();
+                                rsx! {
+                                    button { key: "{provider.id}",
+                                        class: if active { "api-conn-card active" } else { "api-conn-card" },
+                                        "aria-pressed": active,
+                                        r#type: "button", disabled: locked,
+                                        title: "{provider.url}",
+                                        onclick: {
+                                            let provider = provider.clone();
+                                            move |_| choose(provider.url.clone(), Some(provider.clone()))
+                                        },
+                                        span { class: "api-conn-dot", "aria-hidden": "true" }
+                                        span { class: "api-conn-meta",
+                                            strong { "{crate::settings::models::main::account_label(&provider.url,&provider.account)}" }
+                                            small { "{host}" }
+                                        }
+                                        span { class: "api-conn-count", "{provider.model_count}" }
+                                    }
+                                }
                             }
                         }
                     }
@@ -251,7 +264,7 @@ pub fn build_api_settings() -> Element {
 
             div { class: "api-card",
                 div { class: "api-section-label", {tr("Провайдер")} }
-                div { class: "api-presets-grid",
+                div { class: "api-presets-grid api-presets-balanced",
                     for (label, kind, endpoint) in PROVIDERS.iter().copied() {
                         button {
                             class: if selected.is_none() && url.read().trim_end_matches('/') == endpoint { "api-preset-btn active" } else { "api-preset-btn" },
@@ -576,6 +589,498 @@ pub fn build_api_settings() -> Element {
                         }
                     }
                 }
+            }
+            CodexOAuthSection {
+                on_change: move |_| {
+                    providers.restart();
+                }
+            }
+        }
+    }
+}
+
+async fn sync_codex_provider(
+    store: services::db::Store,
+) -> anyhow::Result<api_chat::ConnectResult> {
+    let lookup = store.clone();
+    let existing_id = services::runtime::blocking(move || {
+        let list = api_chat::providers(&lookup)?;
+        Ok::<_, anyhow::Error>(
+            list.into_iter()
+                .find(|p| {
+                    api_chat::codex_auth::is_codex_url(&p.url)
+                })
+                .map(|p| p.id),
+        )
+    })
+    .await?;
+    let cfg = api_chat::ApiConfig {
+        url: api_chat::codex_auth::CODEX_BASE_URL.into(),
+        model: String::new(),
+        key: api_chat::codex_auth::KEY_SENTINEL.into(),
+        http_private: false,
+    };
+    let scoped = store.clone();
+    services::runtime::background(api_chat::REQUEST_STORE.scope(
+        scoped,
+        api_chat::connect_provider(
+            store,
+            existing_id,
+            "OpenAI Codex (ChatGPT)".into(),
+            cfg,
+        ),
+    ))
+    .await
+}
+
+fn format_reset_duration(secs: u64) -> String {
+    if secs == 0 {
+        return "скоро".into();
+    }
+    let days = secs / 86_400;
+    let hours = (secs % 86_400) / 3_600;
+    let mins = (secs % 3_600) / 60;
+    if days > 0 {
+        format!("{days} д {hours} ч")
+    } else if hours > 0 {
+        format!("{hours} ч {mins} мин")
+    } else {
+        format!("{} мин", mins.max(1))
+    }
+}
+
+fn window_label(secs: u64) -> &'static str {
+    if secs >= 600_000 {
+        "Неделя"
+    } else if secs >= 17_000 && secs <= 19_000 {
+        "5 часов"
+    } else if secs >= 3_600 {
+        "Окно"
+    } else {
+        "Лимит"
+    }
+}
+
+#[component]
+fn CodexOAuthSection(on_change: EventHandler<()>) -> Element {
+    let state = use_context::<Signal<AppState>>();
+    let mut status_res = use_resource(move || async move {
+        let store = state::store(state)?;
+        let db = store.clone();
+        let (st, has_provider) =
+            services::runtime::blocking(move || {
+                let st = api_chat::codex_auth::status(&db)?;
+                let has_provider =
+                    api_chat::providers(&db)?.into_iter().any(|p| {
+                        api_chat::codex_auth::is_codex_url(&p.url)
+                            && p.model_count > 0
+                    });
+                Ok::<_, anyhow::Error>((st, has_provider))
+            })
+            .await?;
+        if st.connected && !has_provider {
+            let _ = sync_codex_provider(store.clone()).await?;
+            let _ = state::refresh_active_model(state, store).await;
+            on_change.call(());
+        }
+        Ok::<_, anyhow::Error>(st)
+    });
+    let mut busy = use_signal(|| false);
+    let mut info = use_signal(String::new);
+    let mut err = use_signal(String::new);
+    let mut manual_url = use_signal(String::new);
+    let mut pending = use_signal(|| None::<(String, String, String)>);
+    // (verifier, state, auth_url)
+
+    let current = status_res
+        .read()
+        .as_ref()
+        .and_then(|r| r.as_ref().ok())
+        .cloned()
+        .unwrap_or_default();
+
+    let mut usage_res = use_resource(move || async move {
+        let store = state::store(state)?;
+        let db = store.clone();
+        let connected = services::runtime::blocking(move || {
+            Ok::<_, anyhow::Error>(
+                api_chat::codex_auth::status(&db)?.connected,
+            )
+        })
+        .await?;
+        if !connected {
+            return Ok::<_, anyhow::Error>(None);
+        }
+        let usage = services::runtime::background(
+            api_chat::codex_auth::fetch_usage(store),
+        )
+        .await?;
+        Ok(Some(usage))
+    });
+
+    let mut cancel_token = use_signal(|| None::<tokio_util::sync::CancellationToken>);
+
+    let start_login = move |_| {
+        if busy() {
+            return;
+        }
+        let pkce = api_chat::codex_auth::begin_pkce();
+        let verifier = pkce.verifier.to_string();
+        let expected_state = pkce.state.clone();
+        let auth_url = pkce.auth_url.clone();
+        pending.set(Some((
+            verifier.clone(),
+            expected_state.clone(),
+            auth_url.clone(),
+        )));
+        err.set(String::new());
+        info.set(
+            "Откройте страницу входа в браузере и завершите авторизацию…".into(),
+        );
+        busy.set(true);
+
+        if let Err(open_err) =
+            api_chat::codex_auth::open_browser(&auth_url)
+        {
+            info.set(format!("{open_err:#}"));
+        }
+
+        let token = tokio_util::sync::CancellationToken::new();
+        cancel_token.set(Some(token.clone()));
+        spawn(async move {
+            let result = async {
+                let code =
+                    api_chat::codex_auth::wait_for_callback(
+                        expected_state.clone(),
+                        token,
+                        std::time::Duration::from_secs(180),
+                    )
+                    .await?;
+                let store = state::store(state)?;
+                let session = api_chat::codex_auth::PkceSession {
+                    verifier: zeroize::Zeroizing::new(verifier),
+                    state: expected_state,
+                    auth_url: String::new(),
+                };
+                services::runtime::background(
+                    api_chat::codex_auth::exchange_code(
+                        store.clone(),
+                        session,
+                        code,
+                    ),
+                )
+                .await?;
+                sync_codex_provider(store.clone()).await?;
+                let _ = state::refresh_active_model(state, store).await;
+                Ok::<_, anyhow::Error>(())
+            }
+            .await;
+
+            busy.set(false);
+            cancel_token.set(None);
+            match result {
+                Ok(()) => {
+                    pending.set(None);
+                    manual_url.set(String::new());
+                    info.set("Codex подключён — модели добавлены в каталог.".into());
+                    status_res.restart();
+                    on_change.call(());
+                }
+                Err(error) => {
+                    err.set(format!("{error:#}"));
+                }
+            }
+        });
+    };
+
+    let finish_manual = move |_| {
+        let Some((verifier, expected_state, _)) =
+            pending.peek().clone()
+        else {
+            return;
+        };
+        let raw = manual_url.peek().trim().to_owned();
+        if raw.is_empty() {
+            err.set("Вставьте полный URL перенаправления".into());
+            return;
+        }
+        if let Some(tok) = cancel_token.peek().as_ref() {
+            tok.cancel();
+        }
+        err.set(String::new());
+        busy.set(true);
+        spawn(async move {
+            let result = async {
+                let code =
+                    api_chat::codex_auth::parse_callback_url(
+                        &raw,
+                        &expected_state,
+                    )?;
+                let store = state::store(state)?;
+                let session = api_chat::codex_auth::PkceSession {
+                    verifier: zeroize::Zeroizing::new(verifier),
+                    state: expected_state,
+                    auth_url: String::new(),
+                };
+                services::runtime::background(
+                    api_chat::codex_auth::exchange_code(
+                        store.clone(),
+                        session,
+                        code,
+                    ),
+                )
+                .await?;
+                sync_codex_provider(store.clone()).await?;
+                let _ = state::refresh_active_model(state, store).await;
+                Ok::<_, anyhow::Error>(())
+            }
+            .await;
+
+            busy.set(false);
+            match result {
+                Ok(()) => {
+                    pending.set(None);
+                    manual_url.set(String::new());
+                    info.set("Codex подключён — модели добавлены в каталог.".into());
+                    status_res.restart();
+                    on_change.call(());
+                }
+                Err(error) => {
+                    err.set(format!("{error:#}"));
+                }
+            }
+        });
+    };
+
+    let resync = move |_| {
+        if busy() {
+            return;
+        }
+        busy.set(true);
+        err.set(String::new());
+        spawn(async move {
+            let result = async {
+                let store = state::store(state)?;
+                let connected = sync_codex_provider(store.clone()).await?;
+                let _ = state::refresh_active_model(state, store).await;
+                match connected {
+                    api_chat::ConnectResult::Connected {
+                        model_count, ..
+                    } => Ok::<_, anyhow::Error>(model_count),
+                    api_chat::ConnectResult::Unsupported(reason) => {
+                        anyhow::bail!("{reason}")
+                    }
+                }
+            }
+            .await;
+            busy.set(false);
+            match result {
+                Ok(count) => {
+                    info.set(format!("Модели Codex обновлены: {count}."));
+                    status_res.restart();
+                    usage_res.restart();
+                    on_change.call(());
+                }
+                Err(error) => err.set(format!("{error:#}")),
+            }
+        });
+    };
+
+    let disconnect = move |_| {
+        if busy() {
+            return;
+        }
+        busy.set(true);
+        err.set(String::new());
+        spawn(async move {
+            let result = async {
+                let store = state::store(state)?;
+                let db = store.clone();
+                services::runtime::blocking(move || {
+                    api_chat::codex_auth::disconnect(&db)?;
+                    if let Ok(list) = api_chat::providers(&db) {
+                        for p in list {
+                            if api_chat::codex_auth::is_codex_url(&p.url) {
+                                let _ = api_chat::disconnect_provider(&db, &p.id);
+                            }
+                        }
+                    }
+                    Ok::<_, anyhow::Error>(())
+                })
+                .await?;
+                let _ = state::refresh_active_model(state, store).await;
+                Ok::<_, anyhow::Error>(())
+            }
+            .await;
+            busy.set(false);
+            match result {
+                Ok(()) => {
+                    info.set("Codex отключён, токены удалены.".into());
+                    status_res.restart();
+                    on_change.call(());
+                }
+                Err(error) => err.set(format!("{error:#}")),
+            }
+        });
+    };
+
+    rsx! {
+        div { class: "api-card api-codex-card",
+            div { class: "api-codex-head",
+                div {
+                    h3 { style: "margin: 0; font-size: 14.5px; font-weight: 600;",
+                        {tr("OpenAI Codex")}
+                    }
+                    p { style: "margin: 3px 0 0; font-size: 12px; color: var(--muted);",
+                        {tr("Подписка ChatGPT Plus/Pro · OAuth 2.0 + PKCE")}
+                    }
+                }
+                if current.connected {
+                    span { class: "api-codex-badge",
+                        span { class: "api-conn-dot", "aria-hidden": "true" }
+                        if !current.account_hint.is_empty() {
+                            "{current.account_hint}"
+                        } else {
+                            {tr("Подключено")}
+                        }
+                    }
+                }
+            }
+            if current.connected {
+                {
+                    let usage_state = usage_res.read();
+                    match usage_state.as_ref() {
+                        Some(Ok(Some(usage))) => rsx! {
+                            div {
+                                style: "margin: 10px 0; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface-2, rgba(255,255,255,0.03));",
+                                div {
+                                    style: "display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px;",
+                                    span { style: "font-weight: 600; font-size: 0.92em;",
+                                        "Лимиты аккаунта"
+                                        if !usage.plan_type.is_empty() {
+                                            " · {usage.plan_type}"
+                                        }
+                                    }
+                                    button {
+                                        class: "button",
+                                        r#type: "button",
+                                        style: "padding: 3px 8px; font-size: 0.8em;",
+                                        onclick: move |_| usage_res.restart(),
+                                        {tr("Обновить")}
+                                    }
+                                }
+                                if !usage.allowed || usage.limit_reached {
+                                    p { class: "api-banner error", style: "margin: 6px 0;",
+                                        "Лимит исчерпан — запросы временно ограничены."
+                                    }
+                                }
+                                for win in [usage.primary.as_ref(), usage.secondary.as_ref()].into_iter().flatten() {
+                                    div { style: "margin-top: 6px;",
+                                        div {
+                                            style: "display: flex; justify-content: space-between; font-size: 0.85em; opacity: 0.9; margin-bottom: 3px;",
+                                            span {
+                                                "{window_label(win.limit_window_seconds)}: {win.used_percent.round() as u32}% занято"
+                                            }
+                                            span {
+                                                "сброс через {format_reset_duration(win.reset_after_seconds)}"
+                                            }
+                                        }
+                                        div {
+                                            style: "height: 6px; border-radius: 999px; background: rgba(255,255,255,0.12); overflow: hidden;",
+                                            div {
+                                                style: format!(
+                                                    "height: 100%; width: {:.1}%; background: {};",
+                                                    win.used_percent.clamp(0.0, 100.0),
+                                                    if win.used_percent >= 90.0 {
+                                                        "#ef4444"
+                                                    } else if win.used_percent >= 70.0 {
+                                                        "#f59e0b"
+                                                    } else {
+                                                        "#22c55e"
+                                                    }
+                                                ),
+                                            }
+                                        }
+                                    }
+                                }
+                                if let Some(credits) = usage.reset_credits {
+                                    p { style: "margin: 8px 0 0; font-size: 0.82em; opacity: 0.8;",
+                                        "Доступные сбросы лимита: {credits}"
+                                    }
+                                }
+                            }
+                        },
+                        Some(Err(usage_err)) => rsx! {
+                            div { style: "display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 8px 0;",
+                                span { style: "font-size: 0.84em; opacity: 0.8;",
+                                    "Лимиты недоступны: {usage_err:#}"
+                                }
+                                button {
+                                    class: "button",
+                                    r#type: "button",
+                                    style: "padding: 3px 8px; font-size: 0.8em;",
+                                    onclick: move |_| usage_res.restart(),
+                                    {tr("Повторить")}
+                                }
+                            }
+                        },
+                        None => rsx! {
+                            p { style: "margin: 6px 0; font-size: 0.84em; opacity: 0.75;",
+                                "Загрузка лимитов…"
+                            }
+                        },
+                        Some(Ok(None)) => rsx! {},
+                    }
+                }
+                div { class: "api-actions", style: "display: flex; flex-wrap: nowrap; gap: 8px;",
+                    button { class: "button primary", style: "flex: 1 1 0; min-width: 0;", r#type: "button", disabled: busy(), onclick: resync,
+                        {tr("Обновить модели")}
+                    }
+                    button { class: "button", style: "flex: 1 1 0; min-width: 0;", r#type: "button", disabled: busy(), onclick: move |_| state::navigate(state, Screen::Model),
+                        {tr("Открыть модели")}
+                    }
+                    button { class: "button danger", style: "flex: 0 0 auto;", r#type: "button", disabled: busy(), onclick: disconnect,
+                        {tr("Отключить")}
+                    }
+                }
+            } else {
+                div { class: "api-actions",
+                    button { class: "button primary", r#type: "button", disabled: busy(), onclick: start_login,
+                        if busy() { {tr("Ожидание входа…")} } else { {tr("Войти через ChatGPT")} }
+                    }
+                    if busy() {
+                        button { class: "button", r#type: "button",
+                            onclick: move |_| {
+                                if let Some(tok) = cancel_token.peek().as_ref() {
+                                    tok.cancel();
+                                }
+                                busy.set(false);
+                            },
+                            {tr("Отмена")}
+                        }
+                    }
+                }
+                if pending.read().is_some() {
+                    label { class: "field api-field", style: "margin-top: 10px;",
+                        span { class: "api-field-label", {tr("Если браузер не перенаправил автоматически — вставьте URL сюда")} }
+                        input {
+                            r#type: "text",
+                            autocomplete: "off",
+                            placeholder: "http://localhost:1455/auth/callback?code=…&state=…",
+                            value: "{manual_url}",
+                            oninput: move |e| manual_url.set(e.value()),
+                        }
+                    }
+                    button { class: "button", r#type: "button", onclick: finish_manual,
+                        {tr("Завершить вход вручную")}
+                    }
+                }
+            }
+            if !info.read().is_empty() {
+                p { class: "api-banner info", role: "status", "{info}" }
+            }
+            if !err.read().is_empty() {
+                p { class: "api-banner error", role: "alert", "{err}" }
             }
         }
     }

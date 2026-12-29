@@ -553,8 +553,6 @@
     .confirmation {
         --motion-offset: 6px;
         --motion-scale: 1;
-        contain: layout style paint;
-        backface-visibility: hidden;
         animation: surface-enter var(--motion-surface) var(--motion-out);
     }
 

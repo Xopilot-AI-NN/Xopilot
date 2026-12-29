@@ -16,6 +16,8 @@ pub fn glyph(name: &str) -> &'static str {
         "auto_awesome" => "\u{e0b7}",
         "bookmark_border" => "\u{e0f4}",
         "check" => "\u{e156}",
+        "star" => "\u{e838}",
+        "star_outline" => "\u{e83a}",
         "storage" => "\u{e609}",
         "palette_outlined" => "\u{f24f}",
         "expand_less" => "\u{e245}",
@@ -63,6 +65,8 @@ pub fn glyph(name: &str) -> &'static str {
         "person" => "\u{e491}",
         "person_outline" => "\u{e497}",
         "photo_camera" => "\u{f29b}",
+        "preview" => "\u{f1c5}",
+        "terminal" => "\u{eb8e}",
 
         "search" => "\u{e567}",
         "send" => "\u{e571}",

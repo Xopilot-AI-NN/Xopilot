@@ -368,25 +368,34 @@ pub(super) fn check_provider_error(
     .to_ascii_lowercase();
     let reason = match code {
         "invalid_api_key" | "authentication_error" => {
-            "проверьте ключ и доступ к провайдеру"
+            "проверьте ключ и доступ к провайдеру".to_owned()
         }
         "model_not_found" => {
-            "модель недоступна. Проверьте её название и права доступа"
+            "модель недоступна. Проверьте её название и права доступа".to_owned()
         }
         "rate_limit_exceeded" | "insufficient_quota" => {
-            "превышен лимит провайдера"
+            "превышен лимит провайдера".to_owned()
         }
         "context_length_exceeded" => {
-            "превышен размер контекста модели"
+            "превышен размер контекста модели".to_owned()
         }
         _ if hint.contains("input_audio")
             || (hint.contains("audio")
                 && (hint.contains("support")
                     || hint.contains("modality"))) =>
         {
-            "проверьте поддержку аудио (input_audio, WAV) выбранной моделью. Для звонков и диктовки выберите «Модель Live» в персонализации"
+            "проверьте поддержку аудио (input_audio, WAV) выбранной моделью. Для звонков и диктовки выберите «Модель Live» в персонализации".to_owned()
         }
-        _ => "запрос отклонён провайдером",
+        _ if !code.is_empty()
+            && code.len() <= 64
+            && code.bytes().all(|b| {
+                b.is_ascii_alphanumeric()
+                    || matches!(b, b'_' | b'-' | b'.')
+            }) =>
+        {
+            format!("запрос отклонён провайдером ({code})")
+        }
+        _ => "запрос отклонён провайдером".to_owned(),
     };
     bail!("Ошибка API: {reason}")
 }

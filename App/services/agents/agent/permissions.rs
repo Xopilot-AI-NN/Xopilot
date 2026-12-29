@@ -118,6 +118,8 @@ pub(crate) fn classify(
         | "read_execution_output"
         | "list_executions"
         | "collect_workspace_changes"
+        | "ask_user"
+        | "delegate_specialists"
         | "run_code" => {
             Some((OperationKind::ReadLocal, RiskLevel::Low))
         }
@@ -276,9 +278,6 @@ pub(crate) fn evaluate(
             && settings.confirm_web)
             || (mcp && !settings.auto_mcp)
         {
-            if context.settings.read_only {
-                return PermissionDecision::Deny("Для запроса требуется подтверждение у координатора".into());
-            }
             return PermissionDecision::Confirm {
                 title: if mcp {
                     "Платный запрос OneFast MCP"
@@ -300,10 +299,19 @@ pub(crate) fn evaluate(
             OperationKind::ProjectRead
             | OperationKind::ExternalRead => {
                 if mode == ApprovalMode::Manual {
-                    PermissionDecision::Deny(
-                        "В ручном режиме для чтения проекта или сети нужно подтверждение пользователя."
-                            .to_owned(),
-                    )
+                    PermissionDecision::Confirm {
+                        title: if matches!(
+                            kind,
+                            OperationKind::ProjectRead
+                        ) {
+                            "Чтение файлов проекта"
+                        } else {
+                            "Запрос к внешним ресурсам"
+                        },
+                        details: format_details(
+                            tool, arguments, context,
+                        ),
+                    }
                 } else {
                     PermissionDecision::Allow
                 }

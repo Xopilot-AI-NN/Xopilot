@@ -432,6 +432,11 @@ mod research_tests {
                 assert!(names.contains(&name), "{name}");
             }
             assert_eq!(
+                names.contains(&"ask_user"),
+                !read_only,
+                "ask_user"
+            );
+            assert_eq!(
                 names.contains(&"list_recent_chats"),
                 !read_only && context.settings.enabled,
                 "list_recent_chats"
@@ -791,7 +796,7 @@ mod research_tests {
         }
         ctx.settings.enabled = true;
 
-        // Specialist in Manual mode cannot bypass confirmation for project/web reads.
+        // Specialist in Manual mode asks for user confirmation for project/web reads instead of hard-denying.
         ctx.settings.read_only = true;
         assert!(matches!(
             permissions::evaluate(
@@ -799,7 +804,7 @@ mod research_tests {
                 &json!({"path": "a.txt"}),
                 &ctx
             ),
-            PermissionDecision::Deny(_)
+            PermissionDecision::Confirm { .. }
         ));
         assert!(matches!(
             permissions::evaluate(
@@ -841,7 +846,7 @@ mod research_tests {
                 &json!({"query":"rust"}),
                 &ctx
             ),
-            PermissionDecision::Deny(_)
+            PermissionDecision::Confirm { .. }
         ));
         ctx.settings.read_only = false;
         onefast_mcp::update(&ctx.store, "", |s| {

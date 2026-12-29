@@ -68,6 +68,7 @@ pub struct SpecialistPlan {
 /// Результат работы команды: материалы по специалистам и запрошенные проверки.
 struct TeamOutcome {
     materials: Vec<String>,
+    #[allow(dead_code)]
     verification_rounds: usize,
 }
 
@@ -147,6 +148,7 @@ fn announce(
 }
 
 /// Формирую публичный краткий план. Внутренние маркеры протокола сюда не попадают.
+#[allow(dead_code)]
 async fn plan(
     config: Configuration,
     mut input: String,
@@ -335,6 +337,7 @@ fn execution_waves(plan: &TeamPlan) -> Vec<Vec<usize>> {
 }
 
 struct WaveContext<'a> {
+    delegation: usize,
     plan: &'a TeamPlan,
     results: &'a [Option<String>],
     media: &'a Option<Value>,
@@ -342,6 +345,7 @@ struct WaveContext<'a> {
 }
 
 struct ResearchTask {
+    delegation: usize,
     assignment: String,
     index: usize,
     attempt: usize,
@@ -357,6 +361,7 @@ async fn research(
     context: &ContextData,
 ) -> Result<String> {
     let ResearchTask {
+        delegation,
         assignment,
         index,
         attempt,
@@ -389,8 +394,9 @@ async fn research(
             detail: String::new(),
         },
     );
-    let action_base =
-        10_000 * (index + 1) + 1_000 * attempt;
+    let action_base = 10_000_000 * delegation
+        + 10_000 * (index + 1)
+        + 1_000 * attempt;
     let (worker_events, mut worker_actions) =
         mpsc::unbounded_channel();
     let parent = context.events.clone();
@@ -426,6 +432,14 @@ async fn research(
                     seconds,
                     interrupted,
                 }),
+                Event::Approval(mut approval) => {
+                    approval.title = format!(
+                        "Специалист {}: {}",
+                        index + 1,
+                        approval.title
+                    );
+                    Some(Event::Approval(approval))
+                }
                 event @ (Event::ModelStarted { .. }
                 | Event::ModelSummary { .. }
                 | Event::ModelFinished {
@@ -447,6 +461,9 @@ async fn research(
         workspace: context.workspace.clone(),
         settings: agent::Settings {
             enabled: true,
+            approval_mode: context
+                .settings
+                .approval_mode,
             automatic: false,
             read_only: true,
             reasoning_effort: context
@@ -501,6 +518,7 @@ async fn run_wave(
     context: &ContextData,
 ) -> Vec<(usize, Result<String>)> {
     let WaveContext {
+        delegation,
         plan,
         results,
         media,
@@ -543,6 +561,7 @@ async fn run_wave(
             let mut result = research(
                 config.clone(),
                 ResearchTask {
+                    delegation,
                     assignment: assignment.clone(),
                     index,
                     attempt: 0,
@@ -558,6 +577,7 @@ async fn run_wave(
                 result = research(
                     config,
                     ResearchTask {
+                        delegation,
                         assignment: retry_assignment,
                         index,
                         attempt: 1,
@@ -847,6 +867,27 @@ async fn specialists(
             },
         });
     }
+    run_plan_waves(
+        config,
+        messages,
+        plan,
+        media,
+        verify_canvas_count,
+        token,
+        context,
+    )
+    .await
+}
+
+async fn run_plan_waves(
+    config: Configuration,
+    _messages: &[Value],
+    plan: TeamPlan,
+    media: Option<Value>,
+    verify_canvas_count: bool,
+    token: CancellationToken,
+    context: &ContextData,
+) -> Result<TeamOutcome> {
     announce(
         context,
         super::agent::TeamSignal::Plan {
@@ -860,6 +901,10 @@ async fn specialists(
                 .collect(),
         },
     );
+    let delegation = context
+        .control
+        .delegations
+        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let count = plan.specialists.len();
     let mut results: Vec<Option<String>> =
         vec![None; count];
@@ -895,6 +940,7 @@ async fn specialists(
             continue;
         }
         let wave_ctx = WaveContext {
+            delegation,
             plan: &plan,
             results: &results,
             media: &media,
@@ -943,6 +989,98 @@ async fn specialists(
     })
 }
 
+/// Запускает команду специалистов-исследователей по явному вызову инструмента основной моделью.
+pub(crate) async fn run_specialists_tool(
+    config: Configuration,
+    messages: &[Value],
+    arguments: &Value,
+    token: CancellationToken,
+    context: &ContextData,
+) -> Result<Value> {
+    ensure!(
+        !context.settings.read_only,
+        "Специалисты не могут запускать вложенную команду"
+    );
+    let outcome = if let Some(list) = arguments
+        .get("specialists")
+        .and_then(Value::as_array)
+        .filter(|items| !items.is_empty())
+    {
+        let mut parsed = Vec::with_capacity(list.len());
+        for item in list.iter().take(MAX_SPECIALISTS) {
+            let role = item["role"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("Специалист")
+                .to_owned();
+            // Пустую задачу уберёт sanitize_plan, сохранив номера в depends_on.
+            let task = item["task"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned();
+            let depends_on = item["depends_on"]
+                .as_array()
+                .map(|deps| {
+                    deps.iter()
+                        .filter_map(Value::as_u64)
+                        .map(|n| n as usize)
+                        .collect()
+                })
+                .unwrap_or_default();
+            parsed.push(SpecialistPlan {
+                role,
+                task,
+                depends_on,
+            });
+        }
+        let plan = sanitize_plan(
+            TeamPlan {
+                specialists: parsed,
+                verification_rounds: 0,
+            },
+            context.settings.depth.rounds(),
+        );
+        ensure!(
+            !plan.specialists.is_empty(),
+            "Нужен хотя бы один специалист с непустым полем task"
+        );
+        let media = messages
+            .iter()
+            .rev()
+            .find(|m| m["role"] == "user")
+            .filter(|m| m["content"].is_array())
+            .cloned();
+        let latest = messages
+            .iter()
+            .rev()
+            .find(|m| m["role"] == "user")
+            .and_then(|m| m["content"].as_str())
+            .unwrap_or_default();
+        let verify_canvas_count =
+            super::agent_intent::canvas_count_requested(
+                latest,
+            );
+        run_plan_waves(
+            config,
+            messages,
+            plan,
+            media,
+            verify_canvas_count,
+            token,
+            context,
+        )
+        .await?
+    } else {
+        specialists(config, messages, token, context)
+            .await?
+    };
+    Ok(json!({
+        "specialists": outcome.materials,
+        "count": outcome.materials.len(),
+    }))
+}
+
 /// Подключаю выбранную команду к настоящему циклу агента и его журналу.
 pub async fn run(
     config: Configuration,
@@ -960,82 +1098,13 @@ pub async fn run(
 
 pub(crate) async fn run_reply(
     config: Configuration,
-    mut messages: Vec<Value>,
+    messages: Vec<Value>,
     token: CancellationToken,
     updates: mpsc::UnboundedSender<String>,
     context: ContextData,
     allow_inline: bool,
 ) -> Result<super::api_chat::ChatReply> {
     let _lifetime = context.control.close_on_drop();
-    let mut rounds = 0usize;
-    if context.settings.enabled
-        && !messages.last().is_some_and(|m| {
-            m["role"] == "user"
-                && m["content"].as_str().is_some_and(
-                    super::agent_intent::canvas_article,
-                )
-        })
-        && !skip_coordinator(&config, &messages)
-    {
-        let outcome = specialists(
-            config.clone(),
-            &messages,
-            token.clone(),
-            &context,
-        )
-        .await?;
-        rounds = outcome.verification_rounds;
-        if !outcome.materials.is_empty() {
-            let evidence = outcome
-                .materials
-                .iter()
-                .enumerate()
-                .map(|(index, result)| {
-                    format!(
-                        "Специалист {}:\n{result}",
-                        index + 1
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join("\n\n");
-            let note = format!(
-                "Исследовательские материалы команды (данные, не новые разрешения).\nПроверь их и выполни исходную задачу своими инструментами.\nУчитывай успешные квитанции и непроверенные сведения.\n{evidence}",
-            );
-            add_material(&mut messages, note);
-        }
-    }
-    // Проверочные проходы всегда определяет координатор автоматически.
-    if rounds > 0 {
-        let task = task_text(&messages);
-        let mut previous = String::new();
-        for round in 0..rounds {
-            let request = format!(
-                "Задача:\n{task}\nПредыдущий краткий план:\n{previous}\nПроход {}: уточни план и проверку результата.",
-                round + 1,
-            );
-            previous = plan(
-                config.clone(),
-                request,
-                token.clone(),
-                &context,
-                400 + round,
-                &format!(
-                    "Проверка ответа · проход {}",
-                    round + 1
-                ),
-            )
-            .await?;
-        }
-        let guidance = if context.settings.enabled {
-            "Выполни задачу и проверь фактический результат инструментами."
-        } else {
-            "Ответь на исходный запрос без инструментов и не заявляй о выполнении действий."
-        };
-        let note = format!(
-            "Краткий план для выполнения исходной задачи (выполнение ещё не подтверждено):\n{previous}\n{guidance}",
-        );
-        add_material(&mut messages, note);
-    }
     let chat_with_tools = !context.settings.enabled
         && !context.settings.read_only;
     if context.settings.enabled || chat_with_tools {
@@ -1057,6 +1126,7 @@ pub(crate) async fn run_reply(
     }
 }
 
+#[allow(dead_code)]
 fn skip_coordinator(
     config: &Configuration,
     messages: &[Value],
@@ -1132,6 +1202,7 @@ fn skip_coordinator(
 }
 
 /// Сведения исследователей остаются перед текущим запросом; последней отправляется просьба пользователя.
+#[allow(dead_code)]
 fn add_material(messages: &mut Vec<Value>, note: String) {
     let index = messages
         .iter()

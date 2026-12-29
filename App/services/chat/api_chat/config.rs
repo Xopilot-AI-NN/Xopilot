@@ -139,6 +139,9 @@ impl ApiConfig {
 
 /// Определяет адрес сервиса для текущего запроса.
 pub fn endpoint(config: &ApiConfig) -> String {
+    if super::codex_auth::is_codex_url(&config.url) {
+        return super::codex_auth::CODEX_RESPONSES_URL.to_owned();
+    }
     format!(
         "{}/chat/completions",
         config.url.trim_end_matches('/')

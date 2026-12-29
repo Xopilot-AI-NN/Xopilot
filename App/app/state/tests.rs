@@ -137,6 +137,7 @@ mod revision_tests {
                 id: 7,
                 title: "Новый чат".into(),
                 count: 1,
+                workspace_name: None,
             }],
             ..Default::default()
         };
@@ -184,5 +185,111 @@ mod revision_tests {
             initial_history,
             updated_title_rev
         ));
+    }
+}
+
+mod pending_prompt_tests {
+    use super::*;
+    use crate::services::agent::Question;
+
+    #[test]
+    fn finished_run_drops_its_question_only() {
+        let question = || Question {
+            question: "Как продолжить?".into(),
+            options: vec!["Да".into()],
+            response: Default::default(),
+        };
+        let mut app = AppState {
+            active: Some(1),
+            question: Some(question()),
+            ..AppState::default()
+        };
+        app.with_run_mut(2, |run| {
+            *run.question = Some(question());
+        });
+        app.clear_pending_prompts(1);
+        assert!(app.question.is_none());
+        app.with_run_mut(2, |run| {
+            assert!(run.question.is_some());
+        });
+        app.clear_pending_prompts(2);
+        app.with_run_mut(2, |run| {
+            assert!(run.question.is_none());
+        });
+    }
+}
+
+mod agent_reply_tests {
+    use super::super::generation_runner::update_team;
+    use super::*;
+    use crate::services::agent::{TeamMember, TeamSignal};
+
+    #[test]
+    fn final_answer_replaces_the_streamed_preview() {
+        VirtualDom::new(|| rsx! {}).in_scope(
+            ScopeId::ROOT,
+            || {
+                let state = Signal::new(AppState {
+                    active: Some(1),
+                    ..AppState::default()
+                });
+                let mut updates = ReplyUpdates::default();
+                updates.preview("Готово, файл");
+                updates.flush(state, 1, 7);
+                updates.finish("Действие не выполнено");
+                // Каналы независимы: черновик может прийти после ответа.
+                updates.preview(" создан");
+                updates.flush(state, 1, 7);
+                assert_eq!(
+                    state.peek().streaming,
+                    "Действие не выполнено"
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn second_delegation_updates_its_own_card() {
+        let plan = || TeamSignal::Plan {
+            specialists: vec![TeamMember {
+                role: "Роль".into(),
+                task: "Задача".into(),
+            }],
+        };
+        let mut actions = Vec::new();
+        update_team(&mut actions, plan());
+        update_team(
+            &mut actions,
+            TeamSignal::Done {
+                summary: "первая".into(),
+            },
+        );
+        update_team(&mut actions, plan());
+        update_team(
+            &mut actions,
+            TeamSignal::Member {
+                index: 0,
+                state: "running".into(),
+                detail: String::new(),
+            },
+        );
+        assert_ne!(actions[0].id, actions[1].id);
+        assert_eq!(
+            actions[0].output["members"][0]["state"],
+            "pending"
+        );
+        assert_eq!(
+            actions[1].output["members"][0]["state"],
+            "running"
+        );
+        update_team(
+            &mut actions,
+            TeamSignal::Done {
+                summary: "вторая".into(),
+            },
+        );
+        assert_eq!(actions[0].output["summary"], "первая");
+        assert_eq!(actions[1].output["summary"], "вторая");
+        assert_eq!(actions[1].state, "completed");
     }
 }

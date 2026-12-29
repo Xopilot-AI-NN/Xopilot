@@ -158,6 +158,17 @@ async fn create_chat(
     let id = services::runtime::background(async move {
         store
             .run(move |db| {
+                if workspace.is_none()
+                    && let Some(existing_id) =
+                        services::chat_store::reusable_empty_chat(db)?
+                {
+                    services::drafts::write_draft(
+                        db,
+                        existing_id,
+                        &draft,
+                    )?;
+                    return Ok(existing_id);
+                }
                 db.create_chat_with("Новый чат", |id| {
                     services::drafts::write_draft(db, id, &draft)?;
                     if let Some(workspace) = workspace {
@@ -250,6 +261,8 @@ pub(crate) async fn edit_chat(
             app.workspace_view = workspace
                 .as_ref()
                 .is_some_and(|w| !w.folder.is_empty());
+            app.workspace_files_revision =
+                app.workspace_files_revision.wrapping_add(1);
         }
         app.workspace = workspace;
     }
@@ -380,20 +393,83 @@ pub async fn import_chat(
         parsed_title
     };
     let count = messages.len();
+    persist_draft(state).await?;
     let store = store(state)?;
     let chat_id = services::runtime::blocking(move || {
         store.with(|db| {
-            let id = db.create_chat(&title)?;
-            for (role, content) in messages {
-                db.append_chat_message(
+            let id = if let Some(existing_id) =
+                services::chat_store::reusable_empty_chat(
+                    db,
+                )? {
+                db.rename_chat(existing_id, &title)?;
+                existing_id
+            } else {
+                db.create_chat(&title)?
+            };
+            let mut imported: Vec<(i64, String)> =
+                Vec::with_capacity(messages.len());
+            for (role, raw_content) in messages {
+                let mut reply_to: Option<i64> = None;
+                let mut content = raw_content;
+                if role == "user" {
+                    let first_line = content
+                        .lines()
+                        .next()
+                        .unwrap_or("")
+                        .trim();
+                    let quote = first_line
+                        .strip_prefix("> Re:")
+                        .or_else(|| {
+                            first_line.strip_prefix(">Re:")
+                        })
+                        .or_else(|| {
+                            first_line.strip_prefix("Re:")
+                        })
+                        .map(|s| {
+                            s.trim()
+                                .trim_end_matches("...")
+                                .trim_end_matches('…')
+                                .trim()
+                        })
+                        .filter(|s| s.chars().count() >= 6);
+                    if let Some(needle) = quote {
+                        let needle_lower =
+                            needle.to_lowercase();
+                        let prefix: String = needle_lower
+                            .chars()
+                            .take(40)
+                            .collect();
+                        if let Some((orig_id, _)) = imported
+                            .iter()
+                            .rev()
+                            .find(|(_, prev)| {
+                                prev.to_lowercase()
+                                    .contains(&prefix)
+                            })
+                        {
+                            reply_to = Some(*orig_id);
+                            if let Some((_, rest)) =
+                                content.split_once('\n')
+                            {
+                                let cleaned = rest.trim();
+                                if !cleaned.is_empty() {
+                                    content =
+                                        cleaned.to_owned();
+                                }
+                            }
+                        }
+                    }
+                }
+                let saved = db.append_chat_message(
                     id,
                     &role,
                     &content,
-                    None,
+                    reply_to,
                     &[],
                     None,
                     false,
                 )?;
+                imported.push((saved.id, content));
             }
             Ok(id)
         })

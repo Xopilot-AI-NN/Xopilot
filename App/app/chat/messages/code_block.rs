@@ -26,8 +26,173 @@ struct Run {
     inputs: Inputs,
 }
 
+fn is_shell_command(language: &str) -> bool {
+    matches!(
+        language.trim().to_ascii_lowercase().as_str(),
+        "bash"
+            | "sh"
+            | "shell"
+            | "zsh"
+            | "fish"
+            | "console"
+            | "terminal"
+            | "powershell"
+            | "ps1"
+            | "cmd"
+            | "bat"
+    )
+}
+
+/// Команда показывается компактно. Сохранённая правка или кнопка
+/// «Редактировать» открывает обычную карточку кода.
+#[component]
+fn ShellBlock(
+    chat: i64,
+    message: i64,
+    index: usize,
+    block: Block,
+) -> Element {
+    let state = use_context::<Signal<AppState>>();
+    let mut card = use_signal(|| false);
+    use_future({
+        let original = block.original.clone();
+        let identity = Identity::new(
+            chat,
+            message,
+            index,
+            &block.language,
+            &original,
+        );
+        move || {
+            let identity = identity.clone();
+            let original = original.clone();
+            async move {
+                let Ok(store) = state::store(state) else {
+                    return;
+                };
+                let saved = services::runtime::blocking(
+                    move || {
+                        code_blocks::read(
+                            &store, &identity, &original,
+                        )
+                    },
+                )
+                .await;
+                // При ошибке чтения карточка сама покажет причину.
+                if saved.is_err()
+                    || saved.is_ok_and(|r| r.version > 0)
+                {
+                    card.set(true);
+                }
+            }
+        }
+    });
+    if card() {
+        rsx! { CodeCard { chat, message, index, block } }
+    } else {
+        rsx! { CommandBlock { block, on_edit: move |_| card.set(true) } }
+    }
+}
+
+#[component]
+fn CommandBlock(
+    block: Block,
+    on_edit: EventHandler<()>,
+) -> Element {
+    let text = block.original.trim_end().to_owned();
+    let copy_text = text.clone();
+    let mut copied = use_signal(|| false);
+    let copy = move |_| {
+        let value = copy_text.clone();
+        spawn(async move {
+            let encoded = serde_json::to_string(&value)
+                .unwrap_or_default();
+            let script = format!(
+                r#"const text={encoded};try {{ if(navigator.clipboard) {{ await navigator.clipboard.writeText(text);return true; }} }} catch (_) {{}} const item=document.createElement('textarea');item.value=text;item.style.position='fixed';item.style.left='-10000px';document.body.appendChild(item);const from=document.activeElement;item.select();const ok=document.execCommand('copy');item.remove();from?.focus();return ok;"#
+            );
+            if document::eval(&script)
+                .await
+                .ok()
+                .and_then(|v| v.as_bool())
+                == Some(true)
+            {
+                copied.set(true);
+            }
+        });
+    };
+    rsx! {
+        div { class: "chat-cmd-block",
+            div { class: "chat-cmd-bar",
+                span { class: "chat-code-language", "{block.language}" }
+                button {
+                    class: "plain-icon",
+                    title: tr("Редактировать"),
+                    "aria-label": tr("Редактировать"),
+                    onclick: move |_| on_edit.call(()),
+                    icons::build_icon { name: "edit" }
+                }
+                button {
+                    class: "plain-icon",
+                    title: if copied() { tr("Скопировано") } else { tr("Копировать команду") },
+                    "aria-label": tr("Копировать команду"),
+                    onclick: copy,
+                    icons::build_icon { name: if copied() { "check" } else { "content_copy" } }
+                }
+            }
+            pre { class: "chat-cmd-source",
+                code { "{text}" }
+            }
+        }
+    }
+}
+
+/// Отделяет импортированный блок «Ход работы» от обычного ответа.
+fn work_block(
+    source: &str,
+) -> Option<(&'static str, &str)> {
+    let rest = source
+        .trim_start()
+        .strip_prefix("### Ход работы")?;
+    let (label, after) = match rest
+        .strip_prefix(" · размышления")
+    {
+        Some(after) => ("Размышления", after),
+        None => ("Ход работы", rest),
+    };
+    // Продолжение строки означает обычный заголовок ответа.
+    if !after.starts_with(['\r', '\n']) {
+        return None;
+    }
+    let body = after.trim_start_matches(['\r', '\n']);
+    (!body.is_empty()).then_some((label, body))
+}
+
 #[component]
 pub(super) fn MessageMarkdown(
+    message: i64,
+    chat: Option<i64>,
+    source: String,
+) -> Element {
+    if let Some((label, body)) = work_block(&source) {
+        let line_count = body.lines().count();
+        let body = body.to_owned();
+        return rsx! {
+            details { class: "xopilot-work-block",
+                summary {
+                    span { {tr(label)} }
+                    span { "· {line_count} стр." }
+                }
+                div { class: "xopilot-work-body",
+                    MessageMarkdownBody { message, chat, source: body }
+                }
+            }
+        };
+    }
+    rsx! { MessageMarkdownBody { message, chat, source } }
+}
+
+#[component]
+fn MessageMarkdownBody(
     message: i64,
     chat: Option<i64>,
     source: String,
@@ -53,7 +218,11 @@ pub(super) fn MessageMarkdown(
                 if !prefix.trim().is_empty() {
                     div { class: "markdown", dangerous_inner_html: super::message::markdown_html(&prefix) }
                 }
-                CodeCard { chat: chat.unwrap(), message, index, block }
+                if is_shell_command(&block.language) {
+                    ShellBlock { chat: chat.unwrap(), message, index, block }
+                } else {
+                    CodeCard { chat: chat.unwrap(), message, index, block }
+                }
             }
         }
         if !tail.trim().is_empty() {
@@ -366,7 +535,7 @@ fn CodeCard(
         })
         .split('\n')
         .count()
-        .clamp(4, 12)
+        .clamp(if *editor.read() { 4 } else { 1 }, 12)
     };
     let availability = capability.read();
     let reason = match availability.as_ref() {
@@ -426,8 +595,10 @@ fn CodeCard(
                             button { class: "button", disabled: *saving.read(), onclick: move |_| { reviewing.set(candidate.clone()); compare.set(Some(Compare::Proposal)); }, {tr("Посмотреть правку ИИ")} }
                         }
                     } else {
-                        button { class: "button primary", disabled: !eligible || running, title: tr(reason),
-                            onclick: move |_| start.call((false, true)), {tr("▶ Запустить")} }
+                        if language.is_some() {
+                            button { class: "button primary", disabled: !eligible || running, title: tr(reason),
+                                onclick: move |_| start.call((false, true)), {tr("▶ Запустить")} }
+                        }
                         button { class: "button", disabled: current.is_none(), onclick: {
                             let initial = saved_text.to_owned();
                             move |_| { draft.set(initial.clone()); compare.set(None); editor.set(true); }
@@ -493,7 +664,7 @@ fn CodeCard(
                 }
             }
             if !collapsed() {
-            if let Some(Err(error)) = availability.as_ref() {
+            if let Some(Err(error)) = availability.as_ref() && language.is_some() {
                 p { class: "chat-code-hint", {tr(error)} }
             } else if eligible && let Some(lang) = language {
                 Parameters { inputs, language: lang, running }
@@ -820,4 +991,34 @@ fn syntax(mut line: &str) -> Vec<(&'static str, &str)> {
         line = &line[length..];
     }
     tokens
+}
+
+#[cfg(test)]
+mod tests {
+    use super::work_block;
+
+    #[test]
+    fn only_the_exact_heading_starts_a_work_block() {
+        assert_eq!(
+            work_block("### Ход работы\n\nшаг"),
+            Some(("Ход работы", "шаг"))
+        );
+        assert_eq!(
+            work_block(
+                "### Ход работы · размышления\r\nшаг"
+            ),
+            Some(("Размышления", "шаг"))
+        );
+        for source in [
+            "### Ход работы над проектом\n\nОтвет",
+            "### Ход работы",
+            "Ответ",
+        ] {
+            assert_eq!(
+                work_block(source),
+                None,
+                "{source}"
+            );
+        }
+    }
 }

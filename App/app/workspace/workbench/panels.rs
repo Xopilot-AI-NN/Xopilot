@@ -163,20 +163,116 @@ pub(super) fn WorkspacePanels(
         (value.workspace_unsaved, value.workspace_locked())
     };
     let retry = bench.clone();
+    let resize_bench = bench.clone();
+    let resize_pane = pane;
+    use_future(move || {
+        let mut resize_bench = resize_bench.clone();
+        async move {
+        let mut bridge = document::eval(
+            r#"
+            let handle, panel;
+            for (let frame = 0; frame < 30; frame++) {
+                handle = document.querySelector(".workbench-resizer");
+                panel = document.querySelector(".workbench-panels");
+                if (handle && panel) break;
+                await new Promise(requestAnimationFrame);
+            }
+            if (!handle || !panel) return;
+            window.__xopilotWorkbenchResize?.abort();
+            const controller = new AbortController();
+            window.__xopilotWorkbenchResize = controller;
+            let dragging = false;
+            let startX = 0;
+            let startWidth = 0;
+            const clamp = (w) => Math.max(220, Math.min(Math.round(w), Math.min(760, Math.round(innerWidth * 0.72))));
+            handle.addEventListener("pointerdown", (e) => {
+                if (e.button !== 0) return;
+                e.preventDefault();
+                dragging = true;
+                startX = e.clientX;
+                startWidth = panel.getBoundingClientRect().width;
+                handle.setAttribute("data-dragging", "true");
+                handle.setPointerCapture?.(e.pointerId);
+                document.body.style.userSelect = "none";
+                document.body.style.cursor = "col-resize";
+            }, { signal: controller.signal });
+            handle.addEventListener("pointermove", (e) => {
+                if (!dragging) return;
+                const next = clamp(startWidth + (startX - e.clientX));
+                panel.style.setProperty("--workspace-panel-width", next + "px");
+            }, { signal: controller.signal });
+            const finish = (e) => {
+                if (!dragging) return;
+                dragging = false;
+                handle.removeAttribute("data-dragging");
+                handle.releasePointerCapture?.(e.pointerId);
+                document.body.style.userSelect = "";
+                document.body.style.cursor = "";
+                const next = clamp(panel.getBoundingClientRect().width);
+                dioxus.send(next);
+            };
+            handle.addEventListener("pointerup", finish, { signal: controller.signal });
+            handle.addEventListener("pointercancel", finish, { signal: controller.signal });
+            await new Promise((resolve) => controller.signal.addEventListener("abort", resolve, { once: true }));
+            "#,
+        );
+        while let Ok(width) = bridge.recv::<u16>().await {
+            let current = *resize_pane.peek();
+            resize_bench.change_layout(|layout| {
+                if current == Pane::Files {
+                    layout.files_width = width;
+                } else {
+                    layout.editor_width = width;
+                }
+            });
+        }
+        }
+    });
     #[cfg(target_os = "linux")]
-    let (active_chat, session) = {
+    let (_active_chat, session) = {
         let app = state.read();
         (app.active, app.session_revision)
     };
     rsx! {
         div { class: "workbench-panels", "data-pane": pane.read().id(),
             style: current_layout.as_ref().map(|layout| format!("--workspace-panel-width: {}px", if *pane.read() == Pane::Files { layout.files_width } else { layout.editor_width })),
+            div {
+                class: "workbench-resizer",
+                role: "separator",
+                "aria-orientation": "vertical",
+                title: "Потяните, чтобы изменить ширину панели",
+            }
             header { class: "workbench-toolbar",
-                strong { title: "{workspace.name}", "{workspace.name}" }
+                div { class: "workbench-toolbar-top",
+                    strong { title: "{workspace.name}", "{workspace.name}" }
+                    button {
+                        r#type: "button",
+                        class: "workbench-exit",
+                        disabled: dirty || locked,
+                        title: "Выйти из режима проекта",
+                        "aria-label": "Выйти из режима проекта",
+                        onclick: move |_| {
+                            let mut state = state;
+                            let mut value = state.write();
+                            if !value.workspace_unsaved && !value.workspace_locked() {
+                                value.workspace_view = false;
+                            }
+                        },
+                        crate::app::shared::icons::build_icon { name: "close" }
+                    }
+                }
                 if let Some(layout) = current_layout.as_ref() {
                     div { class: "workbench-switch", role: "group", "aria-label": "Рабочая панель проекта",
-                        for (target, label) in [(Pane::Files, "Файлы"), (Pane::Editor, "Редактор"), (Pane::Runs, "Запуск / Терминал"), (Pane::Preview, "Превью")] {
-                            button { r#type: "button", "aria-pressed": (*pane.read() == target).to_string(),
+                        for (target, label, title) in [
+                            (Pane::Files, "Файлы", "Файлы проекта"),
+                            (Pane::Editor, "Редактор", "Редактор файлов"),
+                            (Pane::Runs, "Терминал", "Терминал проекта"),
+                            (Pane::Preview, "Превью", "Предпросмотр"),
+                        ] {
+                            button {
+                                r#type: "button",
+                                title: title,
+                                "aria-pressed": (*pane.read() == target).to_string(),
                                 onclick: move |_| { let mut pane = pane; pane.set(target); },
                                 "{label}"
                             }
@@ -189,17 +285,6 @@ pub(super) fn WorkspacePanels(
                 }
                 if *bench.tab_limit_notice.read() {
                     span { role: "status", "Достигнут лимит вкладок ({TAB_LIMIT}). Закройте одну из открытых вкладок." }
-                }
-                button { r#type: "button", class: "workbench-exit", disabled: dirty || locked,
-                    title: "Выключить режим проекта",
-                    onclick: move |_| {
-                        let mut state = state;
-                        let mut value = state.write();
-                        if !value.workspace_unsaved && !value.workspace_locked() {
-                            value.workspace_view = false;
-                        }
-                    },
-                    "Выйти из режима проекта"
                 }
                 if let Some(error) = bench.watch_error.read().as_ref() { p { role: "status", "{error}" } }
                 if let Some(error) = load_error.as_ref() {
@@ -219,23 +304,7 @@ pub(super) fn WorkspacePanels(
                 FilePanel {}
                 EditorPanel {}
                 if *pane.read() == Pane::Runs {
-                    if let Some(reason) = crate::services::platform_capabilities::capabilities()
-                        .local_code_execution
-                        .reason()
-                    {
-                        div { class: "workbench-empty", role: "status", "{reason}" }
-                    } else {
-                        {
-                            #[cfg(target_os = "linux")]
-                            {
-                                rsx! { super::super::project_runs::ProjectRuns { key: "{session}:{active_chat:?}", chat: active_chat, workspace: workspace.id.clone(), folder: workspace.folder.clone() } }
-                            }
-                            #[cfg(not(target_os = "linux"))]
-                            {
-                                rsx! { div { class: "workbench-empty", role: "status", "Среда запуска недоступна на текущей платформе." } }
-                            }
-                        }
-                    }
+                    super::terminal_panel::TerminalPanel { key: "{session}:{workspace.id}", folder: workspace.folder.clone() }
                 }
                 if *pane.read() == Pane::Preview { WorkspacePreview {} }
             }

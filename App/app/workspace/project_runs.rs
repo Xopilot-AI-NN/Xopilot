@@ -1,3 +1,5 @@
+#![allow(dead_code)]
+
 use crate::app::i18n::tr;
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
@@ -29,11 +31,13 @@ pub(super) fn ProjectRuns(
         section {
             class: "workspaces-panel workspaces-runs",
             "aria-label": "Запуски проекта",
-            h3 { "Запуски проекта" }
             if let Some(chat) = chat.filter(|_| has_store) {
                 RunsPanel { chat, workspace, folder }
             } else {
-                p { "Откройте чат, чтобы увидеть его запуски в этом проекте." }
+                div { class: "workbench-empty",
+                    crate::app::shared::icons::build_icon { name: "terminal" }
+                    p { "Откройте чат, чтобы увидеть его запуски в этом проекте." }
+                }
             }
         }
     }
@@ -89,13 +93,16 @@ fn RunsPanel(
     let creating_now = *creating.read();
     rsx! {
         div {
-            class: "workspaces-run-toolbar",
-            p { "Запуски текущего чата в этом проекте" }
+            class: "workbench-card workspaces-run-toolbar",
+            div { class: "workbench-card-head",
+                span { class: "workbench-card-title", "Запуски проекта" }
+                span { class: "workbench-card-sub", "Текущий чат" }
+            }
             div {
                 class: "row workspaces-actions",
                 if can_launch {
                     button {
-                        class: "button",
+                        class: "button workbench-primary-btn",
                         disabled: creating_now || draft.read().is_some(),
                         onclick: move |_| draft.set(Some(LaunchDraft::default())),
                         "Новый запуск Python"
@@ -105,7 +112,7 @@ fn RunsPanel(
             }
         }
         if !can_launch {
-            p { "Подключите папку проекта, чтобы запустить Python." }
+            p { class: "workbench-hint", "Подключите папку проекта, чтобы запустить Python." }
         }
         if draft.read().is_some() {
             LaunchForm {
@@ -118,11 +125,14 @@ fn RunsPanel(
             }
         }
         if !error.is_empty() {
-            p { role: "status", "{error}" }
+            p { class: "workbench-alert", role: "status", "{error}" }
         }
         if let Some(items) = history.as_ref() {
             if items.is_empty() {
-                p { class: "workspaces-empty", "В этом чате ещё не было запусков проекта." }
+                div { class: "workbench-empty",
+                    crate::app::shared::icons::build_icon { name: "terminal" }
+                    p { "В этом чате ещё не было запусков проекта." }
+                }
             } else {
                 ul {
                     class: "workspaces-chat-list workspaces-run-history",

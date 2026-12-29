@@ -126,6 +126,8 @@ pub mod db;
 pub mod paths;
 
 // Запуск, фоновые операции, изолированное выполнение, диагностика и обновления приложения.
+#[path = "system/app_log.rs"]
+pub mod app_log;
 #[path = "system/diagnostics.rs"]
 pub mod diagnostics;
 #[path = "system/execution.rs"]

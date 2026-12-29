@@ -667,6 +667,7 @@ pub(crate) async fn output_page(
     Ok(page(record(scope, id).await?.events, after))
 }
 
+#[allow(dead_code)]
 pub(crate) async fn output(
     scope: &Scope,
     id: Uuid,

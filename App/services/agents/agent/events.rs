@@ -27,6 +27,33 @@ impl Approval {
         }
     }
 }
+
+/// Интерактивный вопрос ИИ пользователю с вариантами и обязательным полем «Другое».
+#[derive(Clone)]
+pub struct Question {
+    pub question: String,
+    pub options: Vec<String>,
+    pub response:
+        Arc<Mutex<Option<oneshot::Sender<Option<String>>>>>,
+}
+impl Question {
+    /// Однократно передаёт выбранный вариант или произвольный текст пользователя.
+    pub fn answer(&self, text: Option<String>) {
+        if let Ok(mut response) = self.response.lock()
+            && let Some(response) = response.take()
+        {
+            let _ = response.send(text);
+        }
+    }
+}
+/// Вариант «Другое» интерфейс добавляет сам, дубликат от модели не нужен.
+pub(super) fn is_other_option(option: &str) -> bool {
+    matches!(
+        option.to_lowercase().as_str(),
+        "другое" | "other"
+    )
+}
+
 pub enum Event {
     CanvasDraft(String),
     LiveGesture(&'static str),
@@ -63,6 +90,7 @@ pub enum Event {
     Text(String),
     Progress(String),
     Approval(Approval),
+    Question(Question),
     ToolResult {
         tool: String,
         output: String,
@@ -155,5 +183,19 @@ impl ContextData {
             seconds: started.elapsed().as_secs_f64(),
         });
         result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_other_option;
+
+    #[test]
+    fn other_option_is_recognised_in_any_case() {
+        for option in ["Другое", "другое", "Other"]
+        {
+            assert!(is_other_option(option), "{option}");
+        }
+        assert!(!is_other_option("Другой файл"));
     }
 }

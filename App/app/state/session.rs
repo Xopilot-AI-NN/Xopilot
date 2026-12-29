@@ -11,7 +11,13 @@ pub fn report(
     result: Result<()>,
 ) {
     if let Err(error) = result {
-        state.write().error = Some(format!("{error:#}"));
+        let message = format!("{error:#}");
+        services::app_log::record(
+            "ERROR",
+            "ui.report",
+            &message,
+        );
+        state.write().error = Some(message);
     }
 }
 
@@ -174,6 +180,7 @@ pub async fn initialize(mut state: Signal<AppState>) {
             actions,
             session,
             notifications_muted,
+            privacy_blur_media,
             english_ui,
         }) => {
             crate::app::i18n::set_english(english_ui);
@@ -195,6 +202,7 @@ pub async fn initialize(mut state: Signal<AppState>) {
             value.store = Some(store);
             value.agent = agent;
             value.notifications_muted = notifications_muted;
+            value.privacy_blur_media = privacy_blur_media;
             value.action_history = actions;
             value.apply(snapshot);
             value.screen = session.screen;
