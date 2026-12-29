@@ -5,12 +5,17 @@
 
 .composer {
     position: relative;
-    border: 2px solid var(--outline);
+    border: 1px solid var(--outline);
+    box-shadow: var(--shadow-panel);
     border-radius: 20px;
     background: var(--raised);
     padding: 10px 12px;
 }
 
+.composer:focus-within {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent);
+}
 
 .composer textarea {
     display: block;

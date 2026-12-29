@@ -310,6 +310,7 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
         start, stop, resize, wait,
     };
     for (const suite of [
+        './ui/only_workspace_panels.cjs',
         './ui/only_media_live.cjs',
         './ui/only_canvas_nav.cjs',
         './ui/only_snippets_catalog.cjs',

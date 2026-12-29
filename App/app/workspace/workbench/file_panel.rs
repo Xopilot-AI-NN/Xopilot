@@ -269,6 +269,13 @@ pub(super) fn FilePanel() -> Element {
     let blocked = app.workspace_locked()
         || app.workspace_unsaved
         || app.busy;
+    // Both desktop tree scanners return sorted project-relative paths.
+    let available = |path: &str| {
+        search.is_empty()
+            && !path.ends_with('/')
+            && matches!(content.as_ref(), Some(Ok(paths))
+                if paths.binary_search_by(|entry| entry.as_str().cmp(path)).is_ok())
+    };
     let mut modified = Vec::<String>::new();
     for message in app
         .messages
@@ -284,6 +291,7 @@ pub(super) fn FilePanel() -> Element {
                     && action.tool == "write_project_file"
                     && let Some(path) =
                         action.arguments["path"].as_str()
+                    && available(path)
                     && !modified
                         .iter()
                         .any(|entry| entry == path)
@@ -295,6 +303,13 @@ pub(super) fn FilePanel() -> Element {
         }
     }
     drop(app);
+    let recent: Vec<_> = layout
+        .recent
+        .iter()
+        .filter(|path| available(path) && !modified.contains(path))
+        .take(RECENT_LIMIT)
+        .cloned()
+        .collect();
     rsx! {
         aside { class: "workbench-files", "aria-label": "Файлы проекта",
             "data-open": layout.files_open.to_string(),
@@ -406,7 +421,7 @@ pub(super) fn FilePanel() -> Element {
             }
             div { class: "workbench-file-scroll",
                 if !modified.is_empty() {
-                    details { open: true, class: "workbench-recent", summary { "Изменённые агентом" }
+                    details { open: true, class: "workbench-recent themed-disclosure", summary { "Изменённые агентом" }
                         ul { class: "workbench-tree",
                             for path in modified {
                                 li { key: "{path}", FileLink { path: path.clone(), current: active.as_ref() == Some(&path), full: true } }
@@ -414,11 +429,11 @@ pub(super) fn FilePanel() -> Element {
                         }
                     }
                 }
-                if !layout.recent.is_empty() {
-                    details { open: true, class: "workbench-recent",
+                if !recent.is_empty() {
+                    details { open: true, class: "workbench-recent themed-disclosure",
                         summary { "Недавние" }
                         ul { class: "workbench-tree",
-                            for path in layout.recent.iter().take(RECENT_LIMIT) {
+                            for path in &recent {
                                 li { key: "{path}",
                                     FileLink { path: path.clone(), current: active.as_ref() == Some(path), full: true }
                                 }

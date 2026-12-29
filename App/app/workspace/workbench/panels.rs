@@ -184,7 +184,7 @@ pub(super) fn WorkspacePanels(
             let dragging = false;
             let startX = 0;
             let startWidth = 0;
-            const clamp = (w) => Math.max(220, Math.min(Math.round(w), Math.min(760, Math.round(innerWidth * 0.72))));
+            const clamp = (w) => Math.max(264, Math.min(Math.round(w), 760, Math.round(panel.parentElement.clientWidth * 0.65)));
             handle.addEventListener("pointerdown", (e) => {
                 if (e.button !== 0) return;
                 e.preventDefault();
@@ -263,18 +263,20 @@ pub(super) fn WorkspacePanels(
                 }
                 if let Some(layout) = current_layout.as_ref() {
                     div { class: "workbench-switch", role: "group", "aria-label": "Рабочая панель проекта",
-                        for (target, label, title) in [
-                            (Pane::Files, "Файлы", "Файлы проекта"),
-                            (Pane::Editor, "Редактор", "Редактор файлов"),
-                            (Pane::Runs, "Терминал", "Терминал проекта"),
-                            (Pane::Preview, "Превью", "Предпросмотр"),
+                        for (target, icon, label, title) in [
+                            (Pane::Files, "folder_open", "Файлы", "Файлы проекта"),
+                            (Pane::Editor, "edit", "Редактор", "Редактор файлов"),
+                            (Pane::Runs, "code", "Терминал", "Терминал проекта"),
+                            (Pane::Preview, "visibility", "Превью", "Предпросмотр"),
                         ] {
                             button {
                                 r#type: "button",
                                 title: title,
+                                "aria-label": label,
                                 "aria-pressed": (*pane.read() == target).to_string(),
                                 onclick: move |_| { let mut pane = pane; pane.set(target); },
-                                "{label}"
+                                crate::app::shared::icons::build_icon { name: icon }
+                                span { "{label}" }
                             }
                         }
                     }
@@ -303,10 +305,12 @@ pub(super) fn WorkspacePanels(
             if current_layout.is_some() {
                 FilePanel {}
                 EditorPanel {}
-                if *pane.read() == Pane::Runs {
-                    super::terminal_panel::TerminalPanel { key: "{session}:{workspace.id}", folder: workspace.folder.clone() }
-                }
-                if *pane.read() == Pane::Preview { WorkspacePreview {} }
+            }
+            if current_layout.is_some() {
+                super::terminal_panel::TerminalPanel { key: "{session}:{workspace.id}", folder: workspace.folder.clone() }
+            }
+            if current_layout.is_some() {
+                WorkspacePreview { key: "preview:{session}:{workspace.id}" }
             }
         }
     }

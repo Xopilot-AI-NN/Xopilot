@@ -3,8 +3,8 @@
     flex: 1;
     min-height: 0;
     position: relative;
-    padding: 10px;
-    gap: 8px;
+    padding: 8px 8px 8px 0;
+    gap: 0;
 }
 
 .main {
@@ -13,21 +13,20 @@
     display: flex;
     flex-direction: column;
     overflow: hidden;
-    border: 2px solid var(--outline);
-    border-radius: 16px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-panel);
     background: var(--surface);
+    box-shadow: var(--shadow-panel);
 }
 
 .navigation-rail {
-    width: 76px;
+    width: 68px;
     flex-shrink: 0;
     display: flex;
     flex-direction: column;
     justify-content: space-between;
     align-items: center;
     padding: 8px 0;
-    border: 2px solid var(--outline);
-    border-radius: 16px;
     background: var(--rail);
 }
 
@@ -78,9 +77,9 @@
 .drawer-badge,
 .settings-badge,
 .model-button {
-    background: linear-gradient(135deg, var(--tone-from), var(--tone-to));
+    background: var(--tone-to);
     color: var(--tone-ink);
-    border: 1px solid var(--tone-edge);
+    border: 1px solid transparent;
 }
 
 .brand-button {
@@ -91,7 +90,7 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    border-radius: min(18px, calc(var(--button-size) * .4));
+    border-radius: var(--radius-control);
     padding: 0;
     transition: filter 140ms;
 }
@@ -116,7 +115,20 @@
 }
 
 .navigation-rail .material-icons {
-    font-size: 26px;
+    font-size: 23px;
+}
+.navigation-rail .brand-button.tone-navigate {
+    color: var(--muted);
+    background: transparent;
+}
+.navigation-rail .brand-button:hover:not(:disabled) {
+    background: var(--selection);
+    color: var(--text);
+    border-color: transparent;
+}
+.navigation-rail .brand-button.tone-create {
+    background: var(--accent);
+    color: var(--surface);
 }
 
 .plain-icon {
@@ -300,19 +312,18 @@
 .message-bubble {
     font-family: GoogleSans, sans-serif;
     padding: 10px 12px;
-    border-radius: 20px;
-    border: 1px solid var(--outline);
+    border-radius: var(--radius-panel);
     color: var(--body);
     max-width: 100%;
-    font-size: 14px;
-    line-height: 1.45;
+    font-size: 15px;
+    line-height: 1.58;
 }
 
 .message.user .message-bubble {
     max-width: min(100%, 46rem);
     background: var(--selection);
     border: 0;
-    padding: 9px 12px;
+    padding: 10px 15px;
     white-space: pre-wrap;
 }
 

@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use dioxus::prelude::*;
-use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::process::Command;
 use tokio::sync::Mutex;
 
@@ -120,8 +120,9 @@ fn push_entry(log: Signal<Vec<LogEntry>>, kind: EntryKind, text: String) {
 #[cfg(unix)]
 fn terminate_process_group(pid: u32, force: bool) {
     let sig = if force { "-KILL" } else { "-TERM" };
-    let _ = std::process::Command::new("kill")
+    let _ = std::process::Command::new("/bin/kill")
         .arg(sig)
+        .arg("--")
         .arg(format!("-{pid}"))
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -130,14 +131,7 @@ fn terminate_process_group(pid: u32, force: bool) {
 
 #[component]
 pub(super) fn TerminalPanel(folder: String) -> Element {
-    let initial_cwd = PathBuf::from(folder.trim());
-    let mut cwd = use_signal(|| {
-        if initial_cwd.is_dir() {
-            initial_cwd
-        } else {
-            std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/"))
-        }
-    });
+    let mut cwd = use_signal(|| PathBuf::from(&folder));
     let mut input = use_signal(String::new);
     let mut log = use_signal(Vec::<LogEntry>::new);
     let mut history = use_signal(Vec::<String>::new);
@@ -152,8 +146,15 @@ pub(super) fn TerminalPanel(folder: String) -> Element {
             if cmd.is_empty() || *running.peek() {
                 return;
             }
+            if !cwd.peek().is_absolute() || !cwd.peek().is_dir() {
+                push_entry(log, EntryKind::Stderr, "Рабочая папка недоступна. Проверьте путь проекта.".into());
+                return;
+            }
             input.set(String::new());
             hist_index.set(None);
+            if history.peek().len() >= 100 {
+                history.write().remove(0);
+            }
             history.write().push(cmd.clone());
 
             if cmd == "clear" {
@@ -191,6 +192,7 @@ pub(super) fn TerminalPanel(folder: String) -> Element {
                     .arg("-c")
                     .arg(&cmd)
                     .current_dir(&work_dir)
+                    .stdin(Stdio::null())
                     .stdout(Stdio::piped())
                     .stderr(Stdio::piped())
                     .kill_on_drop(true);
@@ -227,17 +229,19 @@ pub(super) fn TerminalPanel(folder: String) -> Element {
                         res = async {
                             match out_reader.as_mut() {
                                 Some(reader) => {
-                                    out_buf.clear();
-                                    reader.read_until(b'\n', &mut out_buf).await
+                                    // select! may cancel a read after appending partial data.
+                                    let remaining = 8192 - out_buf.len() as u64;
+                                    reader.take(remaining).read_until(b'\n', &mut out_buf).await
                                 }
                                 None => Ok(0),
                             }
                         }, if out_reader.is_some() => match res {
-                            Ok(0) => out_reader = None,
+                            Ok(0) if out_buf.is_empty() => out_reader = None,
                             Ok(_) => {
                                 let text = String::from_utf8_lossy(&out_buf)
                                     .trim_end_matches(&['\r', '\n'][..])
                                     .to_owned();
+                                out_buf.clear();
                                 pending.push(LogEntry { kind: EntryKind::Stdout, text });
                             }
                             Err(err) => {
@@ -251,17 +255,18 @@ pub(super) fn TerminalPanel(folder: String) -> Element {
                         res = async {
                             match err_reader.as_mut() {
                                 Some(reader) => {
-                                    err_buf.clear();
-                                    reader.read_until(b'\n', &mut err_buf).await
+                                    let remaining = 8192 - err_buf.len() as u64;
+                                    reader.take(remaining).read_until(b'\n', &mut err_buf).await
                                 }
                                 None => Ok(0),
                             }
                         }, if err_reader.is_some() => match res {
-                            Ok(0) => err_reader = None,
+                            Ok(0) if err_buf.is_empty() => err_reader = None,
                             Ok(_) => {
                                 let text = String::from_utf8_lossy(&err_buf)
                                     .trim_end_matches(&['\r', '\n'][..])
                                     .to_owned();
+                                err_buf.clear();
                                 pending.push(LogEntry { kind: EntryKind::Stderr, text });
                             }
                             Err(err) => {
@@ -272,10 +277,11 @@ pub(super) fn TerminalPanel(folder: String) -> Element {
                                 err_reader = None;
                             }
                         },
+                        _ = tokio::time::sleep(FLUSH_INTERVAL), if !pending.is_empty() => {},
                         else => break,
                     }
 
-                    if !pending.is_empty() && last_flush.elapsed() >= FLUSH_INTERVAL {
+                    if pending.len() >= 128 || (!pending.is_empty() && last_flush.elapsed() >= FLUSH_INTERVAL) {
                         push_batch(log, &mut pending);
                         last_flush = Instant::now();
                     }
@@ -309,11 +315,8 @@ pub(super) fn TerminalPanel(folder: String) -> Element {
 
     rsx! {
         section { class: "workbench-terminal", "aria-label": "Терминал проекта",
-            div { class: "workbench-card workbench-terminal-head",
-                div { class: "workbench-card-head",
-                    span { class: "workbench-card-title", "Терминал" }
+            div { class: "workbench-terminal-head",
                     span { class: "workbench-terminal-cwd", title: "{cwd.read().display()}", "{cwd_label}" }
-                }
                 div { class: "workbench-terminal-actions",
                     if is_running {
                         button {
@@ -337,7 +340,7 @@ pub(super) fn TerminalPanel(folder: String) -> Element {
                                     if let Some(pid) = pid {
                                         terminate_process_group(pid, false);
                                         tokio::time::sleep(Duration::from_millis(250)).await;
-                                        if stop_child.lock().await.is_some() {
+                                        if stop_child.lock().await.as_ref().and_then(|child| child.id()) == Some(pid) {
                                             terminate_process_group(pid, true);
                                         }
                                     }
@@ -377,6 +380,7 @@ pub(super) fn TerminalPanel(folder: String) -> Element {
                 }
             }
 
+            small { class: "workbench-hint", "Локальная оболочка · команды выполняются с вашими правами" }
             div { class: "workbench-terminal-input-row",
                 span { class: "workbench-terminal-prompt", "$" }
                 input {

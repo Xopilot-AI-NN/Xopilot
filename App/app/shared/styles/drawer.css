@@ -206,7 +206,7 @@
 .drawer-badge {
     width: 36px;
     height: 36px;
-    border-radius: 18px;
+    border-radius: var(--radius-control);
     flex-shrink: 0;
     display: flex;
     align-items: center;

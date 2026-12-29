@@ -5,7 +5,7 @@
     flex-direction: column;
     background: var(--surface);
     border-radius: 22px;
-    box-shadow: 0 6px 16px #0002;
+    box-shadow: 0 16px 64px #0003;
     outline: 0;
     overflow: hidden;
 }
@@ -13,7 +13,7 @@
 .settings-dialog {
     width: min(798px, calc(100vw - 64px));
     height: min(648px, calc(100dvh - 48px));
-    border-radius: 28px;
+    border-radius: 22px;
     padding: 20px 24px 24px;
 }
 
@@ -226,7 +226,7 @@
 
 .section {
     background: var(--raised);
-    border-radius: 20px;
+    border-radius: var(--radius-panel);
     padding: 16px;
     margin: 12px 0;
 }
@@ -272,7 +272,7 @@
 .setting-row {
     padding: 14px 16px;
     background: var(--raised);
-    border-radius: 20px;
+    border-radius: var(--radius-panel);
 }
 
 .settings-card {
@@ -280,7 +280,7 @@
     align-items: center;
     gap: 14px;
     padding: 16px;
-    border-radius: 20px;
+    border-radius: var(--radius-panel);
     background: var(--raised);
     margin: 10px 0;
 }
@@ -464,7 +464,7 @@
 
 .button {
     border: 1px solid var(--line);
-    border-radius: 18px;
+    border-radius: var(--radius-control);
     background: var(--raised);
     color: var(--accent);
     padding: 10px 18px;

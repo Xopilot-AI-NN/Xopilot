@@ -17,6 +17,7 @@ enum PreviewDocument {
 #[component]
 pub(super) fn WorkspacePreview() -> Element {
     let bench = use_context::<Bench>();
+    let mut use_server = use_signal(|| false);
     let mut port = use_signal(String::new);
     let mut file = use_signal(|| "index.html".to_owned());
     let mut showing =
@@ -35,15 +36,27 @@ pub(super) fn WorkspacePreview() -> Element {
     rsx! {
         section { class: "workbench-preview", "aria-label": "Превью проекта",
             div { class: "workbench-card",
-                div { class: "workbench-card-head",
-                    span { class: "workbench-card-title", "Предпросмотр" }
-                    span { class: "workbench-card-sub", "Локальный сервер или HTML" }
+                div { class: "workbench-source", role: "group", "aria-label": "Источник превью",
+                    for (server_mode, label) in [(false, "HTML-файл"), (true, "Локальный сервер")] {
+                        button { r#type: "button", "aria-pressed": (*use_server.read() == server_mode).to_string(),
+                            disabled: *loading.read(),
+                            onclick: move |_| {
+                                if *use_server.peek() != server_mode {
+                                    use_server.set(server_mode);
+                                    showing.set(None);
+                                    error.set(None);
+                                }
+                            },
+                            "{label}"
+                        }
+                    }
                 }
-                div { class: "workbench-preview-grid",
+                if *use_server.read() {
                     label { class: "field workbench-field", "Порт (127.0.0.1)"
                         input { value: "{port}", placeholder: "5173", inputmode: "numeric", oninput: move |event| port.set(event.value()) }
                     }
-                    label { class: "field workbench-field", "HTML-файл проекта"
+                } else {
+                    label { class: "field workbench-field", "Путь от корня проекта"
                         input { value: "{file}", placeholder: "index.html", oninput: move |event| file.set(event.value()) }
                     }
                 }
@@ -55,7 +68,8 @@ pub(super) fn WorkspacePreview() -> Element {
                             let port_text = port.peek().trim().to_owned();
                             let update = serial.peek().wrapping_add(1);
                             serial.set(update);
-                            if !port_text.is_empty() {
+                            showing.set(None);
+                            if *use_server.peek() {
                                 match port_text.parse::<u16>() {
                                     Ok(port) if port != 0 => showing.set(Some((update, PreviewDocument::Server(format!("http://127.0.0.1:{port}/"))))),
                                     _ => error.set(Some("Введите порт от 1 до 65535".into())),
@@ -74,7 +88,7 @@ pub(super) fn WorkspacePreview() -> Element {
                                 }
                             });
                         },
-                        "Открыть / обновить"
+                        if *loading.read() { "Загрузка…" } else if source.is_some() { "Обновить" } else { "Открыть" }
                     }
                     if let Some(url) = server {
                         button { r#type: "button",
@@ -85,7 +99,7 @@ pub(super) fn WorkspacePreview() -> Element {
                 }
             }
             if cfg!(target_os="linux") {
-                details { class: "workbench-card workbench-disclosure",
+                details { class: "workbench-card workbench-disclosure themed-disclosure",
                     summary { {tr("Запуск файла")} }
                     super::panels::ActiveFileRunner {}
                 }
@@ -104,8 +118,8 @@ pub(super) fn WorkspacePreview() -> Element {
                 }
             } else {
                 div { class: "workbench-empty",
-                    crate::app::shared::icons::build_icon { name: "preview" }
-                    p { "Укажите порт dev-сервера или HTML-файл, чтобы открыть превью прямо здесь." }
+                    crate::app::shared::icons::build_icon { name: "visibility" }
+                    p { "Здесь появится предпросмотр страницы." }
                 }
             }
         }
