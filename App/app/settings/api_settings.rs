@@ -658,7 +658,7 @@ fn format_reset_duration(secs: u64) -> String {
 fn window_label(secs: u64) -> &'static str {
     if secs >= 600_000 {
         "Неделя"
-    } else if secs >= 17_000 && secs <= 19_000 {
+    } else if (17_000..=19_000).contains(&secs) {
         "5 часов"
     } else if secs >= 3_600 {
         "Окно"

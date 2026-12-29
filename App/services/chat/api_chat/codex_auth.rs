@@ -615,7 +615,7 @@ pub fn open_browser(url: &str) -> Result<()> {
             .stderr(std::process::Stdio::null())
             .spawn()
             .context("Не удалось открыть браузер (xdg-open)")?;
-        return Ok(());
+        Ok(())
     }
     #[cfg(target_os = "windows")]
     {
@@ -623,7 +623,7 @@ pub fn open_browser(url: &str) -> Result<()> {
             .args(["url.dll,FileProtocolHandler", url])
             .spawn()
             .context("Не удалось открыть браузер")?;
-        return Ok(());
+        Ok(())
     }
     #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     {

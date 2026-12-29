@@ -80,13 +80,13 @@ fn resolve_cd(current: &Path, target: &str) -> Result<PathBuf, String> {
 }
 
 fn short_cwd(path: &Path) -> String {
-    if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
-        if let Ok(rel) = path.strip_prefix(&home) {
-            if rel.as_os_str().is_empty() {
-                return "~".to_owned();
-            }
-            return format!("~/{}", rel.display());
+    if let Some(home) = std::env::var_os("HOME")
+        && let Ok(rel) = path.strip_prefix(home)
+    {
+        if rel.as_os_str().is_empty() {
+            return "~".to_owned();
         }
+        return format!("~/{}", rel.display());
     }
     path.display().to_string()
 }
@@ -295,10 +295,10 @@ pub(super) fn TerminalPanel(folder: String) -> Element {
                     None
                 };
 
-                if let Some(code) = status.and_then(|s| s.code()) {
-                    if code != 0 {
-                        push_entry(log, EntryKind::System, format!("Код выхода: {code}"));
-                    }
+                if let Some(code) = status.and_then(|s| s.code())
+                    && code != 0
+                {
+                    push_entry(log, EntryKind::System, format!("Код выхода: {code}"));
                 }
                 running.set(false);
             });
