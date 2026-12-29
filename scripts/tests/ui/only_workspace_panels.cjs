@@ -1,7 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-module.exports = async function panels({root, click, input, check, until}) {
+module.exports = async function panels({root, click, input, check, until, wait}) {
     if (!process.env.XOPILOT_PANELS_ONLY) return false;
     const project = path.join(root, 'panels');
     fs.mkdirSync(project);
@@ -43,5 +43,33 @@ module.exports = async function panels({root, click, input, check, until}) {
     await until("return document.querySelector('.workbench-preview iframe')?.getAttribute('sandbox') === ''", 'Нет изолированного превью');
     await click('Терминал проекта');
     await check('Терминал сохранил вывод после переключения', output);
-    return true;
+    const inputReady = "return !document.querySelector('.workbench-terminal-input').disabled";
+    await until(inputReady, 'Первая команда не завершилась');
+    await input('.workbench-terminal-input', 'exec >/dev/null 2>&1; sleep 15');
+    await click('Выполнить');
+    await wait(300);
+    await click('Стоп');
+    await until(inputReady, 'Стоп не прервал процесс после закрытия stdout и stderr', 2500);
+    await check('Стоп сработал после закрытия потоков', "return document.querySelector('.term-sys')?.textContent === 'Команда остановлена'");
+    await input('.workbench-terminal-input', 'test -z "$XOPILOT_UI_SOCKET" && test -z "$XOPILOT_DATA_DIR" && echo after-stop');
+    await click('Выполнить');
+    await until("return [...document.querySelectorAll('.term-out')].some(el => el.textContent === 'after-stop')", 'Терминал остался заблокирован или унаследовал служебное окружение');
+    await until(inputReady, 'Терминал не готов');
+    await input('.workbench-terminal-input', 'sleep 15 & echo $! > child.pid; wait');
+    await click('Выполнить');
+    const pidFile = path.join(project, 'child.pid');
+    for (let i = 0; i < 50 && !fs.statSync(pidFile, {throwIfNoEntry:false})?.size; i++) await wait(50);
+    const pid = Number(fs.readFileSync(pidFile, 'utf8').trim());
+    if (!Number.isSafeInteger(pid) || pid <= 1) throw Error('Нет PID тестового процесса');
+    await click('Выйти из режима проекта');
+    for (let i = 0; i < 50; i++) {
+        try {
+            if (fs.readFileSync('/proc/' + pid + '/stat', 'utf8').includes(') Z ')) return true;
+        } catch (error) {
+            if (error.code === 'ENOENT') return true;
+            throw error;
+        }
+        await wait(50);
+    }
+    throw Error('Дочерний процесс остался работать после закрытия проекта');
 };

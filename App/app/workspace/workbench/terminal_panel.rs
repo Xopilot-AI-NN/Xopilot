@@ -1,17 +1,17 @@
 // Описание: Встроенный терминал проекта с историей команд, батчингом вывода и безопасной остановкой процессов.
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use dioxus::prelude::*;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::process::Command;
-use tokio::sync::Mutex;
+use tokio_util::sync::CancellationToken;
 
 const MAX_LINES: usize = 3000;
 const FLUSH_INTERVAL: Duration = Duration::from_millis(24);
-const TRUNCATED_MARKER: &str = "… предыдущие строки скрыты …";
+const TRUNCATED_MARKER: &str =
+    "… предыдущие строки скрыты …";
 
 #[derive(Clone, PartialEq)]
 enum EntryKind {
@@ -33,7 +33,9 @@ fn strip_outer_quotes(raw: &str) -> &str {
         let bytes = trimmed.as_bytes();
         let first = bytes[0];
         let last = bytes[bytes.len() - 1];
-        if (first == b'"' && last == b'"') || (first == b'\'' && last == b'\'') {
+        if (first == b'"' && last == b'"')
+            || (first == b'\'' && last == b'\'')
+        {
             return &trimmed[1..trimmed.len() - 1];
         }
     }
@@ -45,22 +47,33 @@ fn is_standalone_cd(cmd: &str) -> Option<&str> {
         return Some("");
     }
     let rest = cmd.strip_prefix("cd ")?;
-    if rest.contains("&&") || rest.contains("||") || rest.contains(';') || rest.contains('|') {
+    if rest.contains("&&")
+        || rest.contains("||")
+        || rest.contains(';')
+        || rest.contains('|')
+    {
         return None;
     }
     Some(rest)
 }
 
-fn resolve_cd(current: &Path, target: &str) -> Result<PathBuf, String> {
+fn resolve_cd(
+    current: &Path,
+    target: &str,
+) -> Result<PathBuf, String> {
     let trimmed = strip_outer_quotes(target);
     let dest = if trimmed.is_empty() || trimmed == "~" {
         std::env::var_os("HOME")
             .map(PathBuf::from)
-            .ok_or_else(|| "Переменная HOME не задана".to_owned())?
+            .ok_or_else(|| {
+                "Переменная HOME не задана".to_owned()
+            })?
     } else if let Some(rest) = trimmed.strip_prefix("~/") {
         let home = std::env::var_os("HOME")
             .map(PathBuf::from)
-            .ok_or_else(|| "Переменная HOME не задана".to_owned())?;
+            .ok_or_else(|| {
+                "Переменная HOME не задана".to_owned()
+            })?;
         home.join(rest)
     } else {
         let raw = PathBuf::from(trimmed);
@@ -71,10 +84,15 @@ fn resolve_cd(current: &Path, target: &str) -> Result<PathBuf, String> {
         }
     };
 
-    let canonical = std::fs::canonicalize(&dest)
-        .map_err(|err| format!("cd: {}: {err}", dest.display()))?;
+    let canonical =
+        std::fs::canonicalize(&dest).map_err(|err| {
+            format!("cd: {}: {err}", dest.display())
+        })?;
     if !canonical.is_dir() {
-        return Err(format!("cd: не каталог: {}", canonical.display()));
+        return Err(format!(
+            "cd: не каталог: {}",
+            canonical.display()
+        ));
     }
     Ok(canonical)
 }
@@ -91,7 +109,10 @@ fn short_cwd(path: &Path) -> String {
     path.display().to_string()
 }
 
-fn push_batch(mut log: Signal<Vec<LogEntry>>, batch: &mut Vec<LogEntry>) {
+fn push_batch(
+    mut log: Signal<Vec<LogEntry>>,
+    batch: &mut Vec<LogEntry>,
+) {
     if batch.is_empty() {
         return;
     }
@@ -100,7 +121,9 @@ fn push_batch(mut log: Signal<Vec<LogEntry>>, batch: &mut Vec<LogEntry>) {
     if items.len() > MAX_LINES {
         let overflow = items.len() - MAX_LINES;
         items.drain(0..overflow);
-        if items.first().map(|e| e.text.as_str()) != Some(TRUNCATED_MARKER) {
+        if items.first().map(|e| e.text.as_str())
+            != Some(TRUNCATED_MARKER)
+        {
             items.insert(
                 0,
                 LogEntry {
@@ -112,21 +135,57 @@ fn push_batch(mut log: Signal<Vec<LogEntry>>, batch: &mut Vec<LogEntry>) {
     }
 }
 
-fn push_entry(log: Signal<Vec<LogEntry>>, kind: EntryKind, text: String) {
+fn push_entry(
+    log: Signal<Vec<LogEntry>>,
+    kind: EntryKind,
+    text: String,
+) {
     let mut batch = vec![LogEntry { kind, text }];
     push_batch(log, &mut batch);
 }
 
+// The task owns the child until wait() reaps it. Dropping the panel
+// must also stop the foreground process group, not just its shell.
+struct Foreground(tokio::process::Child);
+
+impl Foreground {
+    #[cfg(unix)]
+    fn signal(&self, signal: i32) {
+        if let Some(pid) = self.0.id() {
+            // SAFETY: process_group(0) makes this child the group leader.
+            // Child::id becomes None once the child has been reaped.
+            if unsafe { libc::killpg(pid as i32, signal) }
+                != 0
+            {
+                let err = std::io::Error::last_os_error();
+                if err.raw_os_error() != Some(libc::ESRCH) {
+                    tracing::warn!(%err, "Terminal group signal failed");
+                }
+            }
+        }
+    }
+
+    async fn stop(
+        &mut self,
+    ) -> std::io::Result<std::process::ExitStatus> {
+        #[cfg(unix)]
+        {
+            self.signal(libc::SIGTERM);
+            tokio::time::sleep(Duration::from_millis(250))
+                .await;
+            self.signal(libc::SIGKILL);
+        }
+        #[cfg(not(unix))]
+        self.0.start_kill()?;
+        self.0.wait().await
+    }
+}
+
 #[cfg(unix)]
-fn terminate_process_group(pid: u32, force: bool) {
-    let sig = if force { "-KILL" } else { "-TERM" };
-    let _ = std::process::Command::new("/bin/kill")
-        .arg(sig)
-        .arg("--")
-        .arg(format!("-{pid}"))
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
+impl Drop for Foreground {
+    fn drop(&mut self) {
+        self.signal(libc::SIGKILL);
+    }
 }
 
 #[component]
@@ -136,17 +195,18 @@ pub(super) fn TerminalPanel(folder: String) -> Element {
     let mut log = use_signal(Vec::<LogEntry>::new);
     let mut history = use_signal(Vec::<String>::new);
     let mut hist_index = use_signal(|| None::<usize>);
-    let mut running = use_signal(|| false);
-    let active_child = use_hook(|| Arc::new(Mutex::new(None::<tokio::process::Child>)));
+    let mut active =
+        use_signal(|| None::<CancellationToken>);
 
     let run_command = {
-        let active_child = active_child.clone();
         move || {
             let cmd = input.peek().trim().to_owned();
-            if cmd.is_empty() || *running.peek() {
+            if cmd.is_empty() || active.peek().is_some() {
                 return;
             }
-            if !cwd.peek().is_absolute() || !cwd.peek().is_dir() {
+            if !cwd.peek().is_absolute()
+                || !cwd.peek().is_dir()
+            {
                 push_entry(log, EntryKind::Stderr, "Рабочая папка недоступна. Проверьте путь проекта.".into());
                 return;
             }
@@ -167,11 +227,18 @@ pub(super) fn TerminalPanel(folder: String) -> Element {
                 push_entry(
                     log,
                     EntryKind::Command,
-                    format!("{} $ {cmd}", short_cwd(&current_dir)),
+                    format!(
+                        "{} $ {cmd}",
+                        short_cwd(&current_dir)
+                    ),
                 );
                 match resolve_cd(&current_dir, arg) {
                     Ok(next) => cwd.set(next),
-                    Err(err) => push_entry(log, EntryKind::Stderr, err),
+                    Err(err) => push_entry(
+                        log,
+                        EntryKind::Stderr,
+                        err,
+                    ),
                 }
                 return;
             }
@@ -182,11 +249,19 @@ pub(super) fn TerminalPanel(folder: String) -> Element {
                 EntryKind::Command,
                 format!("{} $ {cmd}", short_cwd(&work_dir)),
             );
-            running.set(true);
-
-            let active_child = active_child.clone();
+            let cancel = CancellationToken::new();
+            active.set(Some(cancel.clone()));
             spawn(async move {
-                let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".to_owned());
+                if cancel.is_cancelled() {
+                    active.set(None);
+                    return;
+                }
+                let shell = std::env::var_os("SHELL")
+                    .map(PathBuf::from)
+                    .filter(|path| path.is_absolute())
+                    .unwrap_or_else(|| {
+                        PathBuf::from("/bin/sh")
+                    });
                 let mut process = Command::new(&shell);
                 process
                     .arg("-c")
@@ -197,8 +272,8 @@ pub(super) fn TerminalPanel(folder: String) -> Element {
                     .stderr(Stdio::piped())
                     .kill_on_drop(true);
 
-                #[cfg(unix)]
-                process.process_group(0);
+                #[cfg(target_os = "linux")]
+                crate::services::execution::prepare_local_terminal(&mut process);
 
                 let mut child = match process.spawn() {
                     Ok(child) => child,
@@ -206,26 +281,33 @@ pub(super) fn TerminalPanel(folder: String) -> Element {
                         push_entry(
                             log,
                             EntryKind::Stderr,
-                            format!("Не удалось запустить оболочку: {err}"),
+                            format!(
+                                "Не удалось запустить оболочку: {err}"
+                            ),
                         );
-                        running.set(false);
+                        active.set(None);
                         return;
                     }
                 };
 
                 let stdout = child.stdout.take();
                 let stderr = child.stderr.take();
-                *active_child.lock().await = Some(child);
+                let mut child = Foreground(child);
 
-                let mut out_reader = stdout.map(BufReader::new);
-                let mut err_reader = stderr.map(BufReader::new);
+                let mut out_reader =
+                    stdout.map(BufReader::new);
+                let mut err_reader =
+                    stderr.map(BufReader::new);
                 let mut out_buf = Vec::new();
                 let mut err_buf = Vec::new();
                 let mut pending = Vec::new();
                 let mut last_flush = Instant::now();
 
-                loop {
+                while out_reader.is_some()
+                    || err_reader.is_some()
+                {
                     tokio::select! {
+                        _ = cancel.cancelled() => break,
                         res = async {
                             match out_reader.as_mut() {
                                 Some(reader) => {
@@ -278,10 +360,13 @@ pub(super) fn TerminalPanel(folder: String) -> Element {
                             }
                         },
                         _ = tokio::time::sleep(FLUSH_INTERVAL), if !pending.is_empty() => {},
-                        else => break,
                     }
 
-                    if pending.len() >= 128 || (!pending.is_empty() && last_flush.elapsed() >= FLUSH_INTERVAL) {
+                    if pending.len() >= 128
+                        || (!pending.is_empty()
+                            && last_flush.elapsed()
+                                >= FLUSH_INTERVAL)
+                    {
                         push_batch(log, &mut pending);
                         last_flush = Instant::now();
                     }
@@ -289,28 +374,52 @@ pub(super) fn TerminalPanel(folder: String) -> Element {
 
                 push_batch(log, &mut pending);
 
-                let status = if let Some(mut child) = active_child.lock().await.take() {
-                    child.wait().await.ok()
-                } else {
-                    None
+                let result = tokio::select! {
+                    biased;
+                    _ = cancel.cancelled() => child.stop().await,
+                    result = child.0.wait() => result,
                 };
-
-                if let Some(code) = status.and_then(|s| s.code())
-                    && code != 0
-                {
-                    push_entry(log, EntryKind::System, format!("Код выхода: {code}"));
+                match result {
+                    Err(err) => push_entry(
+                        log,
+                        EntryKind::Stderr,
+                        format!(
+                            "Ошибка ожидания процесса: {err}"
+                        ),
+                    ),
+                    Ok(_) if cancel.is_cancelled() => {
+                        push_entry(
+                            log,
+                            EntryKind::System,
+                            "Команда остановлена".into(),
+                        )
+                    }
+                    Ok(status) if !status.success() => {
+                        push_entry(
+                            log,
+                            EntryKind::System,
+                            match status.code() {
+                                Some(code) => format!(
+                                    "Код выхода: {code}"
+                                ),
+                                None => format!(
+                                    "Процесс завершён: {status}"
+                                ),
+                            },
+                        )
+                    }
+                    Ok(_) => {}
                 }
-                running.set(false);
+                active.set(None);
             });
         }
     };
 
-    let mut run_submit = run_command.clone();
+    let mut run_submit = run_command;
     let mut run_enter = run_command;
-    let stop_child = active_child.clone();
 
     let cwd_label = short_cwd(&cwd.read());
-    let is_running = *running.read();
+    let is_running = active.read().is_some();
     let entries = log.read();
 
     rsx! {
@@ -323,28 +432,9 @@ pub(super) fn TerminalPanel(folder: String) -> Element {
                             r#type: "button",
                             class: "workbench-danger-btn",
                             onclick: move |_| {
-                                let stop_child = stop_child.clone();
-                                spawn(async move {
-                                    let pid = {
-                                        let mut guard = stop_child.lock().await;
-                                        if let Some(child) = guard.as_mut() {
-                                            let pid = child.id();
-                                            #[cfg(not(unix))]
-                                            let _ = child.kill().await;
-                                            pid
-                                        } else {
-                                            None
-                                        }
-                                    };
-                                    #[cfg(unix)]
-                                    if let Some(pid) = pid {
-                                        terminate_process_group(pid, false);
-                                        tokio::time::sleep(Duration::from_millis(250)).await;
-                                        if stop_child.lock().await.as_ref().and_then(|child| child.id()) == Some(pid) {
-                                            terminate_process_group(pid, true);
-                                        }
-                                    }
-                                });
+                                if let Some(cancel) = active.peek().as_ref() {
+                                    cancel.cancel();
+                                }
                             },
                             "Стоп"
                         }

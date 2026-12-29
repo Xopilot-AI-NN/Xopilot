@@ -33,6 +33,25 @@ pub enum Termination {
 #[path = "execution_sandbox.rs"]
 pub(super) mod sandbox;
 
+/// Only for the user-operated local shell. Never pass the app's
+/// credentials, test bridge or open descriptors to project commands.
+#[cfg(target_os = "linux")]
+pub(crate) fn prepare_local_terminal(
+    command: &mut tokio::process::Command,
+) {
+    command.process_group(0).env_clear();
+    for key in [
+        "HOME", "USER", "LOGNAME", "SHELL", "PATH", "LANG",
+        "LC_ALL", "LC_CTYPE", "TZ", "TMPDIR", "TERM",
+    ] {
+        if let Some(value) = std::env::var_os(key) {
+            command.env(key, value);
+        }
+    }
+    // SAFETY: only the close_range syscall runs before exec.
+    unsafe { command.pre_exec(sandbox::cloexec_extra_fds) };
+}
+
 #[cfg(target_os = "linux")]
 mod supervisor {
     use super::*;
