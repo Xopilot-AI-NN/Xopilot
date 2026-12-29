@@ -565,6 +565,9 @@
     text-align: center;
 }
 
+.claude-code [role="status"]:empty { display: none; }
+.claude-code .button { max-width: 100%; overflow-wrap: anywhere; }
+
 .api-codex-card {
     gap: 12px;
 }

@@ -75,6 +75,40 @@ pub fn tr(label: &str) -> &str {
 
 pub fn english(label: &str) -> &str {
     match label {
+        "Завершите вход в Claude Code, затем проверьте подключение." => {
+            "Finish signing in through Claude Code, then check the connection."
+        }
+        "Claude Code открыт в отдельном терминале." => {
+            "Claude Code opened in a separate terminal."
+        }
+        "Не удалось запустить Claude Code. Проверьте установку CLI, терминал и папку проекта." => {
+            "Could not start Claude Code. Check the CLI installation, terminal and project directory."
+        }
+        "Вход и работа с проектом проходят в официальном CLI. Xopilot не хранит токены Claude Code." => {
+            "Sign in and work on your project through the official CLI. Xopilot does not store Claude Code tokens."
+        }
+        "Claude Code, Codex, OpenRouter и другие провайдеры" => {
+            "Claude Code, Codex, OpenRouter and other providers"
+        }
+        "Проверить Claude Code" => {
+            "Check Claude Code"
+        }
+        "Открыть в Claude Code" => {
+            "Open in Claude Code"
+        }
+        "Для запуска выберите проект с локальной папкой." => {
+            "Select a project with a local directory to start."
+        }
+        "Войти в Claude Code" => {
+            "Sign in to Claude Code"
+        }
+        "Установите официальный Claude Code в ~/.local/bin или системный каталог." => {
+            "Install the official Claude Code CLI in ~/.local/bin or a system directory."
+        }
+        "В Claude Code не выполнен вход." => {
+            "Signed out of Claude Code."
+        }
+        "Подключено" => "Connected",
         "Сначала сохраните черновик" => {
             "Save your draft first"
         }

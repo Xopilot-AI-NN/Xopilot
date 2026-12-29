@@ -109,6 +109,9 @@ pub mod android;
 #[cfg_attr(test, allow(dead_code))]
 #[path = "platform/android_exports.rs"]
 mod android_exports;
+#[cfg(target_os = "linux")]
+#[path = "platform/claude_code.rs"]
+pub(crate) mod claude_code;
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 #[path = "platform/external_editor.rs"]
 pub(crate) mod external_editor;

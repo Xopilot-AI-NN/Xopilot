@@ -203,6 +203,11 @@ pub fn build_api_settings() -> Element {
         });
     };
 
+    #[cfg(target_os = "linux")]
+    let claude =
+        rsx! { super::claude_code::ClaudeCodeSection {} };
+    #[cfg(not(target_os = "linux"))]
+    let claude = rsx! {};
     rsx! {
         section { class: "api-settings",
             div { class: "api-card api-intro-card",
@@ -222,6 +227,7 @@ pub fn build_api_settings() -> Element {
                 p { class: "api-subtitle", {tr("Модели подключённого провайдера появятся в разделе «Модели» и в меню чата.")} }
             }
 
+            {claude}
             if let Some(connections) = connections.filter(|connections| !connections.is_empty()) {
                 div { class: "api-card",
                     div { class: "api-section-label", {tr("Подключённые провайдеры")} }
