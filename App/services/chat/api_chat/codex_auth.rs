@@ -148,7 +148,7 @@ impl fmt::Debug for PkceSession {
         f.debug_struct("PkceSession")
             .field("verifier", &"<redacted>")
             .field("state", &"<redacted>")
-            .field("auth_url", &self.auth_url)
+            .field("auth_url", &"<redacted>")
             .finish()
     }
 }
@@ -600,30 +600,14 @@ pub async fn wait_for_callback(
 
 /// Открывает URL авторизации в системном браузере.
 pub fn open_browser(url: &str) -> Result<()> {
-    let parsed = reqwest::Url::parse(url)?;
     ensure!(
-        parsed.scheme() == "https"
-            && parsed.host_str() == Some("auth.openai.com"),
+        url.split_once('?').map(|(base, _)| base) == Some(AUTH_URL)
+            && !url.contains('#'),
         "Запрещено открывать неавторизованный OAuth URL"
     );
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     {
-        std::process::Command::new("xdg-open")
-            .arg(url)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-            .context("Не удалось открыть браузер (xdg-open)")?;
-        Ok(())
-    }
-    #[cfg(target_os = "windows")]
-    {
-        std::process::Command::new("rundll32")
-            .args(["url.dll,FileProtocolHandler", url])
-            .spawn()
-            .context("Не удалось открыть браузер")?;
-        Ok(())
+        crate::services::platform_links::open(url)
     }
     #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     {
@@ -855,6 +839,15 @@ mod tests {
         assert!(session.auth_url.starts_with(AUTH_URL));
         assert!(session.auth_url.contains("code_challenge_method=S256"));
         assert!(session.auth_url.contains(&format!("state={}", session.state)));
+    }
+
+    #[test]
+    fn login_diagnostics_hide_the_complete_url() {
+        let session = begin_pkce();
+        let debug = format!("{session:?}");
+        assert!(!debug.contains(&session.state));
+        assert!(!debug.contains(session.verifier.as_str()));
+        assert!(!debug.contains("code_challenge"));
     }
 
     #[test]
