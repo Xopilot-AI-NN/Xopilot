@@ -8993,7 +8993,7 @@ dependencies = [
  "webkit2gtk",
  "webpki-root-certs",
  "webview2-com",
- "windows 0.61.3",
+ "windows 0.62.2",
  "xopilot-snippets",
  "zeroize",
  "zip",
