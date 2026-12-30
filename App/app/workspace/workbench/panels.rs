@@ -167,8 +167,8 @@ pub(super) fn WorkspacePanels(
     use_future(move || {
         let mut resize_bench = resize_bench.clone();
         async move {
-        let mut bridge = document::eval(
-            r#"
+            let mut bridge = document::eval(
+                r#"
             let handle, panel;
             for (let frame = 0; frame < 30; frame++) {
                 handle = document.querySelector(".workbench-resizer");
@@ -214,12 +214,13 @@ pub(super) fn WorkspacePanels(
             handle.addEventListener("pointercancel", finish, { signal: controller.signal });
             await new Promise((resolve) => controller.signal.addEventListener("abort", resolve, { once: true }));
             "#,
-        );
-        while let Ok(width) = bridge.recv::<u16>().await {
-            resize_bench.change_layout(|layout| {
-                layout.editor_width = width;
-            });
-        }
+            );
+            while let Ok(width) = bridge.recv::<u16>().await
+            {
+                resize_bench.change_layout(|layout| {
+                    layout.editor_width = width;
+                });
+            }
         }
     });
     let session = state.read().session_revision;
