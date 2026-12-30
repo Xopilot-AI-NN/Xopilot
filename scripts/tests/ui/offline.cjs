@@ -86,7 +86,7 @@ module.exports = async function offline({
   await check("В настройках есть презентация интеграции OneFast", `
     return document.querySelector('#dialog-title')?.textContent === 'Интеграции'
       && document.querySelector('.integration-offer h2')?.textContent === 'Xopilot × OneFast'
-      && document.querySelector('.integration-icon .material-icons')?.textContent === String.fromCodePoint(0xf0616)
+      && document.querySelector('.integration-icon .material-icons[data-icon=hub_outlined]')?.textContent === String.fromCodePoint(0xe9f4)
       && document.querySelectorAll('.integration-benefits li').length === 2;
   `);
   await check("Карточка OneFast помещается на узком экране во всех семи темах", `

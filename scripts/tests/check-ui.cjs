@@ -1,7 +1,8 @@
 // Описание: Пользовательские сценарии в настоящем Linux WebKit, на отдельной базе.
 // Node нужен только разработчику. В установленное приложение мост и стенд не входят.
 // dx build --desktop -p xopilot --features dev-test
-// node scripts/check-ui.cjs
+// node scripts/tests/check-ui.cjs
+// Без Niri: GDK_BACKEND=x11 XOPILOT_UI_X11=1 xvfb-run -a node scripts/tests/check-ui.cjs
 const fs = require('node:fs');
 const path = require('node:path');
 const net = require('node:net');
@@ -16,6 +17,8 @@ const modelDirectory=process.env.XOPILOT_TEST_MODEL?path.join(repository,'target
 fs.chmodSync(root, 0o700);
 const socket = path.join(root, 'ui.sock');
 const binary = process.env.XOPILOT_APP_BINARY || path.join(repository, 'target/dx/xopilot/debug/linux/app/xopilot');
+const x11 = process.env.XOPILOT_UI_X11 === '1';
+const xdotool = (...args) => execFileSync('xdotool', args.map(String), {encoding:'utf8', timeout:5000}).trim();
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 let child, windowId;
 const results = [];
@@ -84,8 +87,15 @@ async function check(name, script) {
 }
 const close = () => click('Закрыть окно');
 // Снимки снимаются только с окна запущенного стенда.
-const screenshot = name => {if(windowId)execFileSync('niri',['msg','action','screenshot-window','--id',String(windowId),'--path',path.join(root,name+'.png')]);};
-const preview = name => {if(windowId && process.env.XOPILOT_SAVE_PREVIEWS === '1')execFileSync('niri',['msg','action','screenshot-window','--id',String(windowId),'--path',path.join(repository,'previews',name+'.png')]);};
+function screenshot(name, dir = root) {
+    if (!windowId) return;
+    const file = path.join(dir, name + '.png');
+    if (x11) execFileSync('import', ['-window', String(windowId), file], {timeout:5000});
+    else execFileSync('niri', ['msg','action','screenshot-window','--id',String(windowId),'--path',file]);
+}
+function preview(name) {
+    if (process.env.XOPILOT_SAVE_PREVIEWS === '1') screenshot(name, path.join(repository,'previews'));
+}
 const menu = () => click('Действия чата');
 async function openModelCatalog() {
     await click('Выбор модели'); await click('Каталог моделей');
@@ -124,6 +134,7 @@ let width = 1000;
 function resize(next) {
     width = next;
     if (!windowId) return;
+    if (x11) return xdotool('windowsize', windowId, width, 767);
     execFileSync('niri', ['msg', 'action', 'set-window-width', '--id', String(windowId), String(next)]);
 }
 async function start() {
@@ -137,7 +148,15 @@ async function start() {
         catch(error){if(attempt>=100||child.exitCode!==null||child.signalCode!==null||!['ENOENT','ECONNREFUSED'].includes(error.code))throw error;await wait(50);}
     }
     await until("return !!document.querySelector('.app[data-ready=true] #chat-prompt');", 'История не открылась');
-    if (process.env.NIRI_SOCKET) {
+    if (x11) {
+        const id = xdotool('search', '--onlyvisible', '--pid', child.pid).split('\n')[0];
+        assert(/^\d+$/.test(id) && Number(xdotool('getwindowpid', id)) === child.pid, 'Нет окна тестового приложения X11');
+        windowId = id;
+        // Без оконного менеджера WebKit меняет activeElement, но не отправляет blur.
+        xdotool('windowfocus', windowId);
+        resize(width);
+        await until(`return document.hasFocus() && innerWidth === ${width};`, 'Окно X11 не получило фокус или заданную ширину');
+    } else if (process.env.NIRI_SOCKET) {
         const windows = JSON.parse(execFileSync('niri', ['msg', '--json', 'windows']));
         windowId = windows.find(w => w.pid === child.pid)?.id;
         assert(windowId, 'Нет окна тестового приложения');
@@ -353,7 +372,7 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
             await check('Тематический список помещается в окно и отмечает выбранную тему', "const menu=document.querySelector('[role=listbox]'),r=menu.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth&&r.bottom<=innerHeight&&!!menu.querySelector('[aria-selected=true]')&&!document.querySelector('select[aria-label=\"Тема оформления\"]');");
             await click('Аква · тёмная');
             await click('Тема оформления');
-            if(windowId)execFileSync('niri',['msg','action','screenshot-window','--id',String(windowId),'--path',path.join(root,'desktop-themed-select.png')]);
+            screenshot('desktop-themed-select');
             await click('Аква · тёмная');
             await check('Тема применяется в открытом окне', "return document.querySelector('.app').dataset.theme === 'dark';");
             await click('Тема оформления'); await click('Аква · светлая');
@@ -362,7 +381,7 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
             await click('Сохранить инструкции'); await close();
             await check('Память возвращает в персонализацию', "return document.querySelector('#dialog-title').textContent === 'Персонализация';");
         }
-        if(windowId)execFileSync('niri',['msg','action','screenshot-window','--id',String(windowId),'--path',path.join(root,'desktop-section-'+['Профиль и аккаунт','Персонализация','Модели','История','Обновления','О приложении'].indexOf(section)+'.png')]);
+        screenshot('desktop-section-'+['Профиль и аккаунт','Персонализация','Модели','История','Обновления','О приложении'].indexOf(section));
         if(section==='Модели')preview('dioxus-models');
         await click('Назад к настройкам');
     }
@@ -419,7 +438,7 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
         root, server, requests, menu, click, input, close, check, until, wait,
         openModelCatalog, connectApi, selectCatalogModel, checkChatControls, start, stop, preview,
     });
-    await require('./ui/mobile_layout.cjs')({ root, windowId, resize, wait, click, input, close, check, until, evaluate, menu, screenshot, preview });
+    await require('./ui/mobile_layout.cjs')({ windowId, resize, wait, click, input, close, check, until, evaluate, menu, screenshot, preview });
     await require('./check-ui-features.cjs')({root,evaluate,wait,click,input,close,check,until,resize,requests,modelDirectory,screenshot});
     // Общие с APK сценарии выполняются тем же модулем, без второй реализации проверок.
     await close().catch(()=>{});
