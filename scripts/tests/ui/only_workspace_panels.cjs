@@ -1,7 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-module.exports = async function panels({root, click, input, check, until, wait}) {
+module.exports = async function panels({root, click, input, check, until, wait, evaluate}) {
     if (!process.env.XOPILOT_PANELS_ONLY) return false;
     const project = path.join(root, 'panels');
     fs.mkdirSync(project);
@@ -29,6 +29,22 @@ module.exports = async function panels({root, click, input, check, until, wait})
     await click('Обновить список');
     await until('return !' + recent, 'Удалённый файл остался в недавних');
     await click('Терминал проекта');
+    // Exercise both grid modes without depending on a particular window manager.
+    await evaluate("document.querySelector('.workbench-frame').style.maxWidth = '702px'; return true");
+    await check('Панель проекта не перекрывает кнопки чата', `
+        const tools = document.querySelector('.composer-tools');
+        const chat = document.querySelector('.workbench-chat').getBoundingClientRect();
+        return tools.scrollWidth <= tools.clientWidth &&
+            [...tools.querySelectorAll('button')].filter(b => b.offsetWidth).every(b => b.getBoundingClientRect().right <= chat.right);
+    `);
+    await evaluate("const frame = document.querySelector('.workbench-frame'); frame.style.maxWidth = '390px'; frame.style.maxHeight = '550px'; return true");
+    await check('В коротком окне остаётся место для вывода и ввода команд', `
+        const output = document.querySelector('.workbench-terminal-output');
+        const panel = document.querySelector('.workbench-panels');
+        return output.clientHeight >= 72 && panel.scrollHeight <= panel.clientHeight &&
+            output.scrollHeight <= output.clientHeight;
+    `);
+    await evaluate("const frame = document.querySelector('.workbench-frame'); frame.style.maxWidth = ''; frame.style.maxHeight = ''; return true");
     await input('.workbench-terminal-input', 'echo panel-test');
     await click('Выполнить');
     const output = "return document.querySelector('.term-out')?.textContent === 'panel-test'";

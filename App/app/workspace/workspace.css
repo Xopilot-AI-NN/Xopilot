@@ -311,6 +311,7 @@
 
 .workbench-frame[data-mode="project"] .workbench-chat {
     grid-area: chat;
+    container: project-chat / inline-size;
     display: flex;
     flex-direction: column;
     min-width: 0;
@@ -322,7 +323,7 @@
     position: relative;
     grid-area: panel;
     container: tools / inline-size;
-    width: clamp(264px, var(--workspace-panel-width, 420px), 65cqi);
+    width: clamp(264px, var(--workspace-panel-width, 420px), 100cqi - 380px);
     display: flex;
     flex-direction: column;
     min-width: 0;
@@ -334,10 +335,27 @@
 
 @container workbench (max-width: 660px) {
     .workbench-frame[data-mode="project"] > .workbench-grid {
-        grid-template: "chat" minmax(0, 1fr) "panel" minmax(0, .8fr) / minmax(0, 1fr);
+        grid-template: "chat" minmax(0, 1fr) "panel" minmax(0, 1fr) / minmax(0, 1fr);
     }
     .workbench-panels { width: auto; border-inline-start: 0; border-top: 1px solid var(--line); }
     .workbench-resizer { display: none; }
+}
+
+/* In split mode the available chat width can be smaller than the viewport. */
+@container project-chat (max-width: 550px) {
+    .composer-tools:not(:has(.live-panel)) { flex-wrap: wrap; }
+    .composer-tools .spacer, .chat-tools-label, .chat-metric-caption, .chat-metric-percent { display: none; }
+    .composer-tools .model-button { flex: 1 1 80px; min-width: 0; }
+    .composer-tools .agent-mode-label { max-width: 72px; }
+    .chat-header { padding-inline: 8px; gap: 6px; }
+    .chat-tools-toggle { width: 40px; padding: 0; }
+    .chat-generation-metrics > summary { padding-inline: 5px; gap: 3px; font-size: 11px; }
+    .chat-metric-count { overflow: hidden; text-overflow: ellipsis; }
+}
+
+@container project-chat (max-width: 465px) {
+    .composer-tools .verification-control { width: 40px; padding: 0; }
+    .composer-tools .verification-control > :not(:first-child), .composer-tools .model-robot { display: none; }
 }
 
 .workbench-resizer {
@@ -989,7 +1007,6 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    flex-wrap: wrap;
 }
 .workbench-terminal-cwd {
     min-width: 0;
@@ -1068,6 +1085,23 @@
 }
 .workbench-terminal-input-row:focus-within {
     border-color: var(--accent);
+}
+
+@container workbench (max-width: 660px) {
+    .workbench-toolbar { gap: 2px; padding: 2px 8px 4px; }
+    .workbench-terminal-output { padding: 6px 8px; }
+    .workbench-terminal-input-row { padding-block: 3px; }
+    .workbench-switch .material-icons { display: none; }
+    .workbench-panels .workbench-switch > button { padding-block: 4px; }
+    .workbench-panels .workbench-terminal { padding: 6px 8px; gap: 4px; }
+    .workbench-terminal .workbench-hint { margin: 0; font-size: 11px; }
+    .workbench-terminal .workbench-terminal-empty { padding: 4px; }
+    .workbench-terminal-empty .material-icons { display: none; }
+    .workbench-terminal-empty p { max-width: 100%; }
+    .workbench-chat .empty { padding: 8px; gap: 6px; }
+    .workbench-chat .empty > .material-icons { font-size: 26px; }
+    .workbench-chat .empty h1 { font-size: 18px; }
+    .workbench-chat .empty p { font-size: 12px; }
 }
 
 .workspaces-ui .workspaces-tabs {

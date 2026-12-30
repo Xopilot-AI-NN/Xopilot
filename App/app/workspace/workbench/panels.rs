@@ -184,7 +184,7 @@ pub(super) fn WorkspacePanels(
             let dragging = false;
             let startX = 0;
             let startWidth = 0;
-            const clamp = (w) => Math.max(264, Math.min(Math.round(w), 760, Math.round(panel.parentElement.clientWidth * 0.65)));
+            const clamp = (w) => Math.max(264, Math.min(Math.round(w), 760, panel.parentElement.clientWidth - 380));
             handle.addEventListener("pointerdown", (e) => {
                 if (e.button !== 0) return;
                 e.preventDefault();
@@ -228,11 +228,7 @@ pub(super) fn WorkspacePanels(
         }
         }
     });
-    #[cfg(target_os = "linux")]
-    let (_active_chat, session) = {
-        let app = state.read();
-        (app.active, app.session_revision)
-    };
+    let session = state.read().session_revision;
     rsx! {
         div { class: "workbench-panels", "data-pane": pane.read().id(),
             style: current_layout.as_ref().map(|layout| format!("--workspace-panel-width: {}px", if *pane.read() == Pane::Files { layout.files_width } else { layout.editor_width })),
