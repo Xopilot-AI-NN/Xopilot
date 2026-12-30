@@ -31,6 +31,7 @@ pub use session::{
     select_settings_section, store,
 };
 pub use types::{
-    AppState, ChatGeneration, ChatRunState, SessionUsage,
-    TeamMemberState, TeamState,
+    AppState, ChatGeneration, ChatRunState,
+    ScheduledPrompt, SessionUsage, TeamMemberState,
+    TeamState,
 };

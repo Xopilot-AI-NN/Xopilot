@@ -1,32 +1,23 @@
 // One-shot prompts belong to the signed-in window, not to a particular chat view.
 use crate::app::{
     shared::icons,
-    state::{self, AppState, TimerTarget},
+    state::{self, AppState, ScheduledPrompt, TimerTarget},
 };
 use dioxus::prelude::*;
 use std::time::{Duration, Instant};
 use tokio_util::sync::CancellationToken;
 
 const LIMIT: usize = 8;
-struct Pending {
-    id: uuid::Uuid,
-    title: String,
-    text: String,
-    end: Instant,
-    cancel: CancellationToken,
-}
 
 #[derive(Clone, Copy)]
 pub(crate) struct Timers {
     editor: Signal<Option<(i64, String)>>,
-    pending: Signal<Vec<Pending>>,
 }
 
 impl Timers {
     pub(crate) fn new() -> Self {
         Self {
             editor: Signal::new(None),
-            pending: Signal::new(vec![]),
         }
     }
 
@@ -56,7 +47,8 @@ fn delay(amount: &str, unit: u64) -> Option<Duration> {
 pub(super) fn Badge() -> Element {
     let timers = use_context::<Timers>();
     let state = use_context::<Signal<AppState>>();
-    let count = timers.pending.read().len();
+    let count =
+        use_memo(move || state.read().scheduled.len())();
     rsx! {
         style { {include_str!("timer.css")} }
         if count > 0 {
@@ -117,7 +109,7 @@ pub(crate) fn Host() -> Element {
         &app.model
     };
     let duration = delay(&amount.read(), unit());
-    let items = timers.pending.read();
+    let items = &app.scheduled;
     let invalid = text.trim().is_empty()
         || text.chars().count() > 8000
         || duration.is_none()
@@ -130,7 +122,6 @@ pub(crate) fn Host() -> Element {
             "document.getElementById('chat-tools-toggle')?.focus({preventScroll:true})",
         );
     };
-    let chat_title = title.clone();
     let schedule = move |_: MouseEvent| {
         let Some(wait) = duration else { return };
         let Some((id, prompt)) =
@@ -140,7 +131,7 @@ pub(crate) fn Host() -> Element {
         };
         if invalid
             || id != chat
-            || timers.pending.peek().len() >= LIMIT
+            || state.peek().scheduled.len() >= LIMIT
             || state.peek().active != Some(chat)
         {
             return;
@@ -157,10 +148,10 @@ pub(crate) fn Host() -> Element {
         let id = uuid::Uuid::new_v4();
         let cancel = CancellationToken::new();
         let end = Instant::now() + wait;
-        timers.pending.write().push(Pending {
+        state.write().scheduled.push(ScheduledPrompt {
             id,
-            title: chat_title.clone(),
-            text: prompt.clone(),
+            chat,
+            text: prompt,
             end,
             cancel: cancel.clone(),
         });
@@ -173,12 +164,13 @@ pub(crate) fn Host() -> Element {
                 _ = cancel.cancelled()=>return,
                 _ = tokio::time::sleep(end.saturating_duration_since(Instant::now()))=>{}
             }
-            timers
-                .pending
-                .write()
-                .retain(|item| item.id != id);
+            let Some(job) =
+                state.write().take_scheduled(id)
+            else {
+                return;
+            };
             let result =
-                state::send_timed(state, target, prompt)
+                state::send_timed(state, target, job.text)
                     .await;
             state::report(state, result);
         });
@@ -198,15 +190,16 @@ pub(crate) fn Host() -> Element {
                     div { class:"timer-list",
                         for item in items.iter() {
                             div { key:"{item.id}", class:"timer-entry",
-                                div { small { "{item.title}" } div { "{item.text}" } }
+                                div {
+                                    small { {app.chats.iter().find(|c|c.id == item.chat).map(|c| c.title.as_str()).unwrap_or_default()} }
+                                    div { "{item.text}" }
+                                }
                                 Remaining { end:item.end }
                                 button { class:"plain-icon",title:"Отменить таймер","aria-label":"Отменить таймер",
                                     onclick:{
                                         let id = item.id;
                                         move |_| {
-                                            timers.pending.write().retain(|job| {
-                                                if job.id==id {job.cancel.cancel();false} else {true}
-                                            });
+                                            state.write().take_scheduled(id);
                                         }
                                     },
                                     icons::build_icon {name:"close"}

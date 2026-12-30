@@ -108,13 +108,15 @@ pub async fn snapshot(
 }
 
 /// Находит пустой чат, который можно открыть вместо создания нового.
-/// Чаты проектов и чаты с черновиком не подходят.
+/// Не меняем назначение чатов с проектом, черновиком или ожидающим таймером.
 pub(crate) fn reusable_empty_chat(
     db: &Database,
+    reserved: &[i64],
 ) -> Result<Option<i64>> {
     let spaces = super::workspaces::read_workspaces(db)?;
     for (id, title, _) in db.list_chats()? {
-        if title == "Новый чат"
+        if !reserved.contains(&id)
+            && title == "Новый чат"
             && spaces.for_chat(id).is_none()
             && read_draft(db, id).is_ok_and(|saved| {
                 saved == Draft::default()
@@ -138,15 +140,22 @@ mod tests {
             Database::open(":memory:", "test-key").unwrap();
         let chat = db.create_chat("Новый чат").unwrap();
         assert_eq!(
-            reusable_empty_chat(&db).unwrap(),
+            reusable_empty_chat(&db, &[]).unwrap(),
             Some(chat)
+        );
+        assert_eq!(
+            reusable_empty_chat(&db, &[chat]).unwrap(),
+            None
         );
         let draft = Draft {
             text: "длинный текст".into(),
             ..Draft::default()
         };
         write_draft(&db, chat, &draft).unwrap();
-        assert_eq!(reusable_empty_chat(&db).unwrap(), None);
+        assert_eq!(
+            reusable_empty_chat(&db, &[]).unwrap(),
+            None
+        );
     }
 
     #[test]
@@ -163,6 +172,9 @@ mod tests {
             .to_string(),
         )
         .unwrap();
-        assert_eq!(reusable_empty_chat(&db).unwrap(), None);
+        assert_eq!(
+            reusable_empty_chat(&db, &[]).unwrap(),
+            None
+        );
     }
 }

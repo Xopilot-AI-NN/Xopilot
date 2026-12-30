@@ -115,6 +115,10 @@ async fn create_chat(
                 _ => false,
             };
         if value.active.is_some()
+            && !value
+                .scheduled
+                .iter()
+                .any(|job| Some(job.chat) == value.active)
             && value.messages.is_empty()
             && value.draft == Draft::default()
             && same_workspace
@@ -155,12 +159,15 @@ async fn create_chat(
     }
     ensure_chat_editor_clean(&state.peek())?;
     let store = store(state)?;
+    let reserved = state.peek().scheduled_chats();
     let id = services::runtime::background(async move {
         store
             .run(move |db| {
                 if workspace.is_none()
                     && let Some(existing_id) =
-                        services::chat_store::reusable_empty_chat(db)?
+                        services::chat_store::reusable_empty_chat(
+                            db, &reserved,
+                        )?
                 {
                     services::drafts::write_draft(
                         db,
@@ -393,13 +400,15 @@ pub async fn import_chat(
         parsed_title
     };
     let count = messages.len();
+    let _change = ChatChange::begin(state)?;
+    let reserved = state.peek().scheduled_chats();
     persist_draft(state).await?;
     let store = store(state)?;
     let chat_id = services::runtime::blocking(move || {
         store.with(|db| {
             let id = if let Some(existing_id) =
                 services::chat_store::reusable_empty_chat(
-                    db,
+                    db, &reserved,
                 )? {
                 db.rename_chat(existing_id, &title)?;
                 existing_id

@@ -23,6 +23,7 @@ pub struct AppState {
     pub messages: Vec<StoredMessage>,
     pub bookmarks: std::collections::HashSet<i64>,
     pub draft: Draft,
+    pub scheduled: Vec<ScheduledPrompt>,
     pub message_queue: std::collections::VecDeque<i64>,
     pub requests: task_history::Requests,
     pub live_tokens:
@@ -107,6 +108,16 @@ pub struct AppState {
     pub last_generation: Option<ChatGeneration>,
     pub chat_runs:
         std::collections::HashMap<i64, ChatRunState>,
+}
+
+/// Session-only prompts. The timer owns the permission snapshot, never the UI.
+#[derive(Clone)]
+pub struct ScheduledPrompt {
+    pub(crate) id: uuid::Uuid,
+    pub(crate) chat: i64,
+    pub(crate) text: String,
+    pub(crate) end: std::time::Instant,
+    pub(crate) cancel: CancellationToken,
 }
 
 #[derive(Clone, Default)]
@@ -273,6 +284,23 @@ impl TeamState {
 }
 
 impl AppState {
+    pub(crate) fn scheduled_chats(&self) -> Vec<i64> {
+        self.scheduled.iter().map(|job| job.chat).collect()
+    }
+
+    pub(crate) fn take_scheduled(
+        &mut self,
+        id: uuid::Uuid,
+    ) -> Option<ScheduledPrompt> {
+        let index = self
+            .scheduled
+            .iter()
+            .position(|job| job.id == id)?;
+        let job = self.scheduled.remove(index);
+        job.cancel.cancel();
+        Some(job)
+    }
+
     pub(crate) fn sidebar_open(&self) -> bool {
         self.sidebar.is_some_and(|open| open())
     }
@@ -635,6 +663,16 @@ impl AppState {
             self.workspace_file = None;
         }
         self.chats = snapshot.chats;
+        self.scheduled.retain(|job| {
+            let keep = self
+                .chats
+                .iter()
+                .any(|chat| chat.id == job.chat);
+            if !keep {
+                job.cancel.cancel();
+            }
+            keep
+        });
         self.unread_chats.retain(|id| {
             *id != snapshot.active
                 && self

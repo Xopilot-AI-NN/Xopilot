@@ -49,6 +49,29 @@ module.exports = async function run(ctx) {
         await wait(1500);
         assert(requests.some(r => JSON.stringify(r.messages).includes('для исходного чата')));
         await check('При смене чата таймер остаётся у исходного диалога', "return !document.querySelector('.message.user')");
+        // Even with no messages or draft, a scheduled chat has an owner.
+        await input('#chat-prompt', '');
+        const original = await evaluate("return document.querySelector('.recent-chat.active').id");
+        await menu(); await click('Таймер ИИ');
+        await input('#timer-unit', '1'); await input('#timer-amount', '8');
+        await input('#timer-prompt', 'Не отправлять после удаления');
+        await click('Запланировать');
+        const due = Date.now() + 8500;
+        await click('Новый чат');
+        await until(`return document.querySelector('.recent-chat.active')?.id !== ${JSON.stringify(original)}
+            && document.querySelector('.recent-chat.active') && !!document.querySelector('.timer-badge')`,
+            'Пустой чат с таймером использован повторно');
+        await click('Открыть меню');
+        await until("return !!document.querySelector('.drawer-layer.open')", 'Меню не открылось');
+        await evaluate(`document.getElementById(${JSON.stringify(original)}).click();return true`);
+        await until(`return document.querySelector('.recent-chat.active')?.id === ${JSON.stringify(original)}
+            && !document.querySelector('.drawer-layer.open')`, 'Чат с таймером не открылся');
+        await menu(); await click('Удалить чат'); await click('Удалить');
+        await until("return !document.querySelector('.timer-badge') && !document.querySelector('[role=alertdialog]')", 'Остался таймер удалённого чата');
+        await wait(Math.max(0, due - Date.now()));
+        assert(!JSON.stringify(requests).includes('Не отправлять после удаления'));
+        await check('Удаление чата убирает таймер и не запускает ответ в пустом чате',
+            "return !document.querySelector('.message.user, .snackbar.error')");
         return true;
     }
 

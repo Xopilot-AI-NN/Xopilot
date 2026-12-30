@@ -369,3 +369,41 @@ fn timer_target_tracks_model_permissions_and_session()
     assert!(TimerTarget::capture(&app, id).is_err());
     Ok(())
 }
+
+#[test]
+fn timer_removal_is_chat_scoped_and_idempotent()
+-> anyhow::Result<()> {
+    use super::ScheduledPrompt;
+    use crate::services::chat_store;
+    let db = advanced_xopilot::db::Database::open(
+        ":memory:", "test-key",
+    )?;
+    let a = db.create_chat("A")?;
+    let b = db.create_chat("B")?;
+    let mut app = AppState::default();
+    app.apply(chat_store::load(&db, Some(a))?);
+    let job = |chat| ScheduledPrompt {
+        id: uuid::Uuid::new_v4(),
+        chat,
+        text: "Запрос".into(),
+        end: std::time::Instant::now(),
+        cancel: Default::default(),
+    };
+    let first = job(a);
+    let second = job(b);
+    app.scheduled =
+        vec![first.clone(), job(a), second.clone()];
+    app.apply(chat_store::load(&db, Some(b))?);
+    assert_eq!(app.scheduled_chats(), [a, a, b]);
+    assert!(!first.cancel.is_cancelled());
+    db.delete_chat(a)?;
+    app.apply(chat_store::load(&db, Some(b))?);
+    assert_eq!(app.scheduled_chats(), [b]);
+    assert!(first.cancel.is_cancelled());
+    assert!(!second.cancel.is_cancelled());
+    assert!(app.take_scheduled(first.id).is_none());
+    assert!(app.take_scheduled(second.id).is_some());
+    assert!(app.take_scheduled(second.id).is_none());
+    assert!(second.cancel.is_cancelled());
+    Ok(())
+}
