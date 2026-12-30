@@ -16,6 +16,8 @@ pub(super) fn ClaudeCodeSection() -> Element {
         .as_ref()
         .map(|ws| ws.folder.clone())
         .filter(|path| !path.is_empty());
+    let mut attempt = use_signal(|| 0u64);
+    let mut waiting = use_signal(|| false);
     let mut pending = use_signal(|| false);
     let mut status = use_signal(|| None::<Status>);
     let mut notice = use_signal(|| "");
@@ -30,20 +32,57 @@ pub(super) fn ClaudeCodeSection() -> Element {
         pending.set(true);
         notice.set("");
         spawn(async move {
-            let result =
-                background(claude_code::run(action, root))
-                    .await;
+            let result = background(claude_code::run(
+                action,
+                root.clone(),
+            ))
+            .await;
             pending.set(false);
             match result {
                 Ok(Status::Launched) => {
                     if action == Action::Login {
                         status.set(None);
-                    }
-                    notice.set(if action == Action::Login {
-                        "Завершите вход в Claude Code, затем проверьте подключение."
+                        attempt += 1;
+                        let current = *attempt.peek();
+                        waiting.set(true);
+                        notice.set("Завершите вход в Claude Code. Подключение проверится автоматически.");
+                        for _ in 0..30 {
+                            tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+                            if !*waiting.peek()
+                                || *attempt.peek()
+                                    != current
+                            {
+                                return;
+                            }
+                            let result = background(
+                                claude_code::run(
+                                    Action::Check,
+                                    root.clone(),
+                                ),
+                            )
+                            .await;
+                            if !*waiting.peek()
+                                || *attempt.peek()
+                                    != current
+                            {
+                                return;
+                            }
+                            match result {
+                                Ok(Status::SignedOut) => continue,
+                                Ok(value) => {
+                                    status.set(Some(value));
+                                    notice.set("");
+                                }
+                                Err(_) => notice.set("Не удалось проверить вход. Повторите проверку."),
+                            }
+                            waiting.set(false);
+                            return;
+                        }
+                        waiting.set(false);
+                        notice.set("Вход пока не подтверждён. Проверьте подключение после входа.");
                     } else {
-                        "Claude Code открыт в отдельном терминале."
-                    });
+                        notice.set("Claude Code открыт в отдельном терминале.");
+                    }
                 }
                 Ok(value) => status.set(Some(value)),
                 Err(_) => {
@@ -53,6 +92,8 @@ pub(super) fn ClaudeCodeSection() -> Element {
             }
         });
     };
+    let mut initial = launch.clone();
+    use_effect(move || initial(Action::Check));
     let mut check = launch.clone();
     let mut login = launch.clone();
     let mut start = launch;
@@ -71,24 +112,31 @@ pub(super) fn ClaudeCodeSection() -> Element {
                 {tr("Вход и работа с проектом проходят в официальном CLI. Xopilot не хранит токены Claude Code.")}
             }
             div { class: "api-header-row",
-                button { class: "button", r#type: "button", disabled: busy,
-                    onclick: move |_| check(Action::Check),
-                    {tr("Проверить Claude Code")}
-                }
-                if connected {
-                    if let Some(ws) = app.workspace.as_ref().filter(|ws| !ws.folder.is_empty()) {
-                        button { class: "button primary", r#type: "button", disabled: busy || app.workspace_locked() || app.workspace_unsaved,
-                            title: "{ws.folder}",
-                            onclick: move |_| start(Action::Start),
-                            {tr("Открыть в Claude Code")}, " · {ws.name}"
-                        }
-                    } else {
-                        small { {tr("Для запуска выберите проект с локальной папкой.")} }
+                if waiting() {
+                    button { class: "button", r#type: "button",
+                        onclick: move |_| { waiting.set(false); notice.set(""); },
+                        "Прекратить ожидание"
                     }
                 } else {
-                    button { class: "button primary", r#type: "button", disabled: busy,
-                        onclick: move |_| login(Action::Login),
-                        {tr("Войти в Claude Code")}
+                    button { class: "button", r#type: "button", disabled: busy,
+                        onclick: move |_| check(Action::Check),
+                        {tr("Проверить Claude Code")}
+                    }
+                    if connected {
+                        if let Some(ws) = app.workspace.as_ref().filter(|ws| !ws.folder.is_empty()) {
+                            button { class: "button primary", r#type: "button", disabled: busy || app.workspace_locked() || app.workspace_unsaved,
+                                title: "{ws.folder}",
+                                onclick: move |_| start(Action::Start),
+                                {tr("Открыть в Claude Code")}, " · {ws.name}"
+                            }
+                        } else {
+                            small { {tr("Для запуска выберите проект с локальной папкой.")} }
+                        }
+                    } else if *status.read() != Some(Status::Missing) {
+                        button { class: "button primary", r#type: "button", disabled: busy,
+                            onclick: move |_| login(Action::Login),
+                            {tr("Войти в Claude Code")}
+                        }
                     }
                 }
             }

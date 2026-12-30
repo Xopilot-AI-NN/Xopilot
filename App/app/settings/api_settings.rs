@@ -16,6 +16,11 @@ use dioxus::prelude::*;
 
 pub(crate) const PROVIDERS: &[(&str, &str, &str)] = &[
     (
+        "OpenAI Codex",
+        "ChatGPT",
+        api_chat::codex_auth::CODEX_BASE_URL,
+    ),
+    (
         "Google AI Studio",
         "Облако",
         "https://generativelanguage.googleapis.com/v1beta/openai",
@@ -38,6 +43,7 @@ pub(crate) const PROVIDERS: &[(&str, &str, &str)] = &[
 #[component]
 pub fn build_api_settings() -> Element {
     let mut state = use_context::<Signal<AppState>>();
+    let mut cli = use_signal(|| false);
     let mut url = use_signal(String::new);
     let mut account = use_signal(String::new);
     let mut key = use_signal(String::new);
@@ -66,6 +72,7 @@ pub fn build_api_settings() -> Element {
                            provider: Option<
         ProviderSummary,
     >| {
+        cli.set(false);
         url.set(endpoint);
         account.set(
             provider
@@ -138,6 +145,8 @@ pub fn build_api_settings() -> Element {
     let locked = working()
         || state.read().any_busy()
         || state.read().live_active;
+    let codex =
+        api_chat::codex_auth::is_codex_url(&url.read());
     let is_onefast = url.read().trim_end_matches('/')
         == onefast::ENDPOINT;
     let has_key =
@@ -214,9 +223,9 @@ pub fn build_api_settings() -> Element {
                 div { class: "api-header-row",
                     div { class: "api-title-group",
                         span { class: "api-title-badge", icons::build_icon { name: "api" } }
-                        h2 { {tr("Подключение API")} }
+                        h2 { "Способ подключения" }
                     }
-                    if !url.read().is_empty() {
+                    if cli() || !url.read().is_empty() {
                         button { class: "api-reset-btn", r#type: "button", disabled: locked,
                             onclick: move |_| choose(String::new(), None),
                             icons::build_icon { name: "add" }
@@ -224,10 +233,13 @@ pub fn build_api_settings() -> Element {
                         }
                     }
                 }
-                p { class: "api-subtitle", {tr("Модели подключённого провайдера появятся в разделе «Модели» и в меню чата.")} }
+                p { class: "api-subtitle",
+                    if cli() { "Claude Code откроет проект в терминале. Модели в меню чата не добавляются." }
+                    else if codex { "Войдите через ChatGPT, чтобы выбрать модели Codex в чате." }
+                    else { {tr("Модели подключённого провайдера появятся в разделе «Модели» и в меню чата.")} }
+                }
             }
 
-            {claude}
             if let Some(connections) = connections.filter(|connections| !connections.is_empty()) {
                 div { class: "api-card",
                     div { class: "api-section-label", {tr("Подключённые провайдеры")} }
@@ -238,7 +250,7 @@ pub fn build_api_settings() -> Element {
                                     .ok()
                                     .and_then(|u| u.host_str().map(str::to_owned))
                                     .unwrap_or_else(|| provider.url.clone());
-                                let active = Some(&provider.id) == selected_id.as_ref();
+                                let active = Some(&provider.id) == selected_id.as_ref() || (codex && api_chat::codex_auth::is_codex_url(&provider.url));
                                 rsx! {
                                     button { key: "{provider.id}",
                                         class: if active { "api-conn-card active" } else { "api-conn-card" },
@@ -273,20 +285,34 @@ pub fn build_api_settings() -> Element {
                 div { class: "api-presets-grid api-presets-balanced",
                     for (label, kind, endpoint) in PROVIDERS.iter().copied() {
                         button {
-                            class: if selected.is_none() && url.read().trim_end_matches('/') == endpoint { "api-preset-btn active" } else { "api-preset-btn" },
-                            "aria-pressed": selected.is_none() && url.read().trim_end_matches('/') == endpoint,
+                            class: if url.read().trim_end_matches('/') == endpoint { "api-preset-btn active" } else { "api-preset-btn" },
+                            "aria-pressed": url.read().trim_end_matches('/') == endpoint,
                             r#type: "button", disabled: locked,
                             onclick: move |_| {
                                 choose(endpoint.into(), None);
-                                dirty.set(true);
+                                dirty.set(endpoint != api_chat::codex_auth::CODEX_BASE_URL);
                             },
                             strong { "{label}" }
                             small { "{kind}" }
                         }
                     }
+                    if cfg!(target_os = "linux") {
+                        button {
+                            class: if cli() { "api-preset-btn active" } else { "api-preset-btn" },
+                            "aria-pressed": cli(), r#type: "button", disabled: locked,
+                            onclick: move |_| { choose(String::new(), None); cli.set(true); },
+                            strong { "Claude Code" }
+                            small { "Anthropic CLI" }
+                        }
+                    }
                 }
             }
 
+            if codex {
+                CodexOAuthSection { on_change: move |_| providers.restart() }
+            } else if cli() {
+                {claude}
+            } else {
             div { class: "api-card api-fields-card",
                 div { class: "api-section-label", {tr("Параметры подключения")} }
                 if selected.is_some() {
@@ -596,10 +622,6 @@ pub fn build_api_settings() -> Element {
                     }
                 }
             }
-            CodexOAuthSection {
-                on_change: move |_| {
-                    providers.restart();
-                }
             }
         }
     }
@@ -725,6 +747,12 @@ fn CodexOAuthSection(on_change: EventHandler<()>) -> Element {
     });
 
     let mut cancel_token = use_signal(|| None::<tokio_util::sync::CancellationToken>);
+
+    use_drop(move || {
+        if let Some(token) = cancel_token.peek().as_ref() {
+            token.cancel();
+        }
+    });
 
     let start_login = move |_| {
         if busy() {
@@ -1038,11 +1066,11 @@ fn CodexOAuthSection(on_change: EventHandler<()>) -> Element {
                         Some(Ok(None)) => rsx! {},
                     }
                 }
-                div { class: "api-actions", style: "display: flex; flex-wrap: nowrap; gap: 8px;",
-                    button { class: "button primary", style: "flex: 1 1 0; min-width: 0;", r#type: "button", disabled: busy(), onclick: resync,
+                div { class: "api-actions", style: "display: flex; flex-wrap: wrap; gap: 8px;",
+                    button { class: "button primary", style: "flex: 1 1 140px; min-width: 0;", r#type: "button", disabled: busy(), onclick: resync,
                         {tr("Обновить модели")}
                     }
-                    button { class: "button", style: "flex: 1 1 0; min-width: 0;", r#type: "button", disabled: busy(), onclick: move |_| state::navigate(state, Screen::Model),
+                    button { class: "button", style: "flex: 1 1 140px; min-width: 0;", r#type: "button", disabled: busy(), onclick: move |_| state::navigate(state, Screen::Model),
                         {tr("Открыть модели")}
                     }
                     button { class: "button danger", style: "flex: 0 0 auto;", r#type: "button", disabled: busy(), onclick: disconnect,

@@ -9,6 +9,15 @@ module.exports = async function panels({root, click, input, check, until, wait, 
     for (let n = 100; n <= 304; n++) fs.writeFileSync(path.join(project, 'Archive', n + '.txt'), '');
     fs.writeFileSync(path.join(project, 'README.md'), 'Test');
     fs.writeFileSync(path.join(project, 'index.html'), '<p>Preview</p>');
+    await click('Настройки');
+    await click('Подключить API');
+    await check('По умолчанию показана только форма API', "return !!document.querySelector('.api-fields-card') && !document.querySelector('.api-codex-card, .claude-code')");
+    await click('OpenAI Codex');
+    await check('Codex заменяет форму ключа', "return !!document.querySelector('.api-codex-card') && !document.querySelector('.api-fields-card')");
+    await click('Новое подключение');
+    await check('Обычная форма восстановлена', "return !!document.querySelector('.api-fields-card') && !document.querySelector('.api-codex-card')");
+    await click('Назад к настройкам');
+    await click('Закрыть окно');
     await click('Открыть меню');
     await click('Рабочие пространства');
     await click('Все проекты');
