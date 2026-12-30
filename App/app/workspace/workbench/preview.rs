@@ -14,6 +14,26 @@ enum PreviewDocument {
     Html(String),
 }
 
+fn server_address(input: &str) -> Option<String> {
+    let address =
+        input.strip_prefix("http://").unwrap_or(input);
+    let address = address
+        .strip_prefix("localhost:")
+        .or_else(|| address.strip_prefix("127.0.0.1:"))
+        .unwrap_or(address);
+    let (port, path) =
+        address.split_once('/').unwrap_or((address, ""));
+    if !port.bytes().all(|b| b.is_ascii_digit())
+        || path.contains('\\')
+        || path.chars().any(char::is_control)
+    {
+        return None;
+    }
+    let port =
+        port.parse::<u16>().ok().filter(|p| *p > 0)?;
+    Some(format!("http://127.0.0.1:{port}/{path}"))
+}
+
 #[component]
 pub(super) fn WorkspacePreview() -> Element {
     let bench = use_context::<Bench>();
@@ -25,6 +45,88 @@ pub(super) fn WorkspacePreview() -> Element {
     let mut serial = use_signal(|| 0u64);
     let mut error = use_signal(|| None::<String>);
     let mut loading = use_signal(|| false);
+    let mut history =
+        use_signal(Vec::<(bool, String)>::new);
+    let mut cursor = use_signal(|| 0usize);
+    let navigate = use_callback(
+        move |target: Option<usize>| {
+            if *loading.peek() {
+                return;
+            }
+            let (local, address) =
+                if let Some(index) = target {
+                    let Some(entry) =
+                        history.peek().get(index).cloned()
+                    else {
+                        return;
+                    };
+                    entry
+                } else if *use_server.peek() {
+                    (true, port.peek().trim().to_owned())
+                } else {
+                    (false, file.peek().trim().to_owned())
+                };
+            error.set(None);
+            let root = bench.root();
+            loading.set(true);
+            spawn(async move {
+                let result = if local {
+                    server_address(&address).map(PreviewDocument::Server)
+                    .ok_or_else(|| "Введите порт от 1 до 65535 или адрес localhost с портом".to_owned())
+                } else {
+                    let path = address.clone();
+                    blocking(move || {
+                        workspace_document::preview_html(
+                            &root?, &path,
+                        )
+                    })
+                    .await
+                    .map(PreviewDocument::Html)
+                    .map_err(|err| format!("{err:#}"))
+                };
+                loading.set(false);
+                match result {
+                    Ok(document) => {
+                        use_server.set(local);
+                        if local {
+                            port.set(address.clone());
+                        } else {
+                            file.set(address.clone());
+                        }
+                        if let Some(index) = target {
+                            cursor.set(index);
+                        } else {
+                            let entry = (local, address);
+                            let mut entries =
+                                history.write();
+                            if entries.get(*cursor.peek())
+                                != Some(&entry)
+                            {
+                                entries.truncate(
+                                    *cursor.peek() + 1,
+                                );
+                                entries.push(entry);
+                                if entries.len() > 40 {
+                                    entries.remove(0);
+                                }
+                                cursor
+                                    .set(entries.len() - 1);
+                            }
+                        }
+                        serial += 1;
+                        showing.set(Some((
+                            *serial.peek(),
+                            document,
+                        )));
+                    }
+                    Err(message) => {
+                        error.set(Some(message))
+                    }
+                }
+            });
+        },
+    );
+    let position = *cursor.read();
     let source = showing.read().clone();
     let server = source.as_ref().and_then(|(_, item)| {
         if let PreviewDocument::Server(url) = item {
@@ -35,7 +137,7 @@ pub(super) fn WorkspacePreview() -> Element {
     });
     rsx! {
         section { class: "workbench-preview", "aria-label": "Превью проекта",
-            div { class: "workbench-card",
+            div { class: "preview-controls",
                 div { class: "workbench-source", role: "group", "aria-label": "Источник превью",
                     for (server_mode, label) in [(false, "HTML-файл"), (true, "Локальный сервер")] {
                         button { r#type: "button", "aria-pressed": (*use_server.read() == server_mode).to_string(),
@@ -43,7 +145,7 @@ pub(super) fn WorkspacePreview() -> Element {
                             onclick: move |_| {
                                 if *use_server.peek() != server_mode {
                                     use_server.set(server_mode);
-                                    showing.set(None);
+
                                     error.set(None);
                                 }
                             },
@@ -51,49 +153,30 @@ pub(super) fn WorkspacePreview() -> Element {
                         }
                     }
                 }
-                if *use_server.read() {
-                    label { class: "field workbench-field", "Порт (127.0.0.1)"
-                        input { value: "{port}", placeholder: "5173", inputmode: "numeric", oninput: move |event| port.set(event.value()) }
+                form { class: "preview-address",
+                    onsubmit: move |event| { event.prevent_default(); navigate.call(None); },
+                    for (offset, title) in [(-1isize, "Назад по истории"), (1, "Вперёд по истории")] {
+                        button { r#type: "button", class: "workbench-icon-btn", title, "aria-label": title,
+                            disabled: *loading.read() || position.wrapping_add_signed(offset) >= history.read().len(),
+                            onclick: move |_| navigate.call(Some(position.wrapping_add_signed(offset))),
+                            crate::app::shared::icons::build_icon { name: "arrow_back" }
+                        }
                     }
-                } else {
-                    label { class: "field workbench-field", "Путь от корня проекта"
-                        input { value: "{file}", placeholder: "index.html", oninput: move |event| file.set(event.value()) }
+                    if *use_server.read() {
+                        input { value: "{port}", placeholder: "localhost:5173", "aria-label": "Порт или адрес localhost", maxlength: "2048",
+                            oninput: move |event| port.set(event.value()) }
+                    } else {
+                        input { value: "{file}", placeholder: "index.html", "aria-label": "Путь от корня проекта", maxlength: "2048",
+                            oninput: move |event| file.set(event.value()) }
                     }
-                }
-                div { class: "row workspaces-actions",
-                    button { class: "workbench-primary-btn", r#type: "button", disabled: *loading.read(),
-                        onclick: move |_| {
-                            if *loading.peek() { return; }
-                            error.set(None);
-                            let port_text = port.peek().trim().to_owned();
-                            let update = serial.peek().wrapping_add(1);
-                            serial.set(update);
-                            showing.set(None);
-                            if *use_server.peek() {
-                                match port_text.parse::<u16>() {
-                                    Ok(port) if port != 0 => showing.set(Some((update, PreviewDocument::Server(format!("http://127.0.0.1:{port}/"))))),
-                                    _ => error.set(Some("Введите порт от 1 до 65535".into())),
-                                }
-                                return;
-                            }
-                            let file = file.peek().trim().to_owned();
-                            let root = bench.root();
-                            loading.set(true);
-                            spawn(async move {
-                                let result = blocking(move || workspace_document::preview_html(&root?, &file)).await;
-                                loading.set(false);
-                                match result {
-                                    Ok(text) => showing.set(Some((update, PreviewDocument::Html(text)))),
-                                    Err(err) => error.set(Some(format!("{err:#}"))),
-                                }
-                            });
-                        },
-                        if *loading.read() { "Загрузка…" } else if source.is_some() { "Обновить" } else { "Открыть" }
+                    button { class: "workbench-icon-btn", r#type: "submit", disabled: *loading.read(),
+                        title: "Открыть", "aria-label": "Открыть",
+                        crate::app::shared::icons::build_icon { name: if source.is_some() { "refresh" } else { "chevron_right" } }
                     }
                     if let Some(url) = server {
-                        button { r#type: "button",
+                        button { r#type: "button", class: "workbench-icon-btn", title: "Открыть в браузере", "aria-label": "Открыть в браузере",
                             onclick: move |_| if let Err(err) = crate::services::platform_links::open(&url) { error.set(Some(format!("{err:#}"))); },
-                            "В браузере"
+                            crate::app::shared::icons::build_icon { name: "open_in_new" }
                         }
                     }
                 }
@@ -108,7 +191,7 @@ pub(super) fn WorkspacePreview() -> Element {
                 p { class: "workbench-alert", role: "alert", "{err}" }
             }
             if matches!(source, Some((_, PreviewDocument::Server(_)))) {
-                small { class: "workbench-hint", "Во встроенном превью скрипты отключены. Для интерактивного просмотра откройте сервер в браузере." }
+                small { class: "workbench-hint", "Скрипты отключены. Для интерактивного режима откройте страницу в браузере." }
             }
             if let Some((revision, item)) = source {
                 match item {
@@ -119,7 +202,7 @@ pub(super) fn WorkspacePreview() -> Element {
             } else {
                 div { class: "workbench-empty",
                     crate::app::shared::icons::build_icon { name: "visibility" }
-                    p { "Здесь появится предпросмотр страницы." }
+                    p { "Введите путь к HTML-файлу или выберите локальный сервер и нажмите Enter." }
                 }
             }
         }

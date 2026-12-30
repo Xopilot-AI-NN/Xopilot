@@ -257,7 +257,7 @@ pub(super) fn WorkspacePanels(
                             (Pane::Files, "folder_open", "Файлы", "Файлы проекта"),
                             (Pane::Editor, "edit", "Редактор", "Редактор файлов"),
                             (Pane::Runs, "code", "Терминал", "Терминал проекта"),
-                            (Pane::Preview, "visibility", "Превью", "Предпросмотр"),
+                            (Pane::Preview, "visibility", "Браузер", "Предпросмотр"),
                         ] {
                             button {
                                 r#type: "button",

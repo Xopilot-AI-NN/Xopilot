@@ -1213,3 +1213,14 @@
     .terminal-host .workbench-terminal-head { padding-left: 162px; }
     .terminal-host .workbench-terminal-actions > button { font-size: 11px; padding-inline: 6px; }
 }
+
+.preview-controls { display: grid; gap: 8px; }
+.preview-address { display: flex; align-items: center; gap: 3px; }
+.preview-address > button:nth-child(2) .material-icons { transform: rotate(180deg); }
+.workbench-panels .preview-address input {
+    min-width: 0;
+    flex: 1;
+    border-radius: 18px;
+    padding: 7px 12px;
+    font: 12px ui-monospace, monospace;
+}
