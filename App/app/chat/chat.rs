@@ -254,6 +254,7 @@ pub fn build_chat() -> Element {
     ))]
     let pet_menu = rsx! {
         crate::app::main::pet::build_pet_menu {
+            on_interact: move |_| popup.set(false),
             on_settings: move |_| {
                 popup.set(false);
                 state::navigate(state, Screen::Settings);

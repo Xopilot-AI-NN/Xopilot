@@ -118,7 +118,9 @@ function mountPet(layer) {
     if (body) resize.observe(body);
     const events = new AbortController();
     const on = (name, handler) => button.addEventListener(name, handler, { signal: events.signal });
+    let press;
     on('pointerdown', e => {
+        press = { x: e.clientX, y: e.clientY };
         if (e.button === 0 && motion.grab(e.pointerId, e.clientX, e.clientY)) {
             button.setPointerCapture(e.pointerId);
             button.dataset.dragging = 'true';
@@ -134,9 +136,21 @@ function mountPet(layer) {
     on('pointerup', e => release(e, false));
     on('pointercancel', e => release(e, true));
     on('lostpointercapture', e => release(e, true));
-    on('click', e => { if (e.detail === 0) { motion.activate(); paint(); } });
+    on('click', e => {
+        if (e.detail === 0) { motion.activate(); paint(); }
+        else if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) >= 4) e.stopPropagation();
+        press = null;
+    });
     layer.addEventListener('pet-sleep', () => { motion.rest(true); paint(); schedule(); }, { signal: events.signal });
     layer.addEventListener('pet-wake', () => { motion.rest(false); paint(); schedule(); }, { signal: events.signal });
+    layer.addEventListener('pet-dance', () => {
+        motion.activate(); paint();
+        if (!reduced) sprite.animate([
+            { translate: '0 0', rotate: '-7deg' },
+            { translate: '0 -16px', rotate: '7deg' },
+            { translate: '0 0', rotate: '-7deg' }
+        ], { duration: 500, iterations: 8, easing: 'ease-in-out' });
+    }, { signal: events.signal });
     let previous = performance.now();
     let rafId = 0;
     const isActive = () => !reduced && !layer.hidden && !document.hidden && layer.style.visibility !== 'hidden';
