@@ -1,6 +1,6 @@
 // Описание: Изолированный визуальный стенд. Не открывает пользовательскую базу и сеть.
 // dx build --desktop -p xopilot --example interface_preview
-// Бинарник принимает: empty, messages, drawer, settings, personalization, api, mobile, work-log-dark.
+// Бинарник принимает: empty, messages, history, drawer, settings, personalization, api, mobile, work-log-dark.
 use advanced_xopilot::db::Database;
 use dioxus::prelude::*;
 use xopilot::{
@@ -63,6 +63,15 @@ fn preview() -> Element {
             scenario_for_state == "work-log-dark";
         let snapshot = store.with(|db| {
             let id = db.create_chat(if scenario_for_state == "messages" { "Знакомство с Xopilot" } else { "Новый чат" })?;
+            if scenario_for_state == "history" {
+                for n in 1..500 {
+                    db.create_chat(&format!("History {n}"))?;
+                }
+                for n in 0..100 {
+                    db.add_message_full(id, "user", &format!("Запрос {n}"), None, None, &[], None)?;
+                    db.add_message_full(id, "ai", "**Результат**\n\n- Строка 1\n- Строка 2\n\n`README.md`", None, None, &[], None)?;
+                }
+            }
             if scenario_for_state == "messages" {
                 db.add_message_full(id, "user", "Привет! Что ты умеешь?", None, None, &[], None)?;
                 db.add_message_full(id, "ai", "**Zephyr**\n\nПриветствую! Я ваш ассистент в Xopilot.\n\nЧем я могу быть полезен сегодня? У вас есть конкретный вопрос, задача или тема, которую вы хотели бы обсудить?", None, None, &[], Some(1.4))?;
@@ -119,6 +128,36 @@ fn preview() -> Element {
                 .await
             })
             .await;
+            if scenario == "history" {
+                let result = document::eval(r#"
+                    const until = async test => {
+                        for (let frame = 0; frame < 180; frame++) {
+                            await new Promise(requestAnimationFrame);
+                            if (test()) return;
+                        }
+                        throw Error("Drawer update timed out");
+                    };
+                    const rows = () => document.querySelectorAll('.drawer .recent-chat').length;
+                    const start = performance.now();
+                    document.querySelector('.navigation-rail [data-menu-trigger]').click();
+                    await until(() => document.querySelector('.drawer-layer.open'));
+                    const firstFrame = performance.now() - start;
+                    const initial = rows();
+                    const list = document.querySelector('.drawer .recent-chats');
+                    list.scrollTop = list.scrollHeight;
+                    await until(() => rows() > initial);
+                    const afterScroll = rows();
+                    const field = document.querySelector('#drawer-chat-search');
+                    field.value = 'History 1';
+                    field.dispatchEvent(new Event('input', {bubbles:true}));
+                    await until(() => rows() === initial);
+                    field.value = 'History 100';
+                    field.dispatchEvent(new Event('input', {bubbles:true}));
+                    await until(() => rows() === 1 && list.textContent.includes('History 100'));
+                    return {firstFrame, initial, afterScroll, matches: rows()};
+                "#).await;
+                println!("DRAWER_QA {result:?}");
+            }
             if scenario == "personalization" {
                 document::eval(
                     "document.querySelectorAll('.settings-navigation-row')[1]?.click();",

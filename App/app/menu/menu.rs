@@ -550,6 +550,8 @@ fn DrawerHistory(
     mut selected: Signal<Option<i64>>,
 ) -> Element {
     let state = use_context::<Signal<AppState>>();
+    const PAGE: usize = 36;
+    let mut limit = use_signal(|| PAGE);
     let mut query = use_signal(String::new);
     let mut long_press_token = use_signal(|| 0u64);
     let mut long_press_opened = use_signal(|| None::<i64>);
@@ -586,6 +588,9 @@ fn DrawerHistory(
     });
     let changing_chat =
         use_memo(move || state.read().changing_chat)();
+    let rows = rows.read();
+    let visible = limit();
+    let more = rows.len() > visible;
     rsx! {
         div { class: "drawer-history",
             h3 { {tr("Ваши чаты")} }
@@ -596,11 +601,20 @@ fn DrawerHistory(
                     placeholder: tr("Найти чат"),
                     "aria-label": tr("Найти чат"),
                     value: "{query}",
-                    oninput: move |e| query.set(e.value()),
+                    oninput: move |e| {
+                        limit.set(PAGE);
+                        query.set(e.value());
+                    },
                 }
             }
             div { class: "recent-chats",
-                for (chat, active, busy, unread) in rows() {
+                onscroll: move |event| {
+                    let remaining = f64::from(event.scroll_height() - event.client_height()) - event.scroll_top();
+                    if more && remaining < 360.0 && *limit.peek() == visible {
+                        limit.set(visible + PAGE);
+                    }
+                },
+                for (chat, active, busy, unread) in rows.iter().take(visible).cloned() {
                     button {
                         key: "{chat.id}",
                         class: if active { "recent-chat active" } else { "recent-chat" },
@@ -683,6 +697,12 @@ fn DrawerHistory(
                                 icons::build_icon { name: "more_horiz" }
                             }
                         }
+                    }
+                }
+                if more {
+                    button { class: "button", r#type: "button",
+                        onclick: move |_| limit.set(visible + PAGE),
+                        {tr("Показать ещё")}
                     }
                 }
             }

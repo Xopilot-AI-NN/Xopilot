@@ -169,6 +169,14 @@ fn open_drawer_fixture() -> Element {
     let _state = use_context_provider(|| {
         Signal::new(AppState {
             sidebar: Some(Signal::new(true)),
+            chats: (1..=500)
+                .map(|id| chat_store::Chat {
+                    id,
+                    title: format!("History {id}"),
+                    count: 5,
+                    workspace_name: None,
+                })
+                .collect(),
             ..Default::default()
         })
     });
@@ -177,6 +185,16 @@ fn open_drawer_fixture() -> Element {
 
         }
     }
+}
+
+#[test]
+fn drawer_mounts_only_the_first_history_page() {
+    let mut dom = VirtualDom::new(open_drawer_fixture);
+    dom.rebuild_in_place();
+    let html = dioxus_ssr::render(&dom);
+    assert!(html.contains("id=\"drawer-chat-1\""));
+    assert!(!html.contains("id=\"drawer-chat-500\""));
+    assert!(html.contains("Показать ещё"));
 }
 
 /// Проверяет удаление блокирующего HTML-атрибута у открытого меню.
