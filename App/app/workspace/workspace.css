@@ -648,7 +648,8 @@
     border-radius: 8px;
     transition: background-color .12s ease;
 }
-.workbench-tree > li:hover {
+.workbench-tree > li:not(:has(> .workbench-tree)):hover,
+.workbench-folder-row:hover {
     background: color-mix(in srgb, var(--selection) 42%, transparent);
 }
 .workbench-tree > li > .workbench-tree {
@@ -756,7 +757,8 @@
     opacity: .38;
     transition: opacity .12s ease, background-color .12s ease, color .12s ease;
 }
-.workbench-tree > li:hover .workbench-tree-more,
+.workbench-tree > li:hover > .workbench-tree-actions > .workbench-tree-more,
+.workbench-folder-row:hover .workbench-tree-more,
 .workbench-tree-actions[open] > .workbench-tree-more,
 .workbench-tree-more:focus-visible {
     opacity: 1;
@@ -837,7 +839,7 @@
     padding: 0;
 }
 
-.workbench-tree .workbench-tree { padding-inline-start: clamp(4px, 3%, 14px); }
+.workbench-tree .workbench-tree { padding-inline-start: clamp(4px, 3%, 14px); border-inline-start: 1px solid var(--line); margin-inline-start: 12px; }
 .workbench-recent {
     padding-block-end: 6px;
     border-block-end: 1px solid var(--line);

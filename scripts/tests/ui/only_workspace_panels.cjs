@@ -5,6 +5,8 @@ module.exports = async function panels({root, click, input, check, until, wait, 
     if (!process.env.XOPILOT_PANELS_ONLY) return false;
     const project = path.join(root, 'panels');
     fs.mkdirSync(project);
+    fs.mkdirSync(path.join(project, 'Archive'));
+    for (let n = 100; n <= 304; n++) fs.writeFileSync(path.join(project, 'Archive', n + '.txt'), '');
     fs.writeFileSync(path.join(project, 'README.md'), 'Test');
     fs.writeFileSync(path.join(project, 'index.html'), '<p>Preview</p>');
     await click('Открыть меню');
@@ -20,6 +22,12 @@ module.exports = async function panels({root, click, input, check, until, wait, 
     await click('Все проекты');
     await click('Test Panels');
     await click('Открыть рабочую область');
+    await click('Archive');
+    const last = `return !!document.querySelector('[title="Archive/304.txt"]')`;
+    await check('Большие папки раскрываются порциями', 'return !' + last.slice(7));
+    await evaluate("document.querySelector('.workbench-tree .workbench-tree > li:last-child button').click(); return true");
+    await until(last, 'Последний файл не появился');
+    await click('Свернуть все папки');
     await click('README.md');
     await until("return !!document.querySelector('.workbench-editor .cm-content')", 'Редактор не открыл файл');
     await click('Файлы проекта');

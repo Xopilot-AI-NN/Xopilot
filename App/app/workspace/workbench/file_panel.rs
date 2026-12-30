@@ -72,9 +72,12 @@ fn TreeRows(
     workspace_id: String,
 ) -> Element {
     let bench = use_context::<Bench>();
+    let mut limit = use_signal(|| FILE_LIMIT);
+    let visible = *limit.read();
+    let total = tree.folders.len() + tree.files.len();
     rsx! {
         ul { class: "workbench-tree",
-            for (name, folder) in &tree.folders {
+            for (name, folder) in tree.folders.iter().take(visible) {
                 {
                     let path = join_path(&parent, name);
                     let is_open = expanded.read().contains(&path);
@@ -118,10 +121,15 @@ fn TreeRows(
                     }
                 }
             }
-            for path in &tree.files {
+            for path in tree.files.iter().take(visible.saturating_sub(tree.folders.len())) {
                 li { key: "file:{path}",
                     FileLink { path: path.clone(), current: active.as_ref() == Some(path), full: false }
                     TreeActions { path: path.clone(), folder: false }
+                }
+            }
+            if total > visible {
+                li {
+                    button { onclick: move |_| limit += FILE_LIMIT, "Показать ещё · {visible} из {total}" }
                 }
             }
         }
@@ -257,6 +265,16 @@ pub(super) fn FilePanel() -> Element {
             }
         }
     });
+    let tree = use_memo(move || {
+        let mut tree = FileTree::default();
+        if let Some(Ok(paths)) = files.read().as_ref() {
+            for path in paths {
+                tree.add(path);
+            }
+        }
+        Rc::new(tree)
+    });
+    let mut search_limit = use_signal(|| FILE_LIMIT);
     let content = files.read();
     let search = query.read().trim().to_lowercase();
     let layout = bench.layout.read();
@@ -315,8 +333,8 @@ pub(super) fn FilePanel() -> Element {
             "data-open": layout.files_open.to_string(),
             style: "--workbench-files-width: {layout.files_width}px",
             div { class: "workbench-panel-bar",
-                input { r#type: "search", placeholder: "Поиск файла…", "aria-label": "Поиск по имени файла",
-                    value: query.read().clone(), oninput: move |event| query.set(event.value()),
+                input { r#type: "search", placeholder: "Поиск файла…", "aria-label": "Поиск по пути файла",
+                    value: query.read().clone(), oninput: move |event| { search_limit.set(FILE_LIMIT); query.set(event.value()); },
                 }
                 button {
                     r#type: "button",
@@ -443,21 +461,16 @@ pub(super) fn FilePanel() -> Element {
                 }
                 match content.as_ref() {
                     Some(Ok(paths)) => {
-                        let mut matches = paths.iter().filter(|path| search.is_empty() || (!path.ends_with('/') && file_name(path).to_lowercase().contains(&search)));
-                        let shown: Vec<_> = matches.by_ref().take(FILE_LIMIT).collect();
-                        let truncated = matches.next().is_some();
-                        let tree = if search.is_empty() && !shown.is_empty() {
-                            let mut tree = FileTree::default();
-                            for path in &shown { tree.add(path); }
-                            Some(Rc::new(tree))
-                        } else { None };
+                        let mut matches = paths.iter().filter(|path| !path.ends_with('/') && path.to_lowercase().contains(&search));
+                        let shown: Vec<_> = if search.is_empty() { Vec::new() } else { matches.by_ref().take(*search_limit.read()).collect() };
+                        let truncated = !search.is_empty() && matches.next().is_some();
                         let empty = if search.is_empty() { "Нет доступных файлов" } else { "Файлы не найдены" };
                         rsx! {
-                            if shown.is_empty() {
+                            if paths.is_empty() || (!search.is_empty() && shown.is_empty()) {
                                 p { class: "workbench-hint", "{empty}" }
-                            } else if let Some(tree) = tree {
+                            } else if search.is_empty() {
                                 TreeRows {
-                                    tree,
+                                    tree: tree(),
                                     active: active.clone(),
                                     parent: String::new(),
                                     expanded,
@@ -473,7 +486,7 @@ pub(super) fn FilePanel() -> Element {
                                 }
                             }
                             if truncated {
-                                p { class: "workbench-hint", "Первые {FILE_LIMIT} файлов. Уточните поиск." }
+                                button { onclick: move |_| search_limit += FILE_LIMIT, "Ещё результаты" }
                             }
                         }
                     }
