@@ -189,7 +189,7 @@ impl Drop for Foreground {
 }
 
 #[component]
-pub(super) fn TerminalPanel(folder: String) -> Element {
+fn CommandPanel(folder: String) -> Element {
     let mut cwd = use_signal(|| PathBuf::from(&folder));
     let mut input = use_signal(String::new);
     let mut log = use_signal(Vec::<LogEntry>::new);
@@ -273,7 +273,7 @@ pub(super) fn TerminalPanel(folder: String) -> Element {
                     .kill_on_drop(true);
 
                 #[cfg(target_os = "linux")]
-                crate::services::execution::prepare_local_terminal(&mut process);
+                crate::services::execution::prepare_local_terminal(process.process_group(0));
 
                 let mut child = match process.spawn() {
                     Ok(child) => child,
@@ -519,6 +519,50 @@ pub(super) fn TerminalPanel(folder: String) -> Element {
                     disabled: is_running || input.read().trim().is_empty(),
                     onclick: move |_| run_submit(),
                     "Выполнить"
+                }
+            }
+        }
+    }
+}
+
+#[component]
+pub(super) fn TerminalPanel(folder: String) -> Element {
+    #[cfg(not(target_os = "linux"))]
+    return rsx! { CommandPanel { folder } };
+
+    #[cfg(target_os = "linux")]
+    {
+        let mut commands = use_signal(|| false);
+        let mut generation = use_signal(|| 0u64);
+        let mut ended = use_signal(|| false);
+        let mut failed = use_signal(|| false);
+        rsx! {
+            section { class: "workbench-terminal terminal-host",
+                div { class: "terminal-modes workbench-terminal-actions",
+                    for (mode, label) in [(false, "Оболочка"), (true, "Команды")] {
+                        button { "aria-pressed": (*commands.read() == mode).to_string(),
+                            onclick: move |_| commands.set(mode), "{label}" }
+                    }
+                }
+                div { class: "terminal-view", hidden: *commands.read(),
+                    if *generation.read() > 0 {
+                        super::pty::Console { key: "{generation}", folder: folder.clone(),
+                            on_exit: move |error| { failed.set(error); ended.set(true); }
+                        }
+                    }
+                    if *generation.read() == 0 || *ended.read() {
+                        div { class: "workbench-empty",
+                            p { role: "status",
+                                if *failed.read() { "Не удалось открыть сеанс. Проверьте папку и оболочку." }
+                                else if *ended.read() { "Сеанс завершён" }
+                                else { "Локальная оболочка запускается в папке проекта с вашими правами." }
+                            }
+                            button { onclick: move |_| { ended.set(false); generation += 1; }, "Открыть терминал" }
+                        }
+                    }
+                }
+                div { class: "terminal-view", hidden: !*commands.read(),
+                    CommandPanel { folder }
                 }
             }
         }

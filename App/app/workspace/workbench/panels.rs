@@ -164,7 +164,6 @@ pub(super) fn WorkspacePanels(
     };
     let retry = bench.clone();
     let resize_bench = bench.clone();
-    let resize_pane = pane;
     use_future(move || {
         let mut resize_bench = resize_bench.clone();
         async move {
@@ -217,13 +216,8 @@ pub(super) fn WorkspacePanels(
             "#,
         );
         while let Ok(width) = bridge.recv::<u16>().await {
-            let current = *resize_pane.peek();
             resize_bench.change_layout(|layout| {
-                if current == Pane::Files {
-                    layout.files_width = width;
-                } else {
-                    layout.editor_width = width;
-                }
+                layout.editor_width = width;
             });
         }
         }
@@ -231,7 +225,7 @@ pub(super) fn WorkspacePanels(
     let session = state.read().session_revision;
     rsx! {
         div { class: "workbench-panels", "data-pane": pane.read().id(),
-            style: current_layout.as_ref().map(|layout| format!("--workspace-panel-width: {}px", if *pane.read() == Pane::Files { layout.files_width } else { layout.editor_width })),
+            style: current_layout.as_ref().map(|layout| format!("--workspace-panel-width: {}px", layout.editor_width)),
             div {
                 class: "workbench-resizer",
                 role: "separator",

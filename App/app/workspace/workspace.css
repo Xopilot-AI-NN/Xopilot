@@ -1195,3 +1195,19 @@
         grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 }
+
+.workbench-terminal.terminal-host { padding: 0; gap: 0; }
+.terminal-host .terminal-modes { justify-content: start; padding: 8px 10px; }
+.terminal-modes button[aria-pressed="true"] { background: var(--surface); color: var(--accent); }
+.terminal-view:not([hidden]) { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.terminal-screen { min-height: 0; flex: 1; overflow: hidden; background: var(--surface); padding: 8px; }
+.terminal-screen .xterm { height: 100%; }
+@container workbench (max-width: 660px) {
+    .workbench-terminal.terminal-host { position: relative; padding: 0; gap: 0; }
+    .terminal-host .terminal-modes { padding: 4px 8px; }
+    .terminal-host:has(.terminal-view:last-child:not([hidden])) .terminal-modes {
+        position: absolute; inset: 2px auto auto 0;
+    }
+    .terminal-host .workbench-terminal-head { padding-left: 162px; }
+    .terminal-host .workbench-terminal-actions > button { font-size: 11px; padding-inline: 6px; }
+}

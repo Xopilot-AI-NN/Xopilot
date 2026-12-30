@@ -9,3 +9,6 @@ mod preview;
 mod terminal_panel;
 
 pub(crate) use panels::WorkspaceFrame;
+
+#[cfg(target_os = "linux")]
+mod pty;

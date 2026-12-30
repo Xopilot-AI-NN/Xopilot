@@ -39,7 +39,7 @@ pub(super) mod sandbox;
 pub(crate) fn prepare_local_terminal(
     command: &mut tokio::process::Command,
 ) {
-    command.process_group(0).env_clear();
+    command.env_clear();
     for key in [
         "HOME", "USER", "LOGNAME", "SHELL", "PATH", "LANG",
         "LC_ALL", "LC_CTYPE", "TZ", "TMPDIR", "TERM",

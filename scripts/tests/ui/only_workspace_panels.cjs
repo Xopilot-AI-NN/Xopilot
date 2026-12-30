@@ -29,6 +29,25 @@ module.exports = async function panels({root, click, input, check, until, wait, 
     await click('Обновить список');
     await until('return !' + recent, 'Удалённый файл остался в недавних');
     await click('Терминал проекта');
+    const width = "document.querySelector('.workbench-panels').clientWidth";
+    const initial = await evaluate("return " + width);
+    await click('Файлы проекта');
+    await check('Ширина панели сохраняется', "return " + width + " === " + initial);
+    await click('Терминал проекта');
+    await click('Открыть терминал');
+    await until("return !!document.querySelector('.xterm-rows')?.textContent.trim()", 'Нет приглашения оболочки');
+    const type = async data => evaluate(`
+        const field = document.querySelector('.xterm-helper-textarea');
+        field.focus();
+        field.dispatchEvent(new InputEvent('input', {data: ${JSON.stringify(data)}, inputType:'insertText', bubbles:true}));
+        return true;
+    `);
+    await type('test -t 0 && test -z "$XOPILOT_UI_SOCKET" && echo $$ > shell.pid\r');
+    const shellFile = path.join(project, 'shell.pid');
+    for (let i=0;i<50 && !fs.existsSync(shellFile);i++) await wait(50);
+    const shellPid = Number(fs.readFileSync(shellFile, 'utf8').trim());
+    if (!Number.isSafeInteger(shellPid) || shellPid <= 1) throw Error('Нет PID оболочки');
+    await click('Команды');
     // Exercise both grid modes without depending on a particular window manager.
     await evaluate("document.querySelector('.workbench-frame').style.maxWidth = '702px'; return true");
     await check('Панель проекта не перекрывает кнопки чата', `
@@ -78,6 +97,8 @@ module.exports = async function panels({root, click, input, check, until, wait, 
     const pid = Number(fs.readFileSync(pidFile, 'utf8').trim());
     if (!Number.isSafeInteger(pid) || pid <= 1) throw Error('Нет PID тестового процесса');
     await click('Выйти из режима проекта');
+    for (let i = 0; i < 50 && fs.existsSync('/proc/' + shellPid); i++) await wait(50);
+    if (fs.existsSync('/proc/' + shellPid)) throw Error('Оболочка не закрылась');
     for (let i = 0; i < 50; i++) {
         try {
             if (fs.readFileSync('/proc/' + pid + '/stat', 'utf8').includes(') Z ')) return true;
