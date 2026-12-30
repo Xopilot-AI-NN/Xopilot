@@ -1,7 +1,7 @@
 .drawer-layer {
-    --drawer-open-duration: 190ms;
-    --drawer-close-duration: 150ms;
-    --drawer-ease-open: cubic-bezier(0.16, 1, 0.3, 1);
+    --drawer-open-duration: 300ms;
+    --drawer-close-duration: 200ms;
+    --drawer-ease-open: cubic-bezier(.25, .65, .3, 1);
     --drawer-ease-close: cubic-bezier(0.4, 0, 0.2, 1);
     position: absolute;
     inset: 10px;
@@ -29,7 +29,8 @@
     border-radius: 16px;
     background: #0004;
     opacity: 0;
-    transition: opacity var(--drawer-close-duration) ease-out;
+    /* Avoid a full-window blend on every desktop WebKit frame. */
+    transition: none;
     contain: strict;
     transform: translate3d(0, 0, 0);
     backface-visibility: hidden;

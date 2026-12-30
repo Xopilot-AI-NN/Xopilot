@@ -53,13 +53,20 @@ fn use_profile_summary(
     state: Signal<AppState>,
 ) -> ProfileSummary {
     let mut summary = use_signal(ProfileSummary::default);
+    // The window is keyed by session. Reload on account changes, not on
+    // drawer toggles or every edit to the chat draft.
+    let refresh = use_memo(move || {
+        let app = state.read();
+        (app.ready, app.screen == Screen::Account)
+    });
     let _load = use_resource(move || {
-        let _refresh = {
-            let app = state.read();
-            (app.screen == Screen::Account, app.sidebar)
-        };
+        let (ready, account) = refresh();
         async move {
-            let Ok(store) = state::store(state) else {
+            if !ready || account {
+                return;
+            }
+            let Some(store) = state.peek().store.clone()
+            else {
                 return;
             };
             let loaded = services::runtime::blocking(move || {
@@ -241,17 +248,24 @@ pub fn build_menu_overlay() -> Element {
     let open = use_memo(move || state.read().sidebar)();
     let changing_chat =
         use_memo(move || state.read().changing_chat)();
-    use_effect(use_reactive((&open,), move |(open,)| {
-        if open {
+    let ready = use_memo(move || state.read().ready);
+    use_effect(move || {
+        if ready() {
             spawn(async move {
                 let result = async {
                     let store = state::store(state)?;
                     let saved = services::runtime::blocking(move || store.with(|db| services::db::read_json::<Pins>(db,PIN_KEY))).await?;
-                    pins.set(saved);
+                    if *pins.peek() != saved {
+                        pins.set(saved);
+                    }
                     Ok(())
                 }.await;
                 state::report(state, result);
             });
+        }
+    });
+    use_effect(use_reactive((&open,), move |(open,)| {
+        if open {
             #[cfg(target_os = "android")]
             {
                 spawn(async move {
@@ -343,7 +357,7 @@ pub fn build_menu_overlay() -> Element {
                     class: "drawer-tab-panel",
                     "data-tab": if projects() { "projects" } else { "chats" },
                     "data-switched": if tab_switched() { "true" } else { "false" },
-                    if projects() && open {
+                    if projects() {
                         DrawerProjects { pins, toggle }
                     } else {
                         nav {
@@ -719,21 +733,25 @@ fn DrawerProjects(
     let mut state = use_context::<Signal<AppState>>();
     let mut query = use_signal(String::new);
     let mut items = use_signal(Vec::new);
-    use_future(move || async move {
-        let result = async {
-            let store = state::store(state)?;
-            let data =
-                services::runtime::blocking(move || {
-                    services::workspaces::list_workspaces(
-                        &store,
-                    )
-                })
-                .await?;
-            items.set(data.items);
-            Ok(())
+    // Keep the selected tab mounted while the drawer slides out.
+    let managing = use_memo(move || {
+        state.read().screen == Screen::Workspaces
+    });
+    use_effect(move || {
+        if managing() {
+            return;
         }
-        .await;
-        state::report(state, result);
+        spawn(async move {
+            let result = async {
+                let store = state::store(state)?;
+                let data = services::runtime::blocking(move || {
+                    services::workspaces::list_workspaces(&store)
+                }).await?;
+                items.set(data.items);
+                Ok(())
+            }.await;
+            state::report(state, result);
+        });
     });
     let mut rows = items();
     let pinned = pins.read();

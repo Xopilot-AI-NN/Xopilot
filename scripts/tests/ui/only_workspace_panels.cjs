@@ -20,6 +20,13 @@ module.exports = async function panels({root, click, input, check, until, wait, 
     await click('Закрыть окно');
     await click('Открыть меню');
     await click('Рабочие пространства');
+    await input('.drawer-history input', 'project');
+    await evaluate("document.querySelector('.drawer-scrim').click(); return true");
+    await until("return !document.querySelector('.drawer-layer.open')", 'Меню не закрылось');
+    await check('При закрытии сохраняется вкладка проектов', "return document.querySelector('.drawer-history input')?.value === 'project'");
+    await click('Открыть меню');
+    await check('Поиск проектов сохранился после открытия', "return document.querySelector('.drawer-history input')?.value === 'project'");
+    await input('.drawer-history input', '');
     await click('Все проекты');
     await click('Новое пространство');
     await input('.workspaces-form input[required]', 'Test Panels');
@@ -28,6 +35,7 @@ module.exports = async function panels({root, click, input, check, until, wait, 
     await click('Новый чат в проекте');
     await click('Открыть меню');
     await click('Рабочие пространства');
+    await until("return document.querySelector('.drawer-history .recent-chats')?.innerText.includes('Test Panels')", 'Список проектов не обновился');
     await click('Все проекты');
     await click('Test Panels');
     await click('Открыть рабочую область');
