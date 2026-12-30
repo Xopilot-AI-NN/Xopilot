@@ -8,3 +8,12 @@
 - Соответствие имён и glyph: [flutter/flutter — icons.dart](https://github.com/flutter/flutter/blob/stable/packages/flutter/lib/src/material/icons.dart).
 
 В `App/app/shared/icons.rs` оставлены только используемые имена. Контурные и круглые варианты используют исходные codepoints Flutter.
+
+## Material Symbols Rounded
+
+Интерфейс использует локальный файл `MaterialSymbolsRounded.ttf` из [Google Material Design Icons](https://github.com/google/material-design-icons/tree/master/variablefont). Лицензия Apache 2.0 находится в этом каталоге. Предыдущий шрифт Flutter не загружается.
+
+- Исходный файл `MaterialSymbolsRounded[FILL,GRAD,opsz,wght].ttf`, SHA-256 `7e74e36533ccee12c2b81e75bfcf3ccf123d3bb7e7e46d65d94445f23db0c97c`
+- Таблица `MaterialSymbolsRounded[FILL,GRAD,opsz,wght].codepoints`, SHA-256 `a7404d9e5a1b63f496cf05ace45d386075886b5a7f123fba9f29527cb6006fde`
+- Изменения через fontTools: оставлены кодовые точки из `App/app/shared/icons.rs`, удалены лигатуры, зафиксированы GRAD 0 и opsz 24. Для заливки сохранён диапазон 0–1, для веса 400–600 с базовым значением 500.
+- Локальный файл, SHA-256 `94a7029e007895ad2ddebeb653960ca5f284272f404be68b2430fa9ddd0fa552`

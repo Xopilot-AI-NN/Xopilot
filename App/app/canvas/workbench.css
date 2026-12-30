@@ -722,7 +722,6 @@
     padding: 0;
 }
 
-.canvas-history-icon { font: 22px/1 system-ui, sans-serif; }
 
 .canvas-workbench .canvas-content:focus-visible { outline: none; }
 .canvas-content[spellcheck="true"] { font-family: inherit; }

@@ -302,7 +302,7 @@ pub fn build_chat() -> Element {
                 if show_workspace {
                     button { class: "plain-icon chat-header-action", title: tr("Панель проекта"), "aria-label": tr("Панель проекта"), "aria-expanded": workspace_view,
                         disabled: panel_locked, onclick: move |_| state.write().workspace_view = !workspace_view,
-                        icons::build_icon { name: "view_sidebar" }
+                        icons::build_icon { name: if workspace_view { "right_panel_close" } else { "right_panel_open" } }
                     }
                 }
                 button {

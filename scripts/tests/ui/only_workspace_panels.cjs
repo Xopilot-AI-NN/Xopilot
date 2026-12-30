@@ -39,6 +39,12 @@ module.exports = async function panels({root, click, input, check, until, wait, 
     await click('Все проекты');
     await click('Test Panels');
     await click('Открыть рабочую область');
+    await until("return document.fonts.check('20px MaterialIcons')", 'Не загрузились значки');
+    await check('Панель проекта использует Material Symbols', `
+        const icon = document.querySelector('[data-icon="right_panel_close"]');
+        return !!icon && icon.textContent.codePointAt(0) === 0xf705 &&
+            ![...document.querySelectorAll('.material-icons')].some(el => el.textContent.codePointAt(0) === 0xe14e);
+    `);
     await click('Archive');
     const last = `return !!document.querySelector('[title="Archive/304.txt"]')`;
     await check('Большие папки раскрываются порциями', 'return !' + last.slice(7));
