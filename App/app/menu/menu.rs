@@ -307,6 +307,15 @@ pub fn build_menu_overlay() -> Element {
             document::eval(
                 r#"
                 await new Promise(requestAnimationFrame);
+                const drawer = document.querySelector('.app[data-os="linux"] .drawer-layer:not(.open) > .drawer');
+                if (drawer) {
+                    const slide = drawer.getAnimations().find(a => a.transitionProperty === 'transform');
+                    if (slide) {
+                        const focused = document.activeElement;
+                        try { await slide.finished; } catch { return; }
+                        if (!drawer.isConnected || document.activeElement !== focused) return;
+                    }
+                }
                 if (!document.querySelector('[aria-modal="true"]')) {
                     document.getElementById('chat-prompt')?.focus({preventScroll:true});
                 }

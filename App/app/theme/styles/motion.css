@@ -760,19 +760,19 @@
     flex: 1;
     min-height: 0;
 }
+/* Keep the panel composited offscreen. The closed layer is inert in Rust.
+   Changing inherited visibility rebuilds the entire history at the start of a slide. */
 .app[data-os="linux"] .drawer-layer {
-    transition: visibility 0s 140ms;
+    visibility: visible;
+    transition: none;
 }
-.app[data-os="linux"] .drawer-layer.open { transition-delay: 0s; }
 .app[data-os="linux"] .drawer-layer > .drawer {
-    opacity: 0;
-    transform: translate3d(-24px, 0, 0);
-    transition: transform 140ms ease-in, opacity 120ms ease-in;
+    transform: translate3d(calc(-100% - 16px), 0, 0);
+    transition: transform 180ms cubic-bezier(.4, 0, .6, 1);
 }
 .app[data-os="linux"] .drawer-layer.open > .drawer {
-    opacity: 1;
     transform: translate3d(0, 0, 0);
-    transition: transform 220ms cubic-bezier(.22,.7,.3,1), opacity 155ms ease-out;
+    transition: transform 240ms cubic-bezier(.3, 0, .2, 1);
 }
 .app[data-os="linux"] .drawer-tabs button {
     transition: background-color 140ms ease, color 140ms ease;

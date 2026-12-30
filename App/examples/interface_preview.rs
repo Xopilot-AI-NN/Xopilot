@@ -138,10 +138,34 @@ fn preview() -> Element {
                         throw Error("Drawer update timed out");
                     };
                     const rows = () => document.querySelectorAll('.drawer .recent-chat').length;
-                    const start = performance.now();
+                    // Sample the whole transition before scrolling or searching.
+                    const layer = document.querySelector('.drawer-layer');
+                    const sample = async open => {
+                        const trigger = open ? '.navigation-rail [data-menu-trigger]' : '.drawer-scrim';
+                        await new Promise(requestAnimationFrame);
+                        const start = performance.now();
+                        let last = start, firstFrame;
+                        const gaps = [];
+                        document.querySelector(trigger).click();
+                        await until(() => {
+                            const now = performance.now();
+                            gaps.push(Math.round(now - last));
+                            last = now;
+                            if (layer.classList.contains('open') !== open) return false;
+                            firstFrame ??= Math.round(now - start);
+                            return now - start >= firstFrame + 260;
+                        });
+                        if (layer.inert === open) throw Error('Unexpected drawer inert state');
+                        return {firstFrame, gaps};
+                    };
+                    const opening = await sample(true);
+                    const closing = await sample(false);
+                    const reopening = await sample(true);
+                    // Interrupt a closing slide and verify that stale focus work cannot steal input.
+                    document.querySelector('.drawer-scrim').click();
+                    await until(() => layer.inert);
                     document.querySelector('.navigation-rail [data-menu-trigger]').click();
-                    await until(() => document.querySelector('.drawer-layer.open'));
-                    const firstFrame = performance.now() - start;
+                    await until(() => !layer.inert && layer.contains(document.activeElement));
                     const initial = rows();
                     const list = document.querySelector('.drawer .recent-chats');
                     list.scrollTop = list.scrollHeight;
@@ -154,7 +178,7 @@ fn preview() -> Element {
                     field.value = 'History 100';
                     field.dispatchEvent(new Event('input', {bubbles:true}));
                     await until(() => rows() === 1 && list.textContent.includes('History 100'));
-                    return {firstFrame, initial, afterScroll, matches: rows()};
+                    return {opening, closing, reopening, initial, afterScroll, matches: rows()};
                 "#).await;
                 println!("DRAWER_QA {result:?}");
             }
