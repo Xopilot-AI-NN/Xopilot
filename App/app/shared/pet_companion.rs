@@ -148,7 +148,7 @@ impl Friend {
                         let task = if verb.to_lowercase() == "фокус" {"Пора сделать перерыв!"} else {task.trim()};
                         if let Ok(n @ 1..=1440) = minutes.parse::<u64>() && !task.is_empty() {
                             effect = Effect::Remind(n, task.into());
-                            format!("Напомню через {n} мин. Оставь Xopilot открытым.")
+                            String::new()
                         } else { "Пример — «напомни 15 размяться» или «фокус 25». От 1 до 1440 минут.".into() }
                     }
                     _ => "Попробуй «зови Саша», «люблю кофе», «что я люблю?», «танцуй» или «напомни 10 отдохнуть».".into(),
@@ -162,18 +162,18 @@ impl Friend {
 #[component]
 pub(super) fn Companion(
     active: bool,
+    shown: bool,
     id: Option<uuid::Uuid>,
     name: String,
 ) -> Element {
     let mut context = use_context::<PetContext>();
-    let mut text = use_signal(String::new);
     let mut timer =
-        use_signal(|| None::<(Instant, String)>);
+        use_signal(|| None::<(Instant, String, u64)>);
     let mut alarm = use_signal(String::new);
     let _clock = use_resource(move || {
         let current = timer.read().clone();
         async move {
-            if let Some((end, message)) = current {
+            if let Some((end, message, _)) = current {
                 tokio::time::sleep(
                     end.saturating_duration_since(
                         Instant::now(),
@@ -195,6 +195,54 @@ pub(super) fn Companion(
     if !active || !(context.open)() {
         return rsx! {};
     }
+    if !shown
+        && alarm.read().is_empty()
+        && timer.read().is_none()
+    {
+        return rsx! {};
+    }
+    rsx! {
+        aside { class: "pet-companion", "aria-label": "Питомец",
+            onkeydown: move |e| if e.key() == Key::Escape {
+                e.stop_propagation();
+                context.open.set(false);
+                alarm.set(String::new());
+            },
+            header {
+                strong { if shown { "{name}" } else { "Напоминание" } }
+                button { class:"plain-icon", "aria-label":"Закрыть питомца", onclick: move |_| {
+                    context.open.set(false);
+                    alarm.set(String::new());
+                },
+                    crate::app::shared::icons::build_icon {name:"close"}
+                }
+            }
+            if !alarm.read().is_empty() {
+                p { role:"alert", "{alarm}" }
+            }
+            if let Some((_, task, minutes)) = timer.read().as_ref() {
+                div { class:"pet-choices", small { "Таймер на {minutes} мин · {task} Оставь Xopilot открытым." }
+                    button { onclick:move |_| {
+                        timer.set(None);
+                        alarm.set("Таймер выключен.".into());
+                    }, "Отменить" }
+                }
+            }
+            if shown {
+                Conversation { key:"friend:{id:?}", id, timer, alarm }
+            }
+        }
+    }
+}
+
+#[component]
+fn Conversation(
+    id: Option<uuid::Uuid>,
+    mut timer: Signal<Option<(Instant, String, u64)>>,
+    mut alarm: Signal<String>,
+) -> Element {
+    let mut context = use_context::<PetContext>();
+    let mut text = use_signal(String::new);
     let mut submit = move |input: String| {
         if input.trim().is_empty() {
             return;
@@ -213,6 +261,7 @@ pub(super) fn Companion(
                 timer.set(Some((
                     now + Duration::from_secs(minutes * 60),
                     message,
+                    minutes,
                 )));
             }
             Effect::None => {}
@@ -223,56 +272,36 @@ pub(super) fn Companion(
     let default = Friend::default();
     let friend = friends.get(&id).unwrap_or(&default);
     rsx! {
-        aside { class: "pet-companion", "aria-label": "Питомец",
-            onkeydown: move |e| if e.key() == Key::Escape {
-                e.stop_propagation();
-                context.open.set(false);
-            },
-            header {
-                strong { "{name}" }
-                button { class:"plain-icon", "aria-label":"Закрыть питомца", onclick: move |_| context.open.set(false),
-                    crate::app::shared::icons::build_icon {name:"close"}
-                }
+        small { "{friend.mood()} · Привязанность {friend.affection}%" }
+        p { role:"status",
+            if friend.reply.is_empty() && timer.read().is_none() && alarm.read().is_empty() { "Привет! Можем поиграть или вместе поработать." }
+            else { "{friend.reply}" }
+        }
+        div { class:"pet-choices",
+            for label in ["Погладить", "Печенье", "Танец", "Спать", "Фокус 25"] {
+                button { onclick:move |_| submit(label.into()), "{label}" }
             }
-            small { "{friend.mood()} · Привязанность {friend.affection}%" }
-            if !alarm.read().is_empty() {
-                p { role:"alert", "{alarm}" }
-            }
-            p { role:"status",
-                if friend.reply.is_empty() { "Привет! Можем поиграть или вместе поработать." }
-                else { "{friend.reply}" }
-            }
+        }
+        details {
+            summary { "Камень, ножницы, бумага" }
             div { class:"pet-choices",
-                for label in ["Погладить", "Печенье", "Танец", "Спать", "Фокус 25"] {
+                for label in ["Камень", "Ножницы", "Бумага"] {
                     button { onclick:move |_| submit(label.into()), "{label}" }
                 }
             }
-            details {
-                summary { "Камень, ножницы, бумага" }
-                div { class:"pet-choices",
-                    for label in ["Камень", "Ножницы", "Бумага"] {
-                        button { onclick:move |_| submit(label.into()), "{label}" }
-                    }
-                }
-            }
-            if let Some((_, task)) = timer.read().as_ref() {
-                div { class:"pet-choices", small { "Таймер · {task}" }
-                    button { onclick:move |_| submit("отмена".into()), "Отменить" }
-                }
-            }
-            form { onsubmit: move |e| {
-                e.prevent_default();
-                submit(text());
-                text.set(String::new());
-            },
-                input { maxlength:"180", autocomplete:"off", "aria-label":"Сказать питомцу", placeholder:"Напомни 15 размяться",
-                    value:"{text}", oninput:move |e| text.set(e.value()) }
-                button { r#type:"submit", class:"plain-icon", "aria-label":"Сказать",
-                    crate::app::shared::icons::build_icon { name:"send" }
-                }
-            }
-            small { "Локальные команды · память до закрытия приложения" }
         }
+        form { onsubmit: move |e| {
+            e.prevent_default();
+            submit(text());
+            text.set(String::new());
+        },
+            input { maxlength:"180", autocomplete:"off", "aria-label":"Сказать питомцу", placeholder:"Напомни 15 размяться",
+                value:"{text}", oninput:move |e| text.set(e.value()) }
+            button { r#type:"submit", class:"plain-icon", "aria-label":"Сказать",
+                crate::app::shared::icons::build_icon { name:"send" }
+            }
+        }
+        small { "Локальные команды · память до закрытия приложения" }
     }
 }
 

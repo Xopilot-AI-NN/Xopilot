@@ -248,9 +248,7 @@ pub(super) fn build_pet(
     );
     rsx! {
         style { {include_str!("pet.css")} }
-        if shown {
-            companion::Companion { key:"friend:{options.active_pet:?}", active, id:options.active_pet, name }
-        }
+        companion::Companion { active, shown, id:options.active_pet, name }
         if active {
             if options.mode != Mode::Disabled && !*desktop_running.read() && let Some(atlas) = selected {
                 self::build_sprite { key: "{options.active_pet:?}", atlas, shown }
