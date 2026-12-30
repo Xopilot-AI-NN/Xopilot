@@ -361,6 +361,7 @@ pub fn build_window() -> Element {
             "data-theme": theme,
             "data-privacy-blur": if privacy_blur { "true" } else { "false" },
             "data-platform": if cfg!(target_os = "android") { "android" } else { "desktop" },
+            "data-os": std::env::consts::OS,
             "data-ready": ready.to_string(),
             "data-dev-test": cfg!(feature = "dev-test").to_string(),
             super::theme::background::BackgroundLayer {}
