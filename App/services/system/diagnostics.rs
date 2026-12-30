@@ -222,6 +222,7 @@ pub(crate) fn save_and_compose(
     }
 }
 
+#[cfg(not(target_os = "android"))]
 fn reveal_in_file_manager(path: &std::path::Path) {
     #[cfg(target_os = "windows")]
     {
