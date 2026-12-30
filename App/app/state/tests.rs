@@ -326,3 +326,46 @@ fn drawer_does_not_invalidate_chat_history() {
         },
     );
 }
+
+#[test]
+fn timer_target_tracks_model_permissions_and_session()
+-> anyhow::Result<()> {
+    use super::TimerTarget;
+    use crate::services::{
+        agent, api_chat, chat_store, db::Store,
+    };
+    let store =
+        Store::new(advanced_xopilot::db::Database::open(
+            ":memory:",
+            &"a".repeat(64),
+        )?);
+    let mut config = api_chat::ApiConfig {
+        url: "http://127.0.0.1:8080/v1".into(),
+        model: "test-a".into(),
+        ..Default::default()
+    };
+    api_chat::save_configuration(&store, &config)?;
+    let mut app = AppState {
+        store: Some(store.clone()),
+        ready: true,
+        ..Default::default()
+    };
+    app.apply(store.with(|db| chat_store::load(db, None))?);
+    let id = app.active.unwrap();
+    let target = TimerTarget::capture(&app, id)?;
+    assert!(TimerTarget::capture(&app, id)? == target);
+    config.model = "test-b".into();
+    api_chat::save_configuration(&store, &config)?;
+    assert!(TimerTarget::capture(&app, id)? != target);
+    let current = TimerTarget::capture(&app, id)?;
+    let mut settings = agent::settings(&store, id)?;
+    settings.approval_mode = agent::ApprovalMode::Safe;
+    agent::save_settings(&store, id, &settings)?;
+    assert!(TimerTarget::capture(&app, id)? != current);
+    let updated = TimerTarget::capture(&app, id)?;
+    app.session_revision += 1;
+    assert!(TimerTarget::capture(&app, id)? != updated);
+    app.chats.clear();
+    assert!(TimerTarget::capture(&app, id).is_err());
+    Ok(())
+}

@@ -196,6 +196,7 @@ fn AppStyles() -> Element {
 /// Компоновка отдельно от инициализации: её можно проверить на тестовой базе.
 #[component]
 pub fn build_window() -> Element {
+    use_context_provider(chat::timer::Timers::new);
     #[cfg(all(
         feature = "desktop",
         not(target_os = "android")
@@ -401,6 +402,7 @@ pub fn build_window() -> Element {
                     }
                     dialogs::build_overlay {
                     }
+                    chat::timer::Host {}
                     menu::menu::build_menu_overlay {
                     }
                 }

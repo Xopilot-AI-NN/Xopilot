@@ -16,4 +16,4 @@
 - Исходный файл `MaterialSymbolsRounded[FILL,GRAD,opsz,wght].ttf`, SHA-256 `7e74e36533ccee12c2b81e75bfcf3ccf123d3bb7e7e46d65d94445f23db0c97c`
 - Таблица `MaterialSymbolsRounded[FILL,GRAD,opsz,wght].codepoints`, SHA-256 `a7404d9e5a1b63f496cf05ace45d386075886b5a7f123fba9f29527cb6006fde`
 - Изменения через fontTools: оставлены кодовые точки из `App/app/shared/icons.rs`, удалены лигатуры, зафиксированы GRAD 0 и opsz 24. Для заливки сохранён диапазон 0–1, для веса 400–600 с базовым значением 500.
-- Локальный файл, SHA-256 `94a7029e007895ad2ddebeb653960ca5f284272f404be68b2430fa9ddd0fa552`
+- Локальный файл, SHA-256 `37e63682aa2df045d29496e683f2ab724282d367fc6291cf3569a5b61a9a00e8`

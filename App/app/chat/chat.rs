@@ -29,6 +29,8 @@ pub fn build_chat() -> Element {
     let mut bookmarks_only = use_signal(|| false);
     let mut popup = use_signal(|| false);
     let mut scrolled_up = use_signal(|| false);
+    let timers =
+        try_consume_context::<super::timer::Timers>();
     let mut deleting = use_signal(|| false);
     let history = use_memo(move || {
         let value = state.read();
@@ -293,6 +295,7 @@ pub fn build_chat() -> Element {
             composer::metrics::ChatMetrics {}
             div {
                 class: "chat-header-actions",
+                if timers.is_some() { super::timer::Badge {} }
                 if show_transfer {
                     button { class: "plain-icon chat-header-action", title: tr("Перенести в проект"), "aria-label": tr("Перенести в проект"), "aria-haspopup": "dialog",
                         onclick: move |_| state.write().chat_edit = active,
@@ -447,6 +450,17 @@ pub fn build_chat() -> Element {
                                 },
                                 icons::build_icon { name: icon }
                                 {tr(label)}
+                            }
+                        }
+                        if let Some(timers) = timers {
+                            button {
+                                class:"popup-item", role:"menuitem", disabled:active.is_none(),
+                                onclick:move |_| {
+                                    popup.set(false);
+                                    timers.open(active,state.peek().draft.text.clone());
+                                },
+                                icons::build_icon {name:"timer"}
+                                {tr("Таймер ИИ")}
                             }
                         }
                         {pet_menu}

@@ -18,7 +18,7 @@ pub const FONT: &str = concat!(
 pub const ICONS: &str = concat!(
     "/xopilot-static/",
     env!("CARGO_PKG_VERSION"),
-    "/MaterialSymbolsRounded.ttf"
+    "/MaterialSymbolsRounded-37e63682.ttf"
 );
 pub const ICON: &str = concat!(
     "/xopilot-static/",

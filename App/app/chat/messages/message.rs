@@ -301,6 +301,8 @@ pub fn build_message(
         rsx! {}
     };
 
+    let timers =
+        try_consume_context::<crate::app::chat::timer::Timers>();
     let copy_text = message.content.clone();
     let hide_inline_media = !*editing.read();
     let visible_attachments: Vec<_> = message
@@ -556,6 +558,17 @@ pub fn build_message(
                                     name: "format_quote",
                                 }
                                 {tr("Ответить")}
+                            }
+                            if let Some(timers) = timers {
+                                button {
+                                    class:"popup-item", disabled:message.content.trim().is_empty(),
+                                    onclick:move |_| {
+                                        actions.set(false);
+                                        timers.open(active,message.content.clone());
+                                    },
+                                    icons::build_icon {name:"timer"}
+                                    {tr("Запланировать запрос")}
+                                }
                             }
                             button {
                                 class: "popup-item",

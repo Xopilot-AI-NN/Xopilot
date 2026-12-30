@@ -95,6 +95,7 @@ pub fn glyph(name: &str) -> &'static str {
         "table_chart" => "\u{e265}",
         "terminal" => "\u{eb8e}",
         "text_snippet" => "\u{f1c6}",
+        "timer" => "\u{e425}",
         "tune" => "\u{e429}",
         "undo" => "\u{e166}",
         "upload" => "\u{f09b}",

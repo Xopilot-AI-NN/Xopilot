@@ -5,3 +5,4 @@ pub mod chats;
 pub mod composer;
 pub(super) mod edit_chat;
 pub mod messages;
+pub(crate) mod timer;

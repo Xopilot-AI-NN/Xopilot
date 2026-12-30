@@ -310,6 +310,7 @@ async fn send_pending_with_config(
             chat_id,
             request_id,
             pinned_config.clone(),
+            None,
         )
         .await;
         let should_continue = matches!(result, Ok(Some(_)));
@@ -398,6 +399,110 @@ impl ReplyUpdates {
     }
 }
 
+/// Bind the confirmed prompt to this chat, model, project and permission mode.
+/// Never serialize this snapshot: the selected configuration may contain credentials.
+#[derive(PartialEq)]
+pub(crate) struct TimerTarget {
+    session: u64,
+    chat: i64,
+    model: services::generation::Configuration,
+    workspace: services::workspaces::Workspace,
+    agent: bool,
+    approval: services::agent::ApprovalMode,
+}
+
+impl TimerTarget {
+    pub(crate) fn capture(
+        app: &AppState,
+        chat: i64,
+    ) -> Result<Self> {
+        let store = app
+            .store
+            .as_ref()
+            .context("Хранилище недоступно")?;
+        anyhow::ensure!(
+            app.ready
+                && !app.workspace_locked()
+                && !app.saving_agent_preferences
+                && app.chats.iter().any(|c| c.id == chat)
+                && services::pc_session::find(store, chat)
+                    .is_none(),
+            "Таймер недоступен для этого чата"
+        );
+        let settings =
+            services::agent::settings(store, chat)?;
+        Ok(Self {
+            session: app.session_revision,
+            chat,
+            model: services::generation::selected(store)?,
+            workspace:
+                services::workspaces::chat_workspace(
+                    store, chat,
+                )?,
+            agent: settings.enabled,
+            approval: settings.effective_approval_mode(),
+        })
+    }
+}
+
+/// Insert directly as Running. A restart cannot replay an expired timer as a queued command.
+pub(crate) async fn send_timed(
+    mut state: Signal<AppState>,
+    target: TimerTarget,
+    text: String,
+) -> Result<()> {
+    let chat = target.chat;
+    let db_store = store(state)?;
+    {
+        let app = state.peek();
+        anyhow::ensure!(
+            !app.is_chat_busy(chat)
+                && app.is_chat_queue_empty(chat)
+                && !app.live_active
+                && !app.uploading,
+            "Таймер отменён. Чат занят."
+        );
+        anyhow::ensure!(
+            !text.trim().is_empty()
+                && text.chars().count() <= 8000,
+            "Проверьте текст таймера"
+        );
+        anyhow::ensure!(
+            TimerTarget::capture(&app, chat)? == target,
+            "Таймер отменён. Модель, проект или режим изменились."
+        );
+    }
+    let message = db_store.with(|db| {
+        db.append_chat_message_with(
+            chat,
+            "user",
+            &text,
+            None,
+            &[],
+            None,
+            false,
+            |id| RequestStatus::Running.save(db, id),
+        )
+    })?;
+    let id = message.id;
+    {
+        let mut app = state.write();
+        app.append_visible_for(chat, message);
+        app.with_run_mut(chat, |run| *run.busy = true);
+    }
+    let result =
+        send_one(state, chat, id, None, Some(target)).await;
+    {
+        let mut app = state.write();
+        app.with_run_mut(chat, |run| *run.busy = false);
+        app.cleanup_run(chat);
+    }
+    if result?.is_some() {
+        send_pending_for(state, chat).await?;
+    }
+    Ok(())
+}
+
 async fn send_one(
     mut state: Signal<AppState>,
     id: i64,
@@ -405,11 +510,14 @@ async fn send_one(
     pinned_config: Option<
         services::generation::Configuration,
     >,
+    timer: Option<TimerTarget>,
 ) -> Result<Option<String>> {
     let store = store(state)?;
-    store.with(|db| {
-        RequestStatus::Running.save(db, request_id)
-    })?;
+    if timer.is_none() {
+        store.with(|db| {
+            RequestStatus::Running.save(db, request_id)
+        })?;
+    }
     let token = CancellationToken::new();
     let usage =
         services::generation::metrics::Accumulator::default(
@@ -420,7 +528,9 @@ async fn send_one(
     {
         let mut value = state.write();
         value.with_run_mut(id, |run| {
-            run.message_queue.pop_front();
+            if timer.is_none() {
+                run.message_queue.pop_front();
+            }
             run.requests
                 .statuses
                 .insert(request_id, RequestStatus::Running);
@@ -485,20 +595,27 @@ async fn send_one(
         let worker_store = store.clone();
         let pinned_for_worker = pinned_config.clone();
         let (config, workspace, agent_settings) = services::runtime::blocking(move || {
-            // Ошибка извлечения памяти не должна мешать ответу на сохранённое сообщение.
-            if let Err(error) = services::user_memory::capture(&worker_store, &request) {
-                tracing::warn!("Не удалось автоматически сохранить память: {error}");
-            }
             let config = match pinned_for_worker {
                 Some(pinned) => pinned,
                 None => services::generation::selected(&worker_store)?,
             };
             let mut agent_settings = services::agent::settings(&worker_store, id)?;
+            let workspace = services::workspaces::chat_workspace(&worker_store, id)?;
+            if let Some(target) = timer {
+                anyhow::ensure!(config == target.model && workspace == target.workspace
+                    && agent_settings.enabled == target.agent
+                    && agent_settings.effective_approval_mode() == target.approval
+                    && services::pc_session::find(&worker_store,id).is_none(),
+                    "Настройки таймера изменились. Запрос не отправлен.");
+            }
+            if let Err(error) = services::user_memory::capture(&worker_store, &request) {
+                tracing::warn!("Не удалось автоматически сохранить память: {error}");
+            }
             agent_settings.reasoning_effort =
                 services::api_chat::reasoning::load_for_configuration(&worker_store, &config);
             Ok((
                 config,
-                services::workspaces::chat_workspace(&worker_store, id)?,
+                workspace,
                 agent_settings,
             ))
         }).await?;
