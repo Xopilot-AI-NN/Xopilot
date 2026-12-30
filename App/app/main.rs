@@ -82,6 +82,10 @@ pub fn build_app_ui() -> Element {
     let state = use_context_provider(|| {
         Signal::new_in_scope(
             AppState {
+                sidebar: Some(Signal::new_in_scope(
+                    false,
+                    dioxus::core::ScopeId::ROOT,
+                )),
                 theme: "light".into(),
                 ..Default::default()
             },

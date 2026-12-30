@@ -99,11 +99,11 @@ fn use_profile_summary(
 /// Строит основную панель навигации.
 #[component]
 pub fn build_menu() -> Element {
-    let mut state = use_context::<Signal<AppState>>();
+    let state = use_context::<Signal<AppState>>();
     let profile = use_profile_summary(state);
     let (open, changing_chat) = use_memo(move || {
         let app = state.read();
-        (app.sidebar, app.changing_chat)
+        (app.sidebar_open(), app.changing_chat)
     })();
     rsx! {
         aside {
@@ -116,7 +116,7 @@ pub fn build_menu() -> Element {
                     icon: "menu",
                     label: tr("Открыть меню"),
                     size: 50,
-                    onclick: move |_| state.write().sidebar = true,
+                    onclick: move |_| state.peek().set_sidebar(true),
                 }
                 brand::build_brand_button {
                     icon: "add_comment",
@@ -174,7 +174,7 @@ pub fn build_menu() -> Element {
 /// Открывает доступное выдвижное меню на узком экране.
 #[component]
 pub fn build_menu_overlay() -> Element {
-    let mut state = use_context::<Signal<AppState>>();
+    let state = use_context::<Signal<AppState>>();
     use_future(move || async move {
         let mut shortcuts = document::eval(
             r#"
@@ -245,7 +245,8 @@ pub fn build_menu_overlay() -> Element {
         toggle_pin(state, pins, key)
     });
     let mut selected = use_signal(|| None::<i64>);
-    let open = use_memo(move || state.read().sidebar)();
+    let open =
+        use_memo(move || state.read().sidebar_open())();
     let changing_chat =
         use_memo(move || state.read().changing_chat)();
     let ready = use_memo(move || state.read().ready);
@@ -279,7 +280,7 @@ pub fn build_menu_overlay() -> Element {
                         .ok()
                         .and_then(|value| value.as_bool())
                         == Some(true)
-                        && state.peek().sidebar
+                        && state.peek().sidebar_open()
                     {
                         crate::app::shared::android_drawer::hide_keyboard(webview);
                     }
@@ -323,7 +324,7 @@ pub fn build_menu_overlay() -> Element {
                 class: "drawer-scrim",
                 "aria-label": tr("Закрыть меню"),
                 tabindex: -1,
-                onclick: move |_| state.write().sidebar = false,
+                onclick: move |_| state.peek().set_sidebar(false),
             }
             aside {
                 class: "drawer",
@@ -334,7 +335,7 @@ pub fn build_menu_overlay() -> Element {
                 onkeydown: move |event| {
                     if event.key() == Key::Escape {
                         event.stop_propagation();
-                        state.write().sidebar = false;
+                        state.peek().set_sidebar(false);
                     }
                 },
                 div { class:"drawer-tabs",
@@ -498,7 +499,7 @@ fn ChatActions(
                     onclick: move |_| {
                         selected.set(None);
                         if state.peek().active == Some(id) {
-                            state.write().sidebar = false;
+                            state.peek().set_sidebar(false);
                             return;
                         }
                         dioxus::core::spawn_forever(async move {
@@ -525,7 +526,7 @@ fn ChatActions(
                     onclick: move |_| {
                         selected.set(None);
                         let mut app = state.write();
-                        app.sidebar = false;
+                        app.set_sidebar(false);
                         app.chat_edit = Some(id);
                     },
                     icons::build_icon { name: "edit" }
@@ -548,7 +549,7 @@ fn DrawerHistory(
     pins: Signal<Pins>,
     mut selected: Signal<Option<i64>>,
 ) -> Element {
-    let mut state = use_context::<Signal<AppState>>();
+    let state = use_context::<Signal<AppState>>();
     let mut query = use_signal(String::new);
     let mut long_press_token = use_signal(|| 0u64);
     let mut long_press_opened = use_signal(|| None::<i64>);
@@ -641,7 +642,7 @@ fn DrawerHistory(
                                 return;
                             }
                             if state.peek().active == Some(chat.id) {
-                                state.write().sidebar = false;
+                                state.peek().set_sidebar(false);
                                 return;
                             }
                             let id = chat.id;

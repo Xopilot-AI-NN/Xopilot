@@ -293,3 +293,36 @@ mod agent_reply_tests {
         assert_eq!(actions[1].state, "completed");
     }
 }
+
+#[test]
+fn drawer_does_not_invalidate_chat_history() {
+    VirtualDom::new(|| rsx! {}).in_scope(
+        ScopeId::ROOT,
+        || {
+            let mut state = Signal::new(AppState {
+                sidebar: Some(Signal::new(false)),
+                ..Default::default()
+            });
+            let mut reads = 0;
+            let history = Memo::new(move || {
+                reads += 1;
+                (state.read().messages.len(), reads)
+            });
+            let drawer = Memo::new(move || {
+                state.read().sidebar_open()
+            });
+
+            assert_eq!(history(), (0, 1));
+            for visible in [true, false, true] {
+                state.peek().set_sidebar(visible);
+                assert_eq!(drawer(), visible);
+                assert_eq!(history(), (0, 1));
+            }
+            navigate(state, Screen::Settings);
+            assert!(!drawer());
+            assert_eq!(history(), (0, 2));
+            state.write().active = Some(1);
+            assert_eq!(history(), (0, 3));
+        },
+    );
+}

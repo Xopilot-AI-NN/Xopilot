@@ -90,8 +90,9 @@ fn preview() -> Element {
             "chats" => Screen::Chats,
             _ => Screen::Chat,
         };
-        state.sidebar =
-            scenario_for_state.ends_with("drawer");
+        state.sidebar = Some(Signal::new(
+            scenario_for_state.ends_with("drawer"),
+        ));
         if scenario_for_state == "dark" || work_log {
             state.theme = "dark".into();
         }

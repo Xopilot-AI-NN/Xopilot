@@ -37,7 +37,9 @@ pub struct AppState {
     pub writing_workspace: bool,
     pub screen: Screen,
     pub panel_docked: bool,
-    pub sidebar: bool,
+    // The drawer has its own subscribers. Toggling it must not invalidate
+    // the message history, workspace and composer. Headless states omit it.
+    pub sidebar: Option<Signal<bool>>,
     pub pc_panel_chat: Option<i64>,
     pub project_target: Option<String>,
     pub canvas_preview: Option<(i64, String)>,
@@ -271,6 +273,18 @@ impl TeamState {
 }
 
 impl AppState {
+    pub(crate) fn sidebar_open(&self) -> bool {
+        self.sidebar.is_some_and(|open| open())
+    }
+
+    pub(crate) fn set_sidebar(&self, visible: bool) {
+        if let Some(mut open) = self.sidebar
+            && *open.peek() != visible
+        {
+            open.set(visible);
+        }
+    }
+
     pub(crate) fn workspace_locked(&self) -> bool {
         self.changing_chat || self.writing_workspace
     }

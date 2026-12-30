@@ -168,7 +168,7 @@ fn settings_overlay_retains_chat_and_exposes_original_sections()
 fn open_drawer_fixture() -> Element {
     let _state = use_context_provider(|| {
         Signal::new(AppState {
-            sidebar: true,
+            sidebar: Some(Signal::new(true)),
             ..Default::default()
         })
     });

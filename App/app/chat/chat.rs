@@ -275,7 +275,7 @@ pub fn build_chat() -> Element {
                     icon: "menu",
                     label: tr("Открыть меню"),
                     size: 44,
-                    onclick: move |_| state.write().sidebar = true,
+                    onclick: move |_| state.peek().set_sidebar(true),
                 }
             }
             div {

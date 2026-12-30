@@ -12,7 +12,7 @@ fn snapshot(value: &AppState) -> Session {
     Session {
         screen: value.screen,
         settings_section: value.settings_section,
-        sidebar: value.sidebar,
+        sidebar: value.sidebar_open(),
         panel_docked: value.panel_docked,
         workspace_view: value.workspace_view,
         history: value.dialog_history.clone(),
@@ -113,7 +113,7 @@ fn can_open_drawer(value: &AppState) -> bool {
     value.ready
         && value.store.is_some()
         && value.screen == Screen::Chat
-        && !value.sidebar
+        && !value.sidebar_open()
         && value.pending_screen.is_none()
         && value.pending_section.is_none()
 }
@@ -172,15 +172,15 @@ pub fn build_session_lifecycle() -> Element {
             if event.kind == "open_drawer" {
                 #[cfg(target_os = "android")]
                 if can_open_drawer(&state.peek()) {
-                    state.write().sidebar = true;
+                    state.peek().set_sidebar(true);
                 }
                 // У жеста нет снимка прокрутки. Оставляем текущую позицию чата.
                 continue;
             }
             if event.kind == "close_drawer" {
                 #[cfg(target_os = "android")]
-                if state.peek().sidebar {
-                    state.write().sidebar = false;
+                if state.peek().sidebar_open() {
+                    state.peek().set_sidebar(false);
                 }
                 continue;
             }
@@ -196,8 +196,8 @@ pub fn build_session_lifecycle() -> Element {
                     value.pending_screen.is_some()
                         || value.pending_section.is_some();
                 let root = value.screen == Screen::Chat
-                    && !value.sidebar;
-                let drawer = value.sidebar;
+                    && !value.sidebar_open();
+                let drawer = value.sidebar_open();
                 let section = value.screen
                     == Screen::Settings
                     && value.settings_section.is_some();
@@ -206,7 +206,7 @@ pub fn build_session_lifecycle() -> Element {
                     state.write().pending_screen = None;
                     state.write().pending_section = None;
                 } else if drawer {
-                    state.write().sidebar = false;
+                    state.peek().set_sidebar(false);
                 } else if section {
                     state::select_settings_section(
                         state, None,

@@ -121,7 +121,7 @@ async fn create_chat(
         {
             value.screen = Screen::Chat;
             value.dialog_history.clear();
-            value.sidebar = false;
+            value.set_sidebar(false);
             return Ok(());
         }
     }
@@ -203,7 +203,7 @@ async fn open_changed_chat(
     ensure_chat_editor_clean(&value)?;
     value.screen = Screen::Chat;
     value.dialog_history.clear();
-    value.sidebar = false;
+    value.set_sidebar(false);
     Ok(())
 }
 
