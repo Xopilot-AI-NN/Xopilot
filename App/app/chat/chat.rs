@@ -20,6 +20,55 @@ fn focus_chat_control(id: &'static str) {
     ));
 }
 
+#[component]
+fn Welcome() -> Element {
+    let state = use_context::<Signal<AppState>>();
+    let timers =
+        try_consume_context::<super::timer::Timers>();
+    let (active, configured) = use_memo(move || {
+        let app = state.read();
+        (app.active, !app.model.is_empty())
+    })();
+    rsx! {
+        div { class: "empty chat-welcome",
+            icons::build_icon { name: "auto_awesome" }
+            h1 { {tr("С чего начнём?")} }
+            if configured {
+                p { {tr("Напишите вопрос, прикрепите файл или начните голосовой разговор.")} }
+                div { class: "welcome-actions",
+                    button { class: "button", onclick: move |_| state::navigate(state, Screen::Templates),
+                        icons::build_icon { name: "text_snippet" }
+                        {tr("Шаблоны")}
+                    }
+                    button { class: "button", onclick: move |_| state::navigate(state, Screen::Canvas),
+                        icons::build_icon { name: "draw" }
+                        "Canvas"
+                    }
+                    if let (Some(timers), Some(chat)) = (timers, active) {
+                        button { class: "button",
+                            onclick: move |_| timers.open(Some(chat), state.peek().draft.text.clone()),
+                            icons::build_icon { name: "timer" }
+                            {tr("Таймер ИИ")}
+                        }
+                    }
+                }
+            } else {
+                p { {tr("Выберите модель из каталога или подключите своего провайдера.")} }
+                div { class: "welcome-actions",
+                    button { class: "button primary", onclick: move |_| state::navigate(state, Screen::Model),
+                        icons::build_icon { name: "storage" }
+                        {tr("Выбрать модель")}
+                    }
+                    button { class: "button", onclick: move |_| state::navigate(state, Screen::Api),
+                        crate::settings::models::main::CloudIcon {}
+                        {tr("Подключить API")}
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Собирает заголовок, сообщения, карточки действий и строку ввода.
 #[component]
 pub fn build_chat() -> Element {
@@ -580,18 +629,7 @@ pub fn build_chat() -> Element {
                     }
                 }
             } else if messages.is_empty() && !busy && transcript.is_none() {
-                div {
-                    class: "empty",
-                    icons::build_icon {
-                        name: "auto_awesome",
-                    }
-                    h1 {
-                        {tr("С чего начнём?")}
-                    }
-                    p {
-                        {tr("Напишите вопрос, прикрепите файл или начните голосовой разговор.")}
-                    }
-                }
+                Welcome {}
             } else {
                 section {
                     class: "messages",

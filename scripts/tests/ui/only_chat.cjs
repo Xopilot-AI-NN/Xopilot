@@ -19,7 +19,7 @@ module.exports = async function run(ctx) {
         await connectApi(`http://127.0.0.1:${server.address().port}/v1`);
         await selectCatalogModel('interface-test');
         await input('#chat-prompt', 'Черновик');
-        await menu(); await click('Таймер ИИ');
+        await click('Таймер ИИ');
         await check('Таймер копирует черновик', "return document.querySelector('#timer-prompt').value==='Черновик'");
         await input('#timer-unit', '1'); await input('#timer-amount', '0');
         await check('Нулевой интервал запрещён', "return document.querySelector('.prompt-timer .primary').disabled");

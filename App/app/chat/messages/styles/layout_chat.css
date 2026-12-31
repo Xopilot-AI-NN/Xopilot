@@ -278,6 +278,67 @@
     margin: 0;
 }
 
+.chat-welcome {
+    min-width: 0;
+    min-height: 0;
+    overflow: auto;
+    padding: 16px;
+    justify-content: flex-start;
+}
+
+/* Auto margins collapse when a keyboard or split view leaves little room. */
+.chat-welcome > .material-icons {
+    margin-top: auto;
+    padding: 14px;
+    font-size: 34px;
+    border-radius: 42% 58% 46% 54% / 52% 40% 60% 48%;
+    color: var(--ai-ink);
+    background: var(--ai-from);
+}
+
+.chat-welcome h1 {
+    font-size: clamp(22px, 3vw, 28px);
+    line-height: 1.25;
+    font-weight: 600;
+}
+
+.chat-welcome p {
+    max-width: 42ch;
+    text-wrap: balance;
+    font-size: 14px;
+    line-height: 1.5;
+}
+
+.welcome-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+    margin: 10px 0 auto;
+}
+
+.welcome-actions .button {
+    min-height: 42px;
+    border-radius: 22px;
+    padding: 8px 14px;
+    gap: 6px;
+    font-size: 13px;
+    font-weight: 500;
+}
+
+.welcome-actions :is(.material-icons, svg) {
+    width: 18px;
+    height: 18px;
+    font-size: 18px;
+}
+
+.main:has(.live-panel) .welcome-actions { display: none; }
+.main:has(.live-panel) .chat-welcome p { margin-bottom: auto; }
+
+@media (max-width: 450px) {
+    .welcome-actions .button { padding-inline: 10px; }
+}
+
 .messages {
     display: flex;
     flex: 1;

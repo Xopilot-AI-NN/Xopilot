@@ -486,6 +486,13 @@ pub fn english(label: &str) -> &str {
         "С чего начнём?" => {
             "Where shall we start?"
         }
+        "Выберите модель из каталога или подключите своего провайдера." => {
+            "Choose a model from the catalog or connect your provider."
+        }
+        "Выбрать модель" => "Choose model",
+        "Активная модель" => "Active model",
+        "Шаблоны" => "Templates",
+        "Таймер ИИ" => "AI timer",
         "Напишите вопрос, прикрепите файл или начните голосовой разговор." => {
             "Ask a question, attach a file or start a voice conversation."
         }
