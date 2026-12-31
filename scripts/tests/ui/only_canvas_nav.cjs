@@ -112,17 +112,47 @@ module.exports = async function run(ctx) {
         await close();
         await click('Открыть меню');
         await until("return document.activeElement.classList.contains('drawer');", 'Меню не получило фокус');
-        await evaluate("setTimeout(()=>document.querySelector('.recent-chat').click(),0);return true;");
+        await check('Чат и его действия доступны отдельными кнопками', `
+            const row=document.querySelector('.recent-chat-row');
+            const open=row.querySelector('button.recent-chat'), more=row.querySelector('button.recent-chat-more');
+            const bounds=more.getBoundingClientRect();
+            return !open.contains(more) && !open.hasAttribute('aria-haspopup') &&
+                more.tabIndex===0 && more.getAttribute('aria-label').includes(open.querySelector('strong').innerText) &&
+                bounds.width>=38 && bounds.height>=38 && bounds.left>=open.getBoundingClientRect().right-1 &&
+                row.scrollWidth<=row.clientWidth;
+        `);
+        screenshot('drawer-chats');
+        const actionsOpen = "return !!document.querySelector('#drawer-chat-actions') && document.querySelector('.recent-chat-more').getAttribute('aria-expanded')==='true';";
+        await click('Действия чата');
+        await until(actionsOpen, 'Многоточие не открыло меню чата');
         await click('Удалить чат');
         await click('Отмена');
+        await check('Отмена удаления оставляет чат в открытом меню', "return !!document.querySelector('.drawer-layer.open .recent-chat') && !document.querySelector('#drawer-chat-actions');");
+        await evaluate(`const row=document.querySelector('.recent-chat'); row.focus();
+            setTimeout(()=>row.dispatchEvent(new KeyboardEvent('keydown',{key:'F10',code:'F10',shiftKey:true,bubbles:true,cancelable:true})),0);return true;`);
+        await until(actionsOpen, 'Shift+F10 не открыл меню чата');
+        await until("return !!document.activeElement.closest('#drawer-chat-actions');", 'Меню действий не получило фокус');
+        await evaluate("setTimeout(()=>document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true})),0);return true;");
+        await until("return !document.querySelector('#drawer-chat-actions') && document.activeElement.matches('.recent-chat-more');", 'Escape не вернул фокус кнопке действий');
         await evaluate("setTimeout(()=>document.querySelector('.recent-chat').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2})),0);return true;");
+        await until(actionsOpen, 'Правый клик не открыл меню чата');
         await click('Редактировать чат');
         await click('Отмена');
         await click('Открыть меню');
         await until("return document.activeElement.classList.contains('drawer');", 'Меню не открылось повторно');
-        await evaluate("setTimeout(()=>document.querySelector('.recent-chat').click(),0);return true;");
+        await evaluate(`const row=document.querySelector('.recent-chat');
+            setTimeout(()=>row.dispatchEvent(new PointerEvent('pointerdown',{pointerType:'touch',bubbles:true})),0);return true;`);
+        await until(actionsOpen, 'Долгое нажатие не открыло меню чата');
+        await evaluate(`const row=document.querySelector('.recent-chat');
+            row.dispatchEvent(new PointerEvent('pointerup',{pointerType:'touch',bubbles:true}));row.click();return true;`);
+        await check('После долгого нажатия меню не закрывается случайным кликом', actionsOpen);
         await click('Открыть');
         await check('Выбор чата закрывает оба меню', "return !document.querySelector('.drawer-layer.open, .floating-menu, .chat-edit-dialog');");
+        await click('Открыть меню');
+        await until("return document.activeElement.classList.contains('drawer');", 'Меню не открылось для перехода в чат');
+        await evaluate("setTimeout(()=>document.querySelector('.recent-chat').click(),0);return true;");
+        await until("return !document.querySelector('.drawer-layer.open, .floating-menu');", 'Клик по названию не открыл чат напрямую');
+        console.log(`${results.length} проверок навигации. Артефакты: ${root}`);
         return true;
     }
     if (process.env.XOPILOT_REQUEST_UI_ONLY) {

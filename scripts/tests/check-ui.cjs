@@ -128,6 +128,7 @@ async function checkChatControls() {
     await menu(); await click('Удалить чат');
     await check('Удаление чата требует отдельного подтверждения', "return document.querySelector('[role=alertdialog]')?.getAttribute('aria-label')==='Удалить чат?';");
     await click('Отмена');
+    await until("return !document.querySelector('[role=alertdialog]') && document.activeElement?.id==='chat-tools-toggle';", 'Фокус не вернулся после отмены удаления', 1200);
     await check('После отмены удаления фокус возвращается к действиям чата', "return document.activeElement?.id==='chat-tools-toggle' && !!document.querySelector('.message');");
 }
 let width = 1000;

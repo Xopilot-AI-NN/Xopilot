@@ -474,7 +474,7 @@ fn ChatActions(
         popover::build_popover {
             key: "{confirm}",
             id: "drawer-chat-actions",
-            anchor: "drawer-chat-{id}",
+            anchor: "drawer-chat-more-{id}",
             role: "dialog",
             label: tr("Действия чата"),
             onclose: move |_| selected.set(None),
@@ -624,65 +624,72 @@ fn DrawerHistory(
                     }
                 },
                 for (chat, active, busy, unread) in rows.iter().take(visible).cloned() {
-                    button {
+                    div {
                         key: "{chat.id}",
-                        class: if active { "recent-chat active" } else { "recent-chat" },
-                        disabled: changing_chat,
-                        id: "drawer-chat-{chat.id}",
-                        "aria-haspopup": "dialog",
-                        "aria-expanded": selected() == Some(chat.id),
-                        "data-status": busy.then_some("busy").or_else(|| unread.then_some("unread")),
-                        onpointerdown: move |event| {
-                            if changing_chat || event.pointer_type() != "touch" {
-                                return;
-                            }
-                            let next = long_press_token.peek().wrapping_add(1);
-                            long_press_token.set(next);
-                            let id = chat.id;
-                            spawn(async move {
-                                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-                                if *long_press_token.peek() == next {
-                                    long_press_opened.set(Some(id));
-                                    selected.set(Some(id));
-                                }
-                            });
-                        },
-                        onpointerup: move |_| {
-                            let next = long_press_token.peek().wrapping_add(1);
-                            long_press_token.set(next);
-                        },
-                        onpointercancel: move |_| {
-                            let next = long_press_token.peek().wrapping_add(1);
-                            long_press_token.set(next);
-                        },
-                        onpointerleave: move |_| {
-                            let next = long_press_token.peek().wrapping_add(1);
-                            long_press_token.set(next);
-                        },
-                        onclick: move |_| {
-                            if *long_press_opened.peek() == Some(chat.id) {
-                                long_press_opened.set(None);
-                                return;
-                            }
-                            if state.peek().active == Some(chat.id) {
-                                state.peek().set_sidebar(false);
-                                return;
-                            }
-                            let id = chat.id;
-                            dioxus::core::spawn_forever(async move {
-                                state::report(state, state::switch_chat(state, id).await);
-                            });
-                        },
+                        class: "recent-chat-row",
+                        "data-highlighted": active || selected() == Some(chat.id),
                         oncontextmenu: move |event| {
                             event.prevent_default();
                             if !changing_chat { selected.set(Some(chat.id)); }
                         },
-                        icons::build_icon { name: "chat_bubble_outline" }
-                        span { class: "recent-chat-copy",
-                            strong { if pins.read().contains(&format!("chat:{}",chat.id)) { "★ " } {crate::app::i18n::chat_title(&chat.title)} }
-                            small { {crate::app::i18n::chat_subtitle(chat.workspace_name.as_deref(), chat.count)} }
-                        }
-                        span { class: "recent-chat-tail",
+                        onkeydown: move |event| {
+                            long_press_opened.set(None);
+                            if !changing_chat && (event.key() == Key::ContextMenu ||
+                                (event.key() == Key::F10 && event.modifiers().shift())) {
+                                event.prevent_default();
+                                event.stop_propagation();
+                                selected.set(Some(chat.id));
+                            }
+                        },
+                        button {
+                            class: if active { "recent-chat active" } else { "recent-chat" },
+                            disabled: changing_chat,
+                            id: "drawer-chat-{chat.id}",
+                            "aria-current": active,
+                            "aria-keyshortcuts": "Shift+F10",
+                            "data-status": busy.then_some("busy").or_else(|| unread.then_some("unread")),
+                            onpointerdown: move |event| {
+                                long_press_opened.set(None);
+                                if changing_chat || event.pointer_type() != "touch" {
+                                    return;
+                                }
+                                let next = long_press_token.peek().wrapping_add(1);
+                                long_press_token.set(next);
+                                let id = chat.id;
+                                spawn(async move {
+                                    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                                    if *long_press_token.peek() == next {
+                                        long_press_opened.set(Some(id));
+                                        selected.set(Some(id));
+                                    }
+                                });
+                            },
+                            onpointerup: move |_| {
+                                let next = long_press_token.peek().wrapping_add(1);
+                                long_press_token.set(next);
+                            },
+                            onpointercancel: move |_| {
+                                let next = long_press_token.peek().wrapping_add(1);
+                                long_press_token.set(next);
+                            },
+                            onpointerleave: move |_| {
+                                let next = long_press_token.peek().wrapping_add(1);
+                                long_press_token.set(next);
+                            },
+                            onclick: move |_| {
+                                if *long_press_opened.peek() == Some(chat.id) {
+                                    long_press_opened.set(None);
+                                    return;
+                                }
+                                if state.peek().active == Some(chat.id) {
+                                    state.peek().set_sidebar(false);
+                                    return;
+                                }
+                                let id = chat.id;
+                                dioxus::core::spawn_forever(async move {
+                                    state::report(state, state::switch_chat(state, id).await);
+                                });
+                            },
                             if busy {
                                 span {
                                     class: "recent-chat-spinner",
@@ -695,16 +702,26 @@ fn DrawerHistory(
                                     title: tr("Новый ответ"),
                                     "aria-hidden": "true",
                                 }
+                            } else {
+                                icons::build_icon { name: "chat_bubble_outline" }
                             }
-                            span {
-                                class: "recent-chat-more",
-                                title: tr("Действия чата"),
-                                onclick: move |event| {
-                                    event.stop_propagation();
-                                    if !changing_chat { selected.set(Some(chat.id)); }
-                                },
-                                icons::build_icon { name: "more_horiz" }
+                            span { class: "recent-chat-copy",
+                                strong { if pins.read().contains(&format!("chat:{}",chat.id)) { "★ " } {crate::app::i18n::chat_title(&chat.title)} }
+                                small { {crate::app::i18n::chat_subtitle(chat.workspace_name.as_deref(), chat.count)} }
                             }
+                        }
+                        button {
+                            class: "recent-chat-more",
+                            id: "drawer-chat-more-{chat.id}",
+                            r#type: "button",
+                            disabled: changing_chat,
+                            title: tr("Действия чата"),
+                            "aria-label": format!("{} · {}", tr("Действия чата"), crate::app::i18n::chat_title(&chat.title)),
+                            "aria-haspopup": "dialog",
+                            "aria-expanded": selected() == Some(chat.id),
+                            "aria-controls": (selected() == Some(chat.id)).then_some("drawer-chat-actions"),
+                            onclick: move |_| selected.set(Some(chat.id)),
+                            icons::build_icon { name: "more_horiz" }
                         }
                     }
                 }
