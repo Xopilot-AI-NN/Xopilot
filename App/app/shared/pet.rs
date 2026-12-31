@@ -17,6 +17,16 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use dioxus::prelude::*;
 use std::rc::Rc;
 
+#[path = "pet_companion.rs"]
+mod companion;
+
+#[derive(Clone, Copy)]
+enum Trick {
+    Sleep,
+    Wake,
+    Dance,
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct PetContext {
     pub catalog: Signal<Option<Load>>,
@@ -24,7 +34,14 @@ pub(crate) struct PetContext {
     pub working: Signal<bool>,
     pub desktop_running: Signal<bool>,
     pub desktop_error: Signal<Option<String>>,
-    action: Signal<Option<(u64, bool)>>,
+    action: Signal<Option<(u64, Trick)>>,
+    open: Signal<bool>,
+    friends: Signal<
+        std::collections::HashMap<
+            Option<uuid::Uuid>,
+            companion::Friend,
+        >,
+    >,
 }
 
 impl PetContext {
@@ -36,19 +53,27 @@ impl PetContext {
             desktop_running: Signal::new(false),
             desktop_error: Signal::new(None),
             action: Signal::new(None),
+            open: Signal::new(false),
+            friends: Signal::new(Default::default()),
         }
     }
 
-    fn rest(mut self, sleep: bool) {
+    fn perform(mut self, trick: Trick) {
         let nonce = self
             .action
             .peek()
             .map_or(0, |(n, _)| n.wrapping_add(1));
-        self.action.set(Some((nonce, sleep)));
-        document::eval(if sleep {
-            "document.getElementById('xopilot-pet-layer')?.dispatchEvent(new Event('pet-sleep'));"
-        } else {
-            "document.getElementById('xopilot-pet-layer')?.dispatchEvent(new Event('pet-wake'));"
+        self.action.set(Some((nonce, trick)));
+        document::eval(match trick {
+            Trick::Sleep => {
+                "document.getElementById('xopilot-pet-layer')?.dispatchEvent(new Event('pet-sleep'));"
+            }
+            Trick::Dance => {
+                "document.getElementById('xopilot-pet-layer')?.dispatchEvent(new Event('pet-dance'));"
+            }
+            Trick::Wake => {
+                "document.getElementById('xopilot-pet-layer')?.dispatchEvent(new Event('pet-wake'));"
+            }
         });
     }
 
@@ -199,6 +224,18 @@ pub(super) fn build_pet(
             .map(|(_, image)| image.clone()),
     };
     let shown = options.mode == Mode::Visible;
+    let name = context
+        .catalog
+        .peek()
+        .as_ref()
+        .and_then(|catalog| {
+            catalog
+                .pets
+                .iter()
+                .find(|p| Some(p.id) == options.active_pet)
+        })
+        .map(|p| p.name.clone())
+        .unwrap_or_else(|| "Питомец".into());
     let desktop_image = (ready && shown && options.desktop)
         .then(|| selected.clone())
         .flatten();
@@ -211,6 +248,7 @@ pub(super) fn build_pet(
     );
     rsx! {
         style { {include_str!("pet.css")} }
+        companion::Companion { active, shown, id:options.active_pet, name }
         if active {
             if options.mode != Mode::Disabled && !*desktop_running.read() && let Some(atlas) = selected {
                 self::build_sprite { key: "{options.active_pet:?}", atlas, shown }
@@ -222,10 +260,11 @@ pub(super) fn build_pet(
 #[component]
 pub(crate) fn build_pet_menu(
     on_settings: EventHandler<()>,
+    on_interact: EventHandler<()>,
 ) -> Element {
     use crate::app::shared::icons;
 
-    let context = use_context::<PetContext>();
+    let mut context = use_context::<PetContext>();
     let catalog = context.catalog.read();
     let mode =
         catalog.as_ref().map(|value| value.settings.mode);
@@ -255,8 +294,9 @@ pub(crate) fn build_pet_menu(
                     }
                 }
                 if mode == Some(Mode::Visible) {
-                    button { class: "popup-item", role: "menuitem", disabled: locked, onclick: move |_| context.rest(false), {tr("Разбудить")} }
-                    button { class: "popup-item", role: "menuitem", disabled: locked, onclick: move |_| context.rest(true), {tr("Уложить спать")} }
+                    button { class:"popup-item", role:"menuitem", onclick: move |_| {on_interact.call(());context.open.set(true);}, "Общаться и играть" }
+                    button { class: "popup-item", role: "menuitem", disabled: locked, onclick: move |_| context.perform(Trick::Wake), {tr("Разбудить")} }
+                    button { class: "popup-item", role: "menuitem", disabled: locked, onclick: move |_| context.perform(Trick::Sleep), {tr("Уложить спать")} }
                 }
                 button { class: "popup-item", role: "menuitem", onclick: move |_| on_settings.call(()), {tr("Настроить питомцев")} }
             }
@@ -270,19 +310,43 @@ fn use_native_pet(
     monitor: u32,
     mut running: Signal<bool>,
     mut error: Signal<Option<String>>,
-    action: Signal<Option<(u64, bool)>>,
+    action: Signal<Option<(u64, Trick)>>,
 ) {
     let handle = use_hook(|| {
         Rc::new(std::cell::RefCell::new(
             None::<desktop::DesktopPet>,
         ))
     });
+    let mut context = use_context::<PetContext>();
+    let on_event = use_callback(move |event| match event {
+        desktop::PetEvent::Interact => {
+            context.open.set(true)
+        }
+        desktop::PetEvent::Click => {
+            let id = context
+                .catalog
+                .peek()
+                .as_ref()
+                .and_then(|c| c.settings.active_pet);
+            context
+                .friends
+                .write()
+                .entry(id)
+                .or_default()
+                .pat();
+        }
+        desktop::PetEvent::DragEnded { .. } => {}
+    });
     let controller = handle.clone();
     use_effect(move || {
-        if let Some((_, sleep)) = *action.read()
+        if let Some((_, trick)) = *action.read()
             && let Some(pet) = controller.borrow().as_ref()
         {
-            pet.set_sleeping(sleep);
+            match trick {
+                Trick::Dance => pet.dance(),
+                Trick::Sleep => pet.set_sleeping(true),
+                Trick::Wake => pet.set_sleeping(false),
+            }
         }
     });
     let watched = handle.clone();
@@ -316,7 +380,9 @@ fn use_native_pet(
             handle.borrow_mut().take();
             let result = image
                 .as_deref()
-                .map(|atlas| start_desktop(atlas, monitor))
+                .map(|atlas| {
+                    start_desktop(atlas, monitor, on_event)
+                })
                 .transpose();
             match result {
                 Ok(pet) => {
@@ -339,7 +405,7 @@ fn use_native_pet(
     _: u32,
     _: Signal<bool>,
     _: Signal<Option<String>>,
-    _: Signal<Option<(u64, bool)>>,
+    _: Signal<Option<(u64, Trick)>>,
 ) {
 }
 
@@ -347,6 +413,7 @@ fn use_native_pet(
 fn start_desktop(
     atlas: &Atlas,
     monitor: u32,
+    on_event: Callback<desktop::PetEvent>,
 ) -> anyhow::Result<desktop::DesktopPet> {
     use anyhow::Context;
     use gtk::{gdk, gdk_pixbuf, prelude::*};
@@ -416,7 +483,7 @@ fn start_desktop(
         &monitor,
         placement,
         animation,
-        |_| {},
+        move |event| on_event.call(event),
     )
     .map_err(|why| {
         anyhow::anyhow!("{}", desktop_reason(why))
@@ -487,6 +554,7 @@ pub(crate) fn desktop_monitors()
 
 #[component]
 fn build_sprite(atlas: Rc<Atlas>, shown: bool) -> Element {
+    let mut context = use_context::<PetContext>();
     let Layout {
         width,
         height,
@@ -517,6 +585,14 @@ fn build_sprite(atlas: Rc<Atlas>, shown: bool) -> Element {
         div { id: "xopilot-pet-layer", class: "xopilot-pet-layer", hidden: !shown, "data-atlas": metadata.to_string(),
             onmounted: move |_| { document::eval(concat!(include_str!("pet_motion.js"), "\nmountPet(document.getElementById('xopilot-pet-layer'));")); },
             button { class: "xopilot-pet-sprite", r#type: "button", "aria-label": "Погладить питомца", style: "width:{w}px;height:{h}px",
+                title: "Двойной щелчок или правая кнопка — общаться и играть",
+                onclick: move |_| {
+                    let id = context.catalog.peek().as_ref().and_then(|c| c.settings.active_pet);
+                    context.friends.write().entry(id).or_default().pat();
+                },
+                oncontextmenu: move |event| {event.prevent_default();context.open.set(true);},
+                ondoubleclick: move |_| context.open.set(true),
+                onkeydown: move |e| if e.key()==Key::Enter {context.open.set(true);},
                 span { style: "background-image:url('{url}');background-size:{atlas_width}px {atlas_height}px" }
             }
         }

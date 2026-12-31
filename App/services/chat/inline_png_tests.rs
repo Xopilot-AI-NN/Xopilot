@@ -126,6 +126,72 @@ async fn inline_png_image_only_json_response_survives_reopen_without_being_resen
 }
 
 #[tokio::test]
+async fn inline_png_only_accompanies_final_chat_replies()
+-> Result<()> {
+    use crate::services::{agent, agent_modes, generation};
+    let root = tempfile::tempdir()?;
+    let store = Store::new(Database::open(
+        root.path().join("chat.db"),
+        "test-key",
+    )?);
+    for (content, enabled, expected) in [
+        (Value::Null, false, Some("")),
+        (
+            json!(r#"{"final":"Готово"}"#),
+            false,
+            Some("Готово"),
+        ),
+        (
+            json!(
+                r#"{"tool":"list_canvases","arguments":{}}"#
+            ),
+            false,
+            None,
+        ),
+        (json!("Готово"), true, None),
+    ] {
+        let body = json!({"choices":[{"message":{"content":content, "images":[png_part()]}}]});
+        let (config, server) =
+            mock("application/json", body.to_string())
+                .await?;
+        let chat =
+            store.with(|db| Ok(db.create_chat("PNG")?))?;
+        let (events, mut received) =
+            tokio::sync::mpsc::unbounded_channel();
+        let result = agent_modes::run_reply(
+            generation::Configuration::Api(config),
+            vec![json!({"role":"user","content":"Покажи PNG"})],
+            CancellationToken::new(),
+            tokio::sync::mpsc::unbounded_channel().0,
+            agent::ContextData {
+                store: store.clone(),
+                chat,
+                workspace: Default::default(),
+                settings: agent::Settings { enabled, ..Default::default() },
+                control: Default::default(),
+                events,
+            },
+            true,
+        ).await;
+        server.await?;
+        if let Some(text) = expected {
+            let reply = result?;
+            assert_eq!(reply.text, text);
+            assert!(reply.image.is_some());
+        } else {
+            assert!(result.is_err());
+        }
+        while let Ok(event) = received.try_recv() {
+            assert!(!matches!(
+                event,
+                agent::Event::ToolStarted { .. }
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn inline_png_sse_keeps_text_and_is_rejected_by_text_only_caller()
 -> Result<()> {
     let text =

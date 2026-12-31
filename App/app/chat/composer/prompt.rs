@@ -55,15 +55,20 @@ fn DraftAttachment(
 ) -> Element {
     let mut state = use_context::<Signal<AppState>>();
     let is_image = attachments::is_image_name(&name);
+    let is_video = attachments::is_video_name(&name);
+    let has_thumb = is_image || is_video;
     let thumb_path = path.clone();
+    let thumb_name = name.clone();
     let thumbnail = use_resource(move || {
         let thumb_path = thumb_path.clone();
+        let thumb_name = thumb_name.clone();
         async move {
-            if !is_image {
+            if !has_thumb {
                 return None;
             }
             runtime::blocking(move || {
-                attachments::thumbnail_data_url(
+                attachments::preview_thumbnail_data_url(
+                    &thumb_name,
                     &PathBuf::from(thumb_path),
                 )
             })
@@ -80,11 +85,21 @@ fn DraftAttachment(
         }
     };
 
-    if is_image {
+    if has_thumb {
         let thumb_url = thumbnail.read().clone().flatten();
+        let card_class = if is_video {
+            "attachment-card is-image is-video"
+        } else {
+            "attachment-card is-image"
+        };
+        let fallback_icon = if is_video {
+            "play_arrow"
+        } else {
+            "photo_camera"
+        };
         rsx! {
             div {
-                class: "attachment-card is-image",
+                class: card_class,
                 title: "{name}",
                 if let Some(url) = thumb_url {
                     img {
@@ -95,7 +110,17 @@ fn DraftAttachment(
                 } else {
                     span {
                         class: "attachment-thumb-fallback",
-                        icons::build_icon { name: "photo_camera" }
+                        icons::build_icon { name: fallback_icon }
+                    }
+                }
+                if is_video {
+                    span {
+                        class: "attachment-play-badge",
+                        icons::build_icon { name: "play_arrow" }
+                    }
+                    span {
+                        class: "attachment-ext-badge",
+                        "{ext}"
                     }
                 }
                 button {
@@ -141,6 +166,92 @@ fn DraftAttachment(
     }
 }
 
+#[derive(serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum PasteEvent {
+    Start { name: String, size: usize },
+    Chunk { data: String },
+    End,
+    Done,
+    NativePaste,
+    Error { message: String },
+}
+
+#[cfg(all(target_os = "linux", feature = "desktop"))]
+fn import_native_clipboard()
+-> anyhow::Result<Vec<(String, String)>> {
+    use gtk::gdk;
+    let Some(clipboard) =
+        gtk::Clipboard::get(&gdk::SELECTION_CLIPBOARD)
+            .into()
+    else {
+        return Ok(Vec::new());
+    };
+    let uris = clipboard.wait_for_uris();
+    if !uris.is_empty() {
+        let mut paths = Vec::new();
+        for uri in uris {
+            if let Ok(url) =
+                reqwest::Url::parse(uri.as_str())
+                && url.scheme() == "file"
+                && let Ok(path) = url.to_file_path()
+                && path.is_file()
+            {
+                paths.push(path);
+            }
+        }
+        if !paths.is_empty() {
+            anyhow::ensure!(
+                paths.len() <= 10,
+                "К сообщению можно прикрепить до 10 файлов"
+            );
+            let mut imported = Vec::new();
+            for path in paths {
+                let meta = std::fs::metadata(&path)?;
+                anyhow::ensure!(
+                    meta.len()
+                        <= attachments::MAX_FILE_BYTES,
+                    "Размер файла превышает 32 МиБ"
+                );
+                let name = path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("file")
+                    .to_string();
+                imported.push(
+                    attachments::import_material(
+                        &name, &path,
+                    )?,
+                );
+            }
+            return Ok(imported);
+        }
+    }
+    if let Some(pixbuf) = clipboard.wait_for_image() {
+        let bytes = pixbuf.save_to_bufferv("png", &[])?;
+        anyhow::ensure!(
+            bytes.len() as u64
+                <= attachments::MAX_FILE_BYTES,
+            "Размер файла превышает 32 МиБ"
+        );
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        let name = format!("pasted_{stamp}.png");
+        return Ok(vec![attachments::store_material(
+            &name, &bytes,
+        )?]);
+    }
+    Ok(Vec::new())
+}
+
+#[cfg(not(all(target_os = "linux", feature = "desktop")))]
+fn import_native_clipboard()
+-> anyhow::Result<Vec<(String, String)>> {
+    Ok(Vec::new())
+}
+
 /// Сохраняет набираемый текст и собирает компактные инструменты чата.
 #[component]
 pub fn build_prompt() -> Element {
@@ -165,15 +276,6 @@ pub fn build_prompt() -> Element {
             !app.message_queue.is_empty(),
         )
     })();
-    use_effect(move || {
-        let next = state.read().draft.text.clone();
-        let json = serde_json::to_string(&next)
-            .unwrap_or_else(|_| "\"\"".into());
-        let script = format!(
-            "const field=document.getElementById('chat-prompt');if(field&&field.value!=={json}){{field.value={json};field.style.height='auto';const cs=getComputedStyle(field);const minH=parseFloat(cs.minHeight)||52;const maxH=parseFloat(cs.maxHeight)||148;field.style.height=Math.max(minH,Math.min(field.scrollHeight,maxH))+'px';}}"
-        );
-        document::eval(&script);
-    });
     let image_key = use_memo(move || {
         let app = state.read();
         (
@@ -198,6 +300,99 @@ pub fn build_prompt() -> Element {
         })
     })();
     let images = image_model.is_some();
+    use_future(move || async move {
+        use crate::services::mobile_documents::Upload;
+        let mut bridge =
+            document::eval(include_str!("paste_media.js"));
+        let mut upload = Upload::default();
+        let mut active = None;
+        while let Ok(event) =
+            bridge.recv::<PasteEvent>().await
+        {
+            let expects_ack = matches!(
+                &event,
+                PasteEvent::Start { .. }
+                    | PasteEvent::Chunk { .. }
+                    | PasteEvent::End
+                    | PasteEvent::NativePaste
+            );
+            let result = async {
+                match event {
+                    PasteEvent::Start { name, size } => {
+                        anyhow::ensure!(
+                            !state.read().live_active,
+                            "Вставка недоступна во время Live-режима"
+                        );
+                        anyhow::ensure!(
+                            state.read().draft.files.len() < 10,
+                            "К сообщению можно прикрепить до 10 файлов"
+                        );
+                        active = state.read().active;
+                        state.write().uploading = true;
+                        upload.start(name, size)?;
+                        bridge.send(true)?;
+                    }
+                    PasteEvent::Chunk { data } => {
+                        upload.chunk(&data)?;
+                        bridge.send(true)?;
+                    }
+                    PasteEvent::End => {
+                        let (name, bytes) = upload.finish()?;
+                        let material = runtime::blocking(move || {
+                            attachments::store_material(&name, &bytes)
+                        })
+                        .await?;
+                        if state.read().active == active {
+                            state.write().draft.files.push(material);
+                        }
+                        state::persist_draft(state).await?;
+                        bridge.send(true)?;
+                    }
+                    PasteEvent::NativePaste => {
+                        if !state.read().live_active && !state.read().uploading {
+                            let current = state.read().active;
+                            let existing = state.read().draft.files.len();
+                            match import_native_clipboard() {
+                                Ok(items) if !items.is_empty() => {
+                                    anyhow::ensure!(
+                                        existing + items.len() <= 10,
+                                        "К сообщению можно прикрепить до 10 файлов"
+                                    );
+                                    if state.read().active == current {
+                                        state.write().draft.files.extend(items);
+                                    }
+                                    state::persist_draft(state).await?;
+                                }
+                                Ok(_) => {}
+                                Err(err) => return Err(err),
+                            }
+                        }
+                        bridge.send(true)?;
+                    }
+                    PasteEvent::Error { message } => {
+                        anyhow::bail!("Не удалось вставить файл: {message}");
+                    }
+                    PasteEvent::Done => {
+                        state.write().uploading = false;
+                        upload = Upload::default();
+                    }
+                }
+                Ok(())
+            }
+            .await;
+            if result.is_err() {
+                if expects_ack {
+                    let _ = bridge.send(false);
+                }
+                state.write().uploading = false;
+                upload = Upload::default();
+            }
+            state::report(state, result);
+        }
+        if let Ok(mut app) = state.try_write() {
+            app.uploading = false;
+        }
+    });
     let mut mention =
         use_signal(|| None::<mentions::Mention>);
     let mut selected = use_signal(|| 0usize);
@@ -210,16 +405,30 @@ pub fn build_prompt() -> Element {
             None
         }
     });
-    let draft_text = draft.text.clone();
+    // Only synchronize on actual text changes. Coalesce height reads
+    // into one frame, outside of the input event and the Rust render.
     use_effect(use_reactive(
-        (&draft_text,),
+        (&draft.text,),
         move |(text,)| {
-            let empty = text.is_empty();
-            document::eval(if empty {
-                "const field=document.getElementById('chat-prompt'); if(field){field.value='';field.style.height='';field.scrollTop=0;}"
-            } else {
-                "requestAnimationFrame(()=>{const field=document.getElementById('chat-prompt'); if(field){field.style.height='auto';const cs=getComputedStyle(field);const minH=parseFloat(cs.minHeight)||52;const maxH=parseFloat(cs.maxHeight)||148;field.style.height=Math.max(minH,Math.min(field.scrollHeight,maxH))+'px';}});"
-            });
+            let json = serde_json::to_string(&text)
+                .expect("a string is valid JSON");
+            document::eval(&format!(
+                r#"
+                const field = document.getElementById('chat-prompt');
+                if (!field) return;
+                const text = {json};
+                if (field.value !== text) field.value = text;
+                if (field.xopilotResize) return;
+                field.xopilotResize = requestAnimationFrame(() => {{
+                    field.xopilotResize = 0;
+                    if (!field.isConnected) return;
+                    field.style.height = '';
+                    if (!field.value) {{ field.scrollTop = 0; return; }}
+                    if (field.scrollHeight > field.clientHeight)
+                        field.style.height = field.scrollHeight + 'px';
+                }});
+            "#
+            ));
         },
     ));
     use_effect(use_reactive((&images,), move |_| {
@@ -354,9 +563,6 @@ pub fn build_prompt() -> Element {
                     oninput: move |event| {
                         state.write().draft.text = event.value();
                         if !images { spawn(mentions::refresh(state, mention)); }
-                        document::eval(
-                            "const field=document.getElementById('chat-prompt'); if(field){field.style.height='auto';const cs=getComputedStyle(field);const minH=parseFloat(cs.minHeight)||52;const maxH=parseFloat(cs.maxHeight)||148;field.style.height=Math.max(minH,Math.min(field.scrollHeight,maxH))+'px';}",
-                        );
                     },
                     onkeydown: move |event| {
                         if open && !event.is_composing() {

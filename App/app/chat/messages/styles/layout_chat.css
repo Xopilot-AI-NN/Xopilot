@@ -3,8 +3,8 @@
     flex: 1;
     min-height: 0;
     position: relative;
-    padding: 10px;
-    gap: 8px;
+    padding: 8px 8px 8px 0;
+    gap: 0;
 }
 
 .main {
@@ -13,21 +13,20 @@
     display: flex;
     flex-direction: column;
     overflow: hidden;
-    border: 2px solid var(--outline);
-    border-radius: 16px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-panel);
     background: var(--surface);
+    box-shadow: var(--shadow-panel);
 }
 
 .navigation-rail {
-    width: 76px;
+    width: 68px;
     flex-shrink: 0;
     display: flex;
     flex-direction: column;
     justify-content: space-between;
     align-items: center;
     padding: 8px 0;
-    border: 2px solid var(--outline);
-    border-radius: 16px;
     background: var(--rail);
 }
 
@@ -78,9 +77,9 @@
 .drawer-badge,
 .settings-badge,
 .model-button {
-    background: linear-gradient(135deg, var(--tone-from), var(--tone-to));
+    background: var(--tone-to);
     color: var(--tone-ink);
-    border: 1px solid var(--tone-edge);
+    border: 1px solid transparent;
 }
 
 .brand-button {
@@ -91,7 +90,7 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    border-radius: min(18px, calc(var(--button-size) * .4));
+    border-radius: var(--radius-control);
     padding: 0;
     transition: filter 140ms;
 }
@@ -116,7 +115,20 @@
 }
 
 .navigation-rail .material-icons {
-    font-size: 26px;
+    font-size: 23px;
+}
+.navigation-rail .brand-button.tone-navigate {
+    color: var(--muted);
+    background: transparent;
+}
+.navigation-rail .brand-button:hover:not(:disabled) {
+    background: var(--selection);
+    color: var(--text);
+    border-color: transparent;
+}
+.navigation-rail .brand-button.tone-create {
+    background: var(--accent);
+    color: var(--surface);
 }
 
 .plain-icon {
@@ -266,6 +278,67 @@
     margin: 0;
 }
 
+.chat-welcome {
+    min-width: 0;
+    min-height: 0;
+    overflow: auto;
+    padding: 16px;
+    justify-content: flex-start;
+}
+
+/* Auto margins collapse when a keyboard or split view leaves little room. */
+.chat-welcome > .material-icons {
+    margin-top: auto;
+    padding: 14px;
+    font-size: 34px;
+    border-radius: 42% 58% 46% 54% / 52% 40% 60% 48%;
+    color: var(--ai-ink);
+    background: var(--ai-from);
+}
+
+.chat-welcome h1 {
+    font-size: clamp(22px, 3vw, 28px);
+    line-height: 1.25;
+    font-weight: 600;
+}
+
+.chat-welcome p {
+    max-width: 42ch;
+    text-wrap: balance;
+    font-size: 14px;
+    line-height: 1.5;
+}
+
+.welcome-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+    margin: 10px 0 auto;
+}
+
+.welcome-actions .button {
+    min-height: 42px;
+    border-radius: 22px;
+    padding: 8px 14px;
+    gap: 6px;
+    font-size: 13px;
+    font-weight: 500;
+}
+
+.welcome-actions :is(.material-icons, svg) {
+    width: 18px;
+    height: 18px;
+    font-size: 18px;
+}
+
+.main:has(.live-panel) .welcome-actions { display: none; }
+.main:has(.live-panel) .chat-welcome p { margin-bottom: auto; }
+
+@media (max-width: 450px) {
+    .welcome-actions .button { padding-inline: 10px; }
+}
+
 .messages {
     display: flex;
     flex: 1;
@@ -279,6 +352,15 @@
 
 .messages > :first-child {
     margin-bottom: auto;
+}
+
+/* Skip offscreen Markdown in WebKitGTK. A fixed overlay must keep
+   the viewport as its containing block, even when opened in a turn. */
+@supports (content-visibility: auto) and (contain-intrinsic-block-size: auto 160px) {
+    .app[data-os="linux"] .messages > .message-turn:not(:has(.floating-menu, [aria-modal="true"])) {
+        content-visibility: auto;
+        contain-intrinsic-block-size: auto 160px;
+    }
 }
 
 .message {
@@ -300,19 +382,18 @@
 .message-bubble {
     font-family: GoogleSans, sans-serif;
     padding: 10px 12px;
-    border-radius: 20px;
-    border: 1px solid var(--outline);
+    border-radius: var(--radius-panel);
     color: var(--body);
     max-width: 100%;
-    font-size: 14px;
-    line-height: 1.45;
+    font-size: 15px;
+    line-height: 1.58;
 }
 
 .message.user .message-bubble {
     max-width: min(100%, 46rem);
     background: var(--selection);
     border: 0;
-    padding: 9px 12px;
+    padding: 10px 15px;
     white-space: pre-wrap;
 }
 
@@ -367,11 +448,12 @@
 
 .message-footer {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    height: 26px;
+    min-height: 26px;
     margin-top: 2px;
     color: var(--muted);
-    opacity: .65;
+    opacity: .82;
     transition: opacity 180ms;
 }
 
@@ -441,9 +523,16 @@
 }
 
 .message-duration {
-    font-size: 10px;
+    font-size: 11px;
     margin-left: 8px;
+    font-variant-numeric: tabular-nums;
 }
+
+.reply-timing { max-width: 100%; }
+.reply-timing[open] { flex-basis: 100%; }
+.reply-timing > .message-duration { gap: 3px; min-height: 26px; }
+.reply-timing > .message-duration:hover { color: var(--text); }
+.reply-timing > .work-services { margin-inline-start: 8px; font-size: 13px; }
 
 .message-bookmarked {
     display: inline-flex;

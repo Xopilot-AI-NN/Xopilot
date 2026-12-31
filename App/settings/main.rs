@@ -91,8 +91,12 @@ const GROUPS: &[(&str, &[Setting])] = &[
                 ),
                 icon: "api",
                 label: "Подключить API",
-                description: "OneFast, Google AI Studio, OpenRouter или свой сервер",
-                keywords: "Gemini API-ключ адрес облако Ollama llama-server",
+                description: if cfg!(target_os = "linux") {
+                    "Claude Code, Codex, OpenRouter и другие провайдеры"
+                } else {
+                    "OneFast, Google AI Studio, OpenRouter или свой сервер"
+                },
+                keywords: "Gemini API-ключ адрес облако Ollama llama-server Claude Code Codex",
             },
             Setting {
                 destination: Destination::Section(

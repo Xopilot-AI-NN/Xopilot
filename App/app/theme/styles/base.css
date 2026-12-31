@@ -257,3 +257,17 @@ button {
     color-scheme: light;
 }
 
+
+/* The local Rounded subset keeps both weight and fill axes. */
+.material-icons {
+    font-variation-settings: "FILL" 0, "wght" 450;
+}
+.material-icons:is([data-icon="star"], [data-icon="notifications"], [data-icon="send_rounded"]),
+:is(button[aria-pressed="true"], button[aria-current="true"], .recent-chat.active) > .material-icons {
+    font-variation-settings: "FILL" 1, "wght" 550;
+}
+@media (prefers-reduced-motion: no-preference) {
+    button[aria-pressed] > .material-icons {
+        transition: font-variation-settings 160ms var(--motion-out);
+    }
+}

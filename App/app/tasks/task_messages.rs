@@ -49,7 +49,7 @@ pub fn build_task_messages(
         value.agent_progress.as_str()
     };
     rsx! {
-        div {
+        span {
             class: "agent-inline",
             if !paused && !stopping && !awaiting_approval && value.streaming.is_empty() {
                 span { class:"reply-wait", "aria-hidden":"true", i {} i {} i {} }
@@ -59,6 +59,9 @@ pub fn build_task_messages(
                 role: "status",
                 "data-working": !paused,
                 {tr(status)}
+            }
+            if let Some(started) = value.request_started {
+                crate::app::shared::components::reply_activity::ReplyClock { started }
             }
         }
     }

@@ -93,6 +93,41 @@ module.exports = async function run(ctx) {
         return true;
     }
     if (process.env.XOPILOT_OFFLINE_TEST_ONLY) {
+        await until("return !!document.querySelector('.chat-welcome .primary');", 'Не появилось приглашение выбрать модель');
+        await check('Подпись выбора модели помещается в строку ввода', `
+            const label=document.querySelector('.model-name');
+            return label.clientWidth>0 && label.scrollWidth<=label.clientWidth;
+        `);
+        if (windowId) { resize(390); await wait(400); }
+        await check('Оба действия первого запуска видны между заголовком и вводом', `
+            const actions=document.querySelectorAll('.chat-welcome button');
+            const header=document.querySelector('.chat-header').getBoundingClientRect();
+            const composer=document.querySelector('.composer').getBoundingClientRect();
+            return actions.length===2 && [...actions].every(button=>{
+                const r=button.getBoundingClientRect();
+                return r.left>=0 && r.right<=innerWidth && r.top>=header.bottom && r.bottom<=composer.top
+                    && button.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+            });
+        `);
+        screenshot('first-launch');
+        const baseHeight = await evaluate("return document.querySelector('#chat-prompt').clientHeight;");
+        await input('#chat-prompt', 'Строка\n'.repeat(16));
+        await until(`const field=document.querySelector('#chat-prompt');
+            return field.clientHeight>${baseHeight} && field.scrollHeight>field.clientHeight;`,
+            'Поле не выросло до ограничения высоты');
+        await input('#chat-prompt', 'Мой вопрос');
+        await until(`return document.querySelector('#chat-prompt').clientHeight===${baseHeight};`,
+            'После сокращения текста ввод остался растянутым');
+        await click('Выбрать модель');
+        await until("return !!document.querySelector('.model-library #model-search');", 'Не открылся каталог моделей');
+        await close();
+        await click('Подключить API');
+        await until("return !!document.querySelector('.api-settings');", 'Не открылись подключения');
+        await close();
+        await check('После обоих переходов остаётся черновик', "return document.querySelector('#chat-prompt').value==='Мой вопрос';");
+        assert.equal(requests.length, 0, 'Выбор способа подключения не должен отправлять черновик');
+        await input('#chat-prompt', '');
+        if (windowId) { resize(1000); await wait(400); }
         await require('./offline.cjs')(require('./client.cjs')(evaluate,results));
         console.log(`${results.length} офлайн-проверок пройдено. Артефакты: ${root}`);
         return true;
@@ -111,12 +146,23 @@ module.exports = async function run(ctx) {
         if (process.env.XOPILOT_COMPOSER_STATUS_ONLY) {
             await click('Агентность'); await click('Обычный чат');
             if (windowId) { resize(390); await wait(400); }
+            await check('В новом чате с моделью доступны шаблоны, Canvas и таймер', `
+                const buttons=[...document.querySelectorAll('.chat-welcome button')];
+                return buttons.length===3 && buttons.every(button=>{
+                    const r=button.getBoundingClientRect();
+                    return r.left>=0 && r.right<=innerWidth && button.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+                });
+            `);
+            screenshot('new-chat-tools');
+            await click('Шаблоны');
+            await until("return document.querySelector('#dialog-title')?.textContent==='Мои шаблоны';", 'Не открылись шаблоны');
+            await close();
             await check('Пустой ввод показывает Live вместо отправки', "return !!document.querySelector('.composer-tools .live-toggle') && !document.querySelector('button[title=\"Отправить сообщение\"]');");
             await input('#chat-prompt', 'Проверка этапов ответа');
             await check('Черновик заменяет Live кнопкой отправки', "return !document.querySelector('.composer-tools .live-toggle') && !!document.querySelector('button[title=\"Отправить сообщение\"]');");
             await click('Отправить сообщение');
             await until("return !!document.querySelector('button[title=\"Остановить ответ\"]') && !document.querySelector('.composer-tools .live-toggle');", 'Во время ответа Live не заменена остановкой');
-            await until("return document.querySelector('.agent-inline-label')?.textContent.includes('Жду ответ модели') && !document.querySelector('.reply-in-flight article');", 'Статус ожидания модели не виден');
+            await until("return document.querySelector('.agent-inline-label')?.textContent==='Подключение · жду ответ модели…' && !document.querySelector('.reply-in-flight article');", 'Статус ожидания модели не виден');
             await until("return document.querySelector('.agent-inline-label')?.textContent.includes('Получаю ответ') && document.querySelector('.reply-in-flight article')?.textContent.trim()==='Начало ответа.';", 'Первый SSE-фрагмент не обновил статус');
             await check('Индикатор набора встроен в последнюю строку и учитывает ограничение движения', `
                 const end=document.querySelector('[data-reply-tail] > p:last-child');
@@ -124,6 +170,17 @@ module.exports = async function run(ctx) {
                 return !!end && getComputedStyle(end,'::after').animationName===(reduced?'none':'reply-tail-glimmer')
                     && !document.querySelector('#chat-reply-effects');`);
             await check('Поток виден до завершения запроса', "return document.querySelector('.agent-inline-label')?.dataset.working==='true' && !!document.querySelector('.work-service-step[data-tool=model_step_v1][data-state=running]') && !document.querySelector('.reasoning-trace');");
+            if (windowId) await check('Узкая шапка показывает итог и хранит разбивку в доступном описании', `
+                const summary=document.querySelector('.chat-generation-metrics summary');
+                return innerWidth===390 && !summary.innerText.includes('+') && summary.getAttribute('aria-label').includes('+');
+            `);
+            await check('В обычном чате один компактный статус с таймером и доступом к шагам', `
+                const log=document.querySelector('.reply-progress:not([open])');
+                const clock=log?.querySelector('summary .reply-clock');
+                return !!clock && log.getBoundingClientRect().height <= 44
+                    && !document.querySelector('.work-active-bar, .chat-request-status, .reply-in-flight .reply-clock');
+            `);
+            screenshot('chat-stream-status');
             await until("return document.querySelector('.chat-work-log:not([open])') && !document.querySelector('.agent-inline-label');", 'Журнал ответа не свернулся');
             await evaluate("document.querySelector('.chat-work-log summary').click();return true;");
             await check('Вызов модели без сводки остаётся в закрытых служебных шагах', "return !!document.querySelector('.work-services:not([open]) .work-service-step[data-tool=model_step_v1][data-state=completed]') && !document.querySelector('.reasoning-trace');");
@@ -160,7 +217,7 @@ module.exports = async function run(ctx) {
         } else if (process.env.XOPILOT_PC_ONLY) {
             await require('./pc_access.cjs')({root,click,input,check,until,requests,start,stop,resize:windowId ? resize : null,wait,screenshot});
         } else if (process.env.XOPILOT_ADAPTIVE_AGENT_ONLY) {
-            await require('./agent_modes.cjs')({evaluate,click,input,check,until,screenshot,start,stop,resize:windowId ? resize : null,wait,screenshot});
+            await require('./agent_modes.cjs')({evaluate,click,input,check,until,screenshot,start,stop,resize:windowId ? resize : null,wait});
         } else {
             await require('../check-ui-features.cjs').agentActivity({root,evaluate,wait,click,input,close,check,until,screenshot});
         }

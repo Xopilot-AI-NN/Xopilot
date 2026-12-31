@@ -1,16 +1,21 @@
 // Описание: Дерево файлов проекта, поиск, создание, переименование и удаление.
 use super::bench::Bench;
-use super::layout_queue::{
-    FILE_LIMIT, FILES_WIDTH, RECENT_LIMIT,
-};
-use super::panels::WidthControl;
+use super::layout_queue::{FILE_LIMIT, RECENT_LIMIT};
 use crate::app::i18n::tr;
 use crate::{
     app::state::WorkspaceWrite,
     services::{runtime::blocking, workspace_document},
 };
 use dioxus::prelude::*;
-use std::{collections::BTreeMap, rc::Rc, time::Instant};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    rc::Rc,
+    time::Instant,
+};
+
+fn expanded_key(workspace_id: &str) -> String {
+    format!("workbench_expanded:{workspace_id}")
+}
 
 #[derive(Clone, Default, PartialEq)]
 struct FileTree {
@@ -48,32 +53,87 @@ pub(super) fn file_name(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
 
+fn save_expanded(
+    state: Signal<crate::app::state::AppState>,
+    workspace_id: String,
+    set: BTreeSet<String>,
+) {
+    let Ok(store) = crate::app::state::store(state) else {
+        return;
+    };
+    let key = expanded_key(&workspace_id);
+    std::mem::drop(crate::services::runtime::blocking(
+        move || store.write(&key, &set),
+    ));
+}
+
 #[component]
 fn TreeRows(
     tree: Rc<FileTree>,
     active: Option<String>,
     parent: String,
+    expanded: Signal<BTreeSet<String>>,
+    workspace_id: String,
 ) -> Element {
+    let bench = use_context::<Bench>();
+    let mut limit = use_signal(|| FILE_LIMIT);
+    let visible = *limit.read();
+    let total = tree.folders.len() + tree.files.len();
     rsx! {
         ul { class: "workbench-tree",
-            for (name, folder) in &tree.folders {
-                li { key: "folder:{name}",
-                    details { open: true,
-                        summary { "{name}" }
-                        {
-                            let path = join_path(&parent, name);
-                            rsx! {
+            for (name, folder) in tree.folders.iter().take(visible) {
+                {
+                    let path = join_path(&parent, name);
+                    let is_open = expanded.read().contains(&path);
+                    let toggle_path = path.clone();
+                    let ws_id = workspace_id.clone();
+                    let state = bench.state;
+                    rsx! {
+                        li { key: "folder:{name}",
+                            div { class: "workbench-folder-row",
+                                button {
+                                    r#type: "button",
+                                    class: "workbench-folder-toggle",
+                                    title: "{path}",
+                                    "aria-expanded": is_open.to_string(),
+                                    onclick: move |_| {
+                                        let mut next = expanded.peek().clone();
+                                        if !next.remove(&toggle_path) {
+                                            next.insert(toggle_path.clone());
+                                        }
+                                        expanded.set(next.clone());
+                                        save_expanded(state, ws_id.clone(), next);
+                                    },
+                                    crate::app::shared::icons::build_icon {
+                                        name: if is_open { "expand_more" } else { "chevron_right" }
+                                    }
+                                    crate::app::shared::icons::build_icon { name: "folder_open" }
+                                    span { class: "workbench-folder-name", "{name}" }
+                                }
                                 TreeActions { path: path.clone(), folder: true }
-                                TreeRows { tree: folder.clone(), active: active.clone(), parent: path }
+                            }
+                            if is_open {
+                                TreeRows {
+                                    tree: folder.clone(),
+                                    active: active.clone(),
+                                    parent: path.clone(),
+                                    expanded,
+                                    workspace_id: workspace_id.clone(),
+                                }
                             }
                         }
                     }
                 }
             }
-            for path in &tree.files {
+            for path in tree.files.iter().take(visible.saturating_sub(tree.folders.len())) {
                 li { key: "file:{path}",
                     FileLink { path: path.clone(), current: active.as_ref() == Some(path), full: false }
                     TreeActions { path: path.clone(), folder: false }
+                }
+            }
+            if total > visible {
+                li {
+                    button { onclick: move |_| limit += FILE_LIMIT, "Показать ещё · {visible} из {total}" }
                 }
             }
         }
@@ -96,7 +156,8 @@ fn FileLink(
         button { class: "workbench-file-link", r#type: "button", title: "{path}",
             "aria-current": current.to_string(),
             onclick: move |_| bench.activate(path.clone(), true),
-            "{label}"
+            crate::app::shared::icons::build_icon { name: "description" }
+            span { class: "workbench-file-label", "{label}" }
         }
     }
 }
@@ -128,7 +189,7 @@ fn TreeActions(path: String, folder: bool) -> Element {
     let rename = path.clone();
     rsx! {
         details { class: "workbench-tree-actions",
-            summary { "Действия · {file_name(&path)}" }
+            summary { class: "workbench-tree-more", title: tr("Действия"), "⋯" }
             div { class: "row workspaces-actions",
                 if folder {
                     button { r#type: "button", disabled, onclick: move |_| edit.set(Some(TreeEdit::Create(add_file.clone(), false))), "Новый файл" }
@@ -145,6 +206,29 @@ fn TreeActions(path: String, folder: bool) -> Element {
 pub(super) fn FilePanel() -> Element {
     let bench = use_context::<Bench>();
     let mut query = use_signal(String::new);
+    let mut expanded = use_signal(BTreeSet::<String>::new);
+    let workspace_id = bench.workspace.id.clone();
+    {
+        let ws_id = workspace_id.clone();
+        let app = bench.state;
+        use_effect(move || {
+            let key = expanded_key(&ws_id);
+            let Ok(store) = crate::app::state::store(app)
+            else {
+                return;
+            };
+            let mut expanded = expanded;
+            spawn(async move {
+                let loaded = blocking(move || {
+                    store.read::<BTreeSet<String>>(&key)
+                })
+                .await;
+                if let Ok(set) = loaded {
+                    expanded.set(set);
+                }
+            });
+        });
+    }
     let mut edit = use_context_provider(|| {
         Signal::new(None::<TreeEdit>)
     });
@@ -186,6 +270,16 @@ pub(super) fn FilePanel() -> Element {
             }
         }
     });
+    let tree = use_memo(move || {
+        let mut tree = FileTree::default();
+        if let Some(Ok(paths)) = files.read().as_ref() {
+            for path in paths {
+                tree.add(path);
+            }
+        }
+        Rc::new(tree)
+    });
+    let mut search_limit = use_signal(|| FILE_LIMIT);
     let content = files.read();
     let search = query.read().trim().to_lowercase();
     let layout = bench.layout.read();
@@ -193,12 +287,18 @@ pub(super) fn FilePanel() -> Element {
         return rsx! {};
     };
     let active = layout.active.clone();
-    let mut width = bench.clone();
     let worker = bench.clone();
     let app = bench.state.read();
     let blocked = app.workspace_locked()
         || app.workspace_unsaved
         || app.busy;
+    // Both desktop tree scanners return sorted project-relative paths.
+    let available = |path: &str| {
+        search.is_empty()
+            && !path.ends_with('/')
+            && matches!(content.as_ref(), Some(Ok(paths))
+                if paths.binary_search_by(|entry| entry.as_str().cmp(path)).is_ok())
+    };
     let mut modified = Vec::<String>::new();
     for message in app
         .messages
@@ -214,6 +314,7 @@ pub(super) fn FilePanel() -> Element {
                     && action.tool == "write_project_file"
                     && let Some(path) =
                         action.arguments["path"].as_str()
+                    && available(path)
                     && !modified
                         .iter()
                         .any(|entry| entry == path)
@@ -225,17 +326,65 @@ pub(super) fn FilePanel() -> Element {
         }
     }
     drop(app);
+    let recent: Vec<_> = layout
+        .recent
+        .iter()
+        .filter(|path| {
+            available(path) && !modified.contains(path)
+        })
+        .take(RECENT_LIMIT)
+        .cloned()
+        .collect();
     rsx! {
         aside { class: "workbench-files", "aria-label": "Файлы проекта",
             "data-open": layout.files_open.to_string(),
             style: "--workbench-files-width: {layout.files_width}px",
             div { class: "workbench-panel-bar",
-                input { r#type: "search", placeholder: "Поиск по имени файла", "aria-label": "Поиск по имени файла",
-                    value: query.read().clone(), oninput: move |event| query.set(event.value()),
+                input { r#type: "search", placeholder: "Поиск файла…", "aria-label": "Поиск по пути файла",
+                    value: query.read().clone(), oninput: move |event| { search_limit.set(FILE_LIMIT); query.set(event.value()); },
                 }
-                button { r#type: "button", onclick: move |_| files.restart(), "Обновить список" }
-                button { r#type: "button", disabled: blocked || edit.read().is_some(), onclick: move |_| edit.set(Some(TreeEdit::Create(String::new(), false))), "Новый файл" }
-                button { r#type: "button", disabled: blocked || edit.read().is_some(), onclick: move |_| edit.set(Some(TreeEdit::Create(String::new(), true))), "Новая папка" }
+                button {
+                    r#type: "button",
+                    class: "workbench-icon-btn",
+                    title: "Свернуть все папки",
+                    "aria-label": "Свернуть все папки",
+                    onclick: {
+                        let ws_id = workspace_id.clone();
+                        let state = bench.state;
+                        move |_| {
+                            let empty = BTreeSet::new();
+                            expanded.set(empty.clone());
+                            save_expanded(state, ws_id.clone(), empty);
+                        }
+                    },
+                    crate::app::shared::icons::build_icon { name: "expand_less" }
+                }
+                button {
+                    r#type: "button",
+                    class: "workbench-icon-btn",
+                    title: "Обновить список",
+                    "aria-label": "Обновить список",
+                    onclick: move |_| files.restart(),
+                    crate::app::shared::icons::build_icon { name: "refresh" }
+                }
+                button {
+                    r#type: "button",
+                    class: "workbench-icon-btn",
+                    title: "Новый файл",
+                    "aria-label": "Новый файл",
+                    disabled: blocked || edit.read().is_some(),
+                    onclick: move |_| edit.set(Some(TreeEdit::Create(String::new(), false))),
+                    crate::app::shared::icons::build_icon { name: "description" }
+                }
+                button {
+                    r#type: "button",
+                    class: "workbench-icon-btn",
+                    title: "Новая папка",
+                    "aria-label": "Новая папка",
+                    disabled: blocked || edit.read().is_some(),
+                    onclick: move |_| edit.set(Some(TreeEdit::Create(String::new(), true))),
+                    crate::app::shared::icons::build_icon { name: "folder_open" }
+                }
             }
             if let Some(operation) = edit.read().clone() {
                 form { class: "workbench-file-edit",
@@ -295,12 +444,9 @@ pub(super) fn FilePanel() -> Element {
                     }
                 }
             }
-            WidthControl { label: "Ширина панели файлов", value: layout.files_width, limits: FILES_WIDTH,
-                onchange: move |value| width.change_layout(|layout| layout.files_width = value),
-            }
             div { class: "workbench-file-scroll",
                 if !modified.is_empty() {
-                    details { open: true, class: "workbench-recent", summary { "Изменённые агентом" }
+                    details { open: true, class: "workbench-recent themed-disclosure", summary { "Изменённые агентом" }
                         ul { class: "workbench-tree",
                             for path in modified {
                                 li { key: "{path}", FileLink { path: path.clone(), current: active.as_ref() == Some(&path), full: true } }
@@ -308,11 +454,11 @@ pub(super) fn FilePanel() -> Element {
                         }
                     }
                 }
-                if !layout.recent.is_empty() {
-                    details { open: true, class: "workbench-recent",
+                if !recent.is_empty() {
+                    details { open: true, class: "workbench-recent themed-disclosure",
                         summary { "Недавние" }
                         ul { class: "workbench-tree",
-                            for path in layout.recent.iter().take(RECENT_LIMIT) {
+                            for path in &recent {
                                 li { key: "{path}",
                                     FileLink { path: path.clone(), current: active.as_ref() == Some(path), full: true }
                                 }
@@ -322,20 +468,21 @@ pub(super) fn FilePanel() -> Element {
                 }
                 match content.as_ref() {
                     Some(Ok(paths)) => {
-                        let mut matches = paths.iter().filter(|path| search.is_empty() || (!path.ends_with('/') && file_name(path).to_lowercase().contains(&search)));
-                        let shown: Vec<_> = matches.by_ref().take(FILE_LIMIT).collect();
-                        let truncated = matches.next().is_some();
-                        let tree = if search.is_empty() && !shown.is_empty() {
-                            let mut tree = FileTree::default();
-                            for path in &shown { tree.add(path); }
-                            Some(Rc::new(tree))
-                        } else { None };
+                        let mut matches = paths.iter().filter(|path| !path.ends_with('/') && path.to_lowercase().contains(&search));
+                        let shown: Vec<_> = if search.is_empty() { Vec::new() } else { matches.by_ref().take(*search_limit.read()).collect() };
+                        let truncated = !search.is_empty() && matches.next().is_some();
                         let empty = if search.is_empty() { "Нет доступных файлов" } else { "Файлы не найдены" };
                         rsx! {
-                            if shown.is_empty() {
+                            if paths.is_empty() || (!search.is_empty() && shown.is_empty()) {
                                 p { class: "workbench-hint", "{empty}" }
-                            } else if let Some(tree) = tree {
-                                TreeRows { tree, active: active.clone(), parent: String::new() }
+                            } else if search.is_empty() {
+                                TreeRows {
+                                    tree: tree(),
+                                    active: active.clone(),
+                                    parent: String::new(),
+                                    expanded,
+                                    workspace_id: workspace_id.clone(),
+                                }
                             } else {
                                 ul { class: "workbench-tree",
                                     for path in shown {
@@ -346,7 +493,7 @@ pub(super) fn FilePanel() -> Element {
                                 }
                             }
                             if truncated {
-                                p { class: "workbench-hint", "Первые {FILE_LIMIT} файлов. Уточните поиск." }
+                                button { onclick: move |_| search_limit += FILE_LIMIT, "Ещё результаты" }
                             }
                         }
                     }

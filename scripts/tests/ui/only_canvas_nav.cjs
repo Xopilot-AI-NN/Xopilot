@@ -112,17 +112,72 @@ module.exports = async function run(ctx) {
         await close();
         await click('Открыть меню');
         await until("return document.activeElement.classList.contains('drawer');", 'Меню не получило фокус');
-        await evaluate("setTimeout(()=>document.querySelector('.recent-chat').click(),0);return true;");
+        await check('Android — профиль закреплён внизу при короткой и длинной истории', `
+            const host = document.createElement('div');
+            host.className = 'app';
+            host.dataset.platform = host.dataset.os = 'android';
+            host.style.cssText = 'position:fixed;left:-500px;width:390px;visibility:hidden';
+            const drawer = document.querySelector('.drawer-layer.open .drawer').cloneNode(true);
+            host.append(drawer);
+            document.body.append(host);
+            try {
+                const list = drawer.querySelector('.recent-chats');
+                const row = list.querySelector('.recent-chat-row');
+                const footer = drawer.querySelector('.drawer-account-row');
+                const pinned = () => Math.abs(drawer.clientHeight - footer.offsetTop -
+                    footer.offsetHeight - parseFloat(getComputedStyle(drawer).paddingBottom)) <= 1;
+                host.style.height = '840px';
+                if (!pinned()) return false;
+                for (let i = 0; i < 24; i++) list.append(row.cloneNode(true));
+                host.style.height = '390px';
+                list.scrollTop = list.scrollHeight;
+                return pinned() && list.scrollTop > 0 && drawer.scrollHeight <= drawer.clientHeight;
+            } finally {
+                host.remove();
+            }
+        `);
+        await until("return !document.querySelector('.recent-chats').getAnimations().length;", 'Список чатов не завершил появление');
+        await check('Чат и его действия доступны отдельными кнопками', `
+            const row=document.querySelector('.recent-chat-row');
+            const open=row.querySelector('button.recent-chat'), more=row.querySelector('button.recent-chat-more');
+            const bounds=more.getBoundingClientRect();
+            return !open.contains(more) && !open.hasAttribute('aria-haspopup') &&
+                more.tabIndex===0 && more.getAttribute('aria-label').includes(open.querySelector('strong').innerText) &&
+                bounds.width>=38 && bounds.height>=38 && bounds.left>=open.getBoundingClientRect().right-1 &&
+                row.scrollWidth<=row.clientWidth;
+        `);
+        screenshot('drawer-chats');
+        const actionsOpen = "return !!document.querySelector('#drawer-chat-actions') && document.querySelector('.recent-chat-more').getAttribute('aria-expanded')==='true';";
+        await click('Действия чата');
+        await until(actionsOpen, 'Многоточие не открыло меню чата');
         await click('Удалить чат');
         await click('Отмена');
+        await check('Отмена удаления оставляет чат в открытом меню', "return !!document.querySelector('.drawer-layer.open .recent-chat') && !document.querySelector('#drawer-chat-actions');");
+        await evaluate(`const row=document.querySelector('.recent-chat'); row.focus();
+            setTimeout(()=>row.dispatchEvent(new KeyboardEvent('keydown',{key:'F10',code:'F10',shiftKey:true,bubbles:true,cancelable:true})),0);return true;`);
+        await until(actionsOpen, 'Shift+F10 не открыл меню чата');
+        await until("return !!document.activeElement.closest('#drawer-chat-actions');", 'Меню действий не получило фокус');
+        await evaluate("setTimeout(()=>document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true})),0);return true;");
+        await until("return !document.querySelector('#drawer-chat-actions') && document.activeElement.matches('.recent-chat-more');", 'Escape не вернул фокус кнопке действий');
         await evaluate("setTimeout(()=>document.querySelector('.recent-chat').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2})),0);return true;");
+        await until(actionsOpen, 'Правый клик не открыл меню чата');
         await click('Редактировать чат');
         await click('Отмена');
         await click('Открыть меню');
         await until("return document.activeElement.classList.contains('drawer');", 'Меню не открылось повторно');
-        await evaluate("setTimeout(()=>document.querySelector('.recent-chat').click(),0);return true;");
+        await evaluate(`const row=document.querySelector('.recent-chat');
+            setTimeout(()=>row.dispatchEvent(new PointerEvent('pointerdown',{pointerType:'touch',bubbles:true})),0);return true;`);
+        await until(actionsOpen, 'Долгое нажатие не открыло меню чата');
+        await evaluate(`const row=document.querySelector('.recent-chat');
+            row.dispatchEvent(new PointerEvent('pointerup',{pointerType:'touch',bubbles:true}));row.click();return true;`);
+        await check('После долгого нажатия меню не закрывается случайным кликом', actionsOpen);
         await click('Открыть');
         await check('Выбор чата закрывает оба меню', "return !document.querySelector('.drawer-layer.open, .floating-menu, .chat-edit-dialog');");
+        await click('Открыть меню');
+        await until("return document.activeElement.classList.contains('drawer');", 'Меню не открылось для перехода в чат');
+        await evaluate("setTimeout(()=>document.querySelector('.recent-chat').click(),0);return true;");
+        await until("return !document.querySelector('.drawer-layer.open, .floating-menu');", 'Клик по названию не открыл чат напрямую');
+        console.log(`${results.length} проверок навигации. Артефакты: ${root}`);
         return true;
     }
     if (process.env.XOPILOT_REQUEST_UI_ONLY) {
@@ -136,13 +191,23 @@ module.exports = async function run(ctx) {
         await check('Правка API сохраняет тот же выбранный профиль', "const card=document.querySelector('.model-api-card');return document.querySelectorAll('.model-api-card').length===1 && [...card.querySelectorAll('button')].some(b=>b.disabled && b.innerText==='Выбрана');");
         await close();
         await click('Агентность');
+        await check('Обычный чат не показывает разрешения адаптивного агента', "return document.querySelectorAll('#agent-mode-menu .agent-mode-group').length===1 && document.querySelector('#agent-mode-menu [aria-pressed=true]')?.textContent.includes('Обычный чат');");
+        await click('Адаптивный агент');
+        await click('Агентность');
         await check('Меню агентности группирует режимы и отмечает текущий', "return document.querySelectorAll('#agent-mode-menu .agent-mode-group').length===2 && document.querySelectorAll('#agent-mode-menu [aria-pressed=true]').length===2;");
         screenshot('agent-menu');
-        await click('Адаптивный агент');
-        await click('Агентность'); await click('Безопасный режим');
+        await click('Безопасный режим'); await click('Агентность');
         await until("return document.querySelector('#agent-mode-menu [aria-label=\"Разрешения\"] button[aria-pressed=\"true\"]')?.textContent.includes('Безопасный режим');", 'Безопасный режим разрешений не включился');
         await click('Адаптивный агент');
         await input('#chat-prompt', 'Создай Canvas для проверки'); await click('Отправить сообщение');
+        await until("return document.querySelector('#chat-approval-title')?.textContent==='Создание Canvas';", 'Не показано подтверждение записи');
+        await check('Безопасный режим показывает название и код до записи Canvas', `
+            const details=document.querySelector('.chat-approval .approval-details')?.textContent;
+            return details.includes('Rhai UI') && details.includes('print(7);')
+                && !document.querySelector('[data-tool=create_canvas][data-state=completed]')
+                && ![...document.querySelectorAll('.action-canvas-link')].some(button=>button.textContent.includes('Rhai UI'));
+        `);
+        await click('Разрешить действие');
         await until("return !!document.querySelector('.action-canvas-link') && !document.querySelector('button[title=\"Остановить ответ\"]');", 'Агент не создал Canvas');
         assert.equal(requests[0].model, 'updated-model');
         await check('Canvas доступен при свёрнутом журнале', "return !document.querySelector('.action-canvas-link').closest('.chat-work-log') && document.querySelector('.action-canvas-link').getClientRects().length > 0;");
@@ -160,9 +225,14 @@ module.exports = async function run(ctx) {
         await click('Открыть меню'); await click('Рабочие пространства'); await click('Все проекты'); await click('Новое пространство');
         await input('.workspaces-form input[required]', 'Проверка проекта');
         await click('Создать пространство');
-        await check('Новый чат запускается из проекта, разделы и обзор доступны рядом', "return !!document.querySelector('.workspaces-start .primary') && document.querySelector('.workspaces-sections').innerText.includes('Инструкции') && document.querySelector('.workspaces-context').innerText.includes('Обзор проекта');");
+        await check('Новый чат запускается из проекта, разделы и обзор доступны рядом', `
+            const tabs = [...document.querySelectorAll('.workspaces-sections button')];
+            return document.querySelector('.workspaces-start .primary')?.innerText.includes('Новый чат в проекте') &&
+                tabs.length === 4 && ['Обзор','Чаты','Файлы','Настройки'].every((name,i)=>tabs[i].innerText.includes(name)) &&
+                tabs[0].getAttribute('aria-pressed') === 'true' &&
+                document.querySelector('.workspaces-overview-grid')?.innerText.includes('Инструкции для модели');
+        `);
         screenshot('workspace');
-        await click('Инструкции');
         await click('Добавить инструкции');
         await input('.workspaces-form textarea', 'Проверка инструкций');
         await click('Сохранить изменения');
@@ -191,7 +261,7 @@ module.exports = async function run(ctx) {
         await click('Новое пространство');
         await input('.workspaces-form input[required]', 'Без папки');
         await click('Создать пространство');
-        await click('Запуск и окружение');
+        await click('Настройки');
         await click('Создать кодовый Canvas');
         await until("return !!document.querySelector('#canvas-content');", 'Не открыт Canvas проекта');
         await input('#canvas-title', 'Мой пример');

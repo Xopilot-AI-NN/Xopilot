@@ -20,6 +20,8 @@ fn chat_prompt_keeps_user_preferences_and_navigation_without_a_persona()
         "«Рабочие пространства»",
         "«Каталог моделей»",
         "«Разрешения»",
+        "«Обзор» → «Инструкции для модели»",
+        "«Действия» → «Таймер ИИ»",
     ] {
         assert!(prompt.contains(label));
     }
@@ -31,6 +33,37 @@ fn chat_prompt_keeps_user_preferences_and_navigation_without_a_persona()
     ] {
         assert!(!prompt.contains(fixed));
     }
+}
+
+#[test]
+fn rhai_hint_follows_only_the_latest_user_request() {
+    let message = |role: &str, text: &str| {
+        advanced_xopilot::db::StoredMessage {
+            id: 0,
+            role: role.into(),
+            content: text.into(),
+            quote: None,
+            reply_to: None,
+            attachments: vec![],
+            created_at: 0,
+            elapsed_seconds: None,
+        }
+    };
+    let mut history = vec![message("user", "Скрипт RHAI?")];
+    let instructions = "Сделай кратко";
+    let prompt = build_messages(&history, instructions);
+    let system = prompt[0]["content"].as_str().unwrap();
+    assert!(system.contains("let age = 30;"));
+    assert!(system.ends_with(instructions));
+    history.push(message("user", "Что такое rhaiTools?"));
+    history.push(message("assistant", "Rhai"));
+    let prompt = build_messages(&history, instructions);
+    assert!(
+        !prompt[0]["content"]
+            .as_str()
+            .unwrap()
+            .contains("let age = 30;")
+    );
 }
 
 #[test]
@@ -1188,4 +1221,33 @@ fn compatible_cache_counts_are_bounded() {
         &json!({"usage":{"cached_tokens":u64::MAX}}),
     );
     assert_eq!(usage.cached_prompt, None);
+}
+
+#[test]
+fn provider_error_text_is_never_echoed() {
+    for (error, expected) in [
+        (
+            json!({"message":"Invalid token SECRET"}),
+            "Ошибка API: запрос отклонён провайдером",
+        ),
+        (
+            json!("Invalid token SECRET"),
+            "Ошибка API: запрос отклонён провайдером",
+        ),
+        (
+            json!({"code":"bad_request","message":"SECRET"}),
+            "Ошибка API: запрос отклонён провайдером (bad_request)",
+        ),
+        (
+            json!({"code":"key SECRET"}),
+            "Ошибка API: запрос отклонён провайдером",
+        ),
+    ] {
+        let message = messages::check_provider_error(
+            &json!({"error": error}),
+        )
+        .unwrap_err()
+        .to_string();
+        assert_eq!(message, expected);
+    }
 }

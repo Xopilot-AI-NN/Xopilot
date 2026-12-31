@@ -48,6 +48,23 @@ pub fn message_count(
     }
 }
 
+pub fn chat_subtitle(
+    workspace_name: Option<&str>,
+    count: impl std::fmt::Display,
+) -> String {
+    if let Some(name) =
+        workspace_name.filter(|n| !n.trim().is_empty())
+    {
+        if ENGLISH() {
+            format!("{name} · Messages: {count}")
+        } else {
+            format!("{name} · сообщений: {count}")
+        }
+    } else {
+        message_count(count)
+    }
+}
+
 pub fn tr(label: &str) -> &str {
     if dioxus::core::Runtime::try_current().is_some()
         && ENGLISH()
@@ -60,6 +77,40 @@ pub fn tr(label: &str) -> &str {
 
 pub fn english(label: &str) -> &str {
     match label {
+        "Завершите вход в Claude Code, затем проверьте подключение." => {
+            "Finish signing in through Claude Code, then check the connection."
+        }
+        "Claude Code открыт в отдельном терминале." => {
+            "Claude Code opened in a separate terminal."
+        }
+        "Не удалось запустить Claude Code. Проверьте установку CLI, терминал и папку проекта." => {
+            "Could not start Claude Code. Check the CLI installation, terminal and project directory."
+        }
+        "Вход и работа с проектом проходят в официальном CLI. Xopilot не хранит токены Claude Code." => {
+            "Sign in and work on your project through the official CLI. Xopilot does not store Claude Code tokens."
+        }
+        "Claude Code, Codex, OpenRouter и другие провайдеры" => {
+            "Claude Code, Codex, OpenRouter and other providers"
+        }
+        "Проверить Claude Code" => {
+            "Check Claude Code"
+        }
+        "Открыть в Claude Code" => {
+            "Open in Claude Code"
+        }
+        "Для запуска выберите проект с локальной папкой." => {
+            "Select a project with a local directory to start."
+        }
+        "Войти в Claude Code" => {
+            "Sign in to Claude Code"
+        }
+        "Установите официальный Claude Code в ~/.local/bin или системный каталог." => {
+            "Install the official Claude Code CLI in ~/.local/bin or a system directory."
+        }
+        "В Claude Code не выполнен вход." => {
+            "Signed out of Claude Code."
+        }
+        "Подключено" => "Connected",
         "Сначала сохраните черновик" => {
             "Save your draft first"
         }
@@ -435,6 +486,13 @@ pub fn english(label: &str) -> &str {
         "С чего начнём?" => {
             "Where shall we start?"
         }
+        "Выберите модель из каталога или подключите своего провайдера." => {
+            "Choose a model from the catalog or connect your provider."
+        }
+        "Выбрать модель" => "Choose model",
+        "Активная модель" => "Active model",
+        "Шаблоны" => "Templates",
+        "Таймер ИИ" => "AI timer",
         "Напишите вопрос, прикрепите файл или начните голосовой разговор." => {
             "Ask a question, attach a file or start a voice conversation."
         }
@@ -864,6 +922,45 @@ pub fn english(label: &str) -> &str {
         "Распознаю речь…" => "Transcribing…",
         "ИИ отвечает…" => "AI is answering…",
         "Озвучиваю ответ…" => "Speaking…",
+        "3D-питомец" => "3D pet",
+        "3D-питомец Live" => "Live 3D pet",
+        "Помахать" => "Wave",
+        "Загрузить VRM" => "Load VRM",
+        "Вернуть встроенного питомца" => {
+            "Restore default pet"
+        }
+        "Рыжик" => "Ginger",
+        "Запрашиваю доступ…" => {
+            "Requesting access…"
+        }
+        "Камера включена" => "Camera on",
+        "Экран демонстрируется" => {
+            "Sharing screen"
+        }
+        "Перебивать" => "Interrupt",
+        "Голос включён" => "Voice on",
+        "Голос выключен" => "Voice off",
+        "Камера недоступна в этой версии WebView" => {
+            "Camera unavailable in this WebView"
+        }
+        "Демонстрация экрана" => {
+            "Share screen"
+        }
+        "Захват экрана недоступен в этой версии WebView" => {
+            "Screen sharing unavailable in this WebView"
+        }
+        "Слушать во время ответа. При эхо используйте наушники." => {
+            "Listen while responding. Use headphones to prevent echo."
+        }
+        "Промежуточная расшифровка требует дополнительных запросов к аудиомодели. Для перебивания лучше использовать наушники." => {
+            "Interim transcription sends extra requests to the audio model. Use headphones for interruptions."
+        }
+        "Кадр с камеры или экрана сохраняется в чате. Видео и звук экрана не передаются." => {
+            "A captured frame stays in the chat. Video and system audio are never sent."
+        }
+        "Камера и захват экрана недоступны в этой версии WebView." => {
+            "This WebView does not support camera or screen sharing."
+        }
         "Управление Live" => "Live controls",
         "Голосовой разговор" => {
             "Voice chat"
@@ -1223,6 +1320,7 @@ pub fn english(label: &str) -> &str {
             "Close comparison"
         }
         "Запустить" => "Run",
+        "Действия с кодом" => "Code actions",
         "Нет изменений" => "No changes",
         "Сравнение версий" => {
             "Compare versions"

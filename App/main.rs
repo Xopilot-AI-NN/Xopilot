@@ -31,13 +31,19 @@ fn main() {
     xopilot::services::snippet_runner::worker_entry();
     #[cfg(target_os = "linux")]
     xopilot::services::managed_execution::worker_entry();
+    xopilot::services::app_log::init();
+    xopilot::services::app_log::install_panic_hook();
     xopilot::flow_trace::begin("Запуск Xopilot");
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn,xopilot=info")),
-        )
-        .init();
+    {
+        use tracing_subscriber::prelude::*;
+        let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+            .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn,xopilot=info"));
+        let _ = tracing_subscriber::registry()
+            .with(filter)
+            .with(tracing_subscriber::fmt::layer())
+            .with(xopilot::services::app_log::layer())
+            .try_init();
+    }
     xopilot::flow_trace::step("Настроено логирование");
 
     #[cfg(target_os = "android")]
@@ -115,6 +121,11 @@ fn main() {
         )
         .launch(xopilot::app::main::build_app_ui);
 
+    xopilot::services::app_log::record(
+        "INFO",
+        "app.lifecycle",
+        "Xopilot exiting",
+    );
     xopilot::flow_trace::end("Завершение Xopilot");
 }
 

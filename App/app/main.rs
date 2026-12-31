@@ -82,6 +82,10 @@ pub fn build_app_ui() -> Element {
     let state = use_context_provider(|| {
         Signal::new_in_scope(
             AppState {
+                sidebar: Some(Signal::new_in_scope(
+                    false,
+                    dioxus::core::ScopeId::ROOT,
+                )),
                 theme: "light".into(),
                 ..Default::default()
             },
@@ -192,6 +196,7 @@ fn AppStyles() -> Element {
 /// Компоновка отдельно от инициализации: её можно проверить на тестовой базе.
 #[component]
 pub fn build_window() -> Element {
+    use_context_provider(chat::timer::Timers::new);
     #[cfg(all(
         feature = "desktop",
         not(target_os = "android")
@@ -334,6 +339,8 @@ pub fn build_window() -> Element {
     )))]
     let main_content =
         rsx! { chat::chat::build_chat {} {pet} };
+    let privacy_blur =
+        use_memo(move || state.read().privacy_blur_media)();
     rsx! {
         document::Title {
             "Xopilot"
@@ -353,7 +360,9 @@ pub fn build_window() -> Element {
             class: "app",
             lang: crate::app::i18n::code(),
             "data-theme": theme,
+            "data-privacy-blur": if privacy_blur { "true" } else { "false" },
             "data-platform": if cfg!(target_os = "android") { "android" } else { "desktop" },
+            "data-os": std::env::consts::OS,
             "data-ready": ready.to_string(),
             "data-dev-test": cfg!(feature = "dev-test").to_string(),
             super::theme::background::BackgroundLayer {}
@@ -393,6 +402,7 @@ pub fn build_window() -> Element {
                     }
                     dialogs::build_overlay {
                     }
+                    chat::timer::Host {}
                     menu::menu::build_menu_overlay {
                     }
                 }

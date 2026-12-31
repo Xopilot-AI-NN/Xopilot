@@ -159,50 +159,99 @@ fn MediaCard(
     let mut loading = use_signal(|| false);
     let mut opening = use_signal(|| false);
     let mut error = use_signal(|| None::<String>);
+    let mut started = use_signal(|| false);
     let remote = matches!(source, Source::Remote(_));
+    let local_video_path = match &source {
+        Source::Local { path, .. } if format.video() => {
+            Some(path.clone())
+        }
+        _ => None,
+    };
+    let poster = use_resource(move || {
+        let path = local_video_path.clone();
+        async move {
+            let path = path?;
+            services::runtime::blocking(move || {
+                services::attachments::video_thumbnail_data_url(
+                    Path::new(&path),
+                )
+            })
+            .await
+            .ok()
+        }
+    });
+
+    let start_load = {
+        let (id, source, cancellation) = (
+            id.clone(),
+            source.clone(),
+            cancellation.clone(),
+        );
+        move || {
+            let (id, source, cancellation) = (
+                id.clone(),
+                source.clone(),
+                cancellation.clone(),
+            );
+            error.set(None);
+            loading.set(true);
+            spawn(async move {
+                let result = async {
+                    let permit = tokio::select! {
+                        _ = cancellation.cancelled() => anyhow::bail!("Загрузка отменена"),
+                        permit = LOAD_SLOT.acquire() => permit.context("Очередь загрузки медиа закрыта")?,
+                    };
+                    let bytes = services::runtime::background(async move {
+                        tokio::select! {
+                            _ = cancellation.cancelled() => anyhow::bail!("Загрузка отменена"),
+                            result = source.read(format) => result,
+                        }
+                    }).await?;
+                    let transferred =
+                        transfer(id, format, bytes).await;
+                    drop(permit);
+                    transferred
+                }
+                .await;
+                loading.set(false);
+                if let Err(failure) = result {
+                    error.set(Some(failure.to_string()));
+                }
+            });
+        }
+    };
+
+    // Auto-prepare local attachments so the player appears immediately in chat.
+    use_effect({
+        let mut start_load = start_load.clone();
+        move || {
+            if !remote && !*started.peek() {
+                started.set(true);
+                start_load();
+            }
+        }
+    });
+
+    let poster_url = poster.read().clone().flatten();
+    let media_class = if format.video() {
+        "chat-media is-video"
+    } else {
+        "chat-media is-audio"
+    };
 
     rsx! {
-        section { id: id.clone(), class: "chat-media", "aria-label": "Медиа: {label}",
-            style: "margin-block: 8px; overflow-wrap: anywhere; white-space: normal",
-            div { "{label}" }
-            if format.video() {
-                video { controls: true, playsinline: true, preload: "metadata", hidden: true, style: "max-width: 100%; max-height: 65vh", "aria-label": "{label}" }
-            } else {
-                audio { controls: true, preload: "metadata", hidden: true, style: "max-width: 100%", "aria-label": "{label}" }
-            }
-            div { class: "chat-media-actions", style: "display: flex; flex-wrap: wrap; gap: 6px",
-                span { "data-chat-media-load": "",
-                button { class: "button", disabled: *loading.read(),
-                    onclick: {
-                        let (id, source, cancellation) = (id.clone(), source.clone(), cancellation.clone());
-                        move |_| {
-                            let Ok(permit) = LOAD_SLOT.try_acquire() else {
-                                if !*loading.peek() { error.set(Some("Дождитесь загрузки другого медиа".into())); }
-                                return;
-                            };
-                            let (id, source, cancellation) = (id.clone(), source.clone(), cancellation.clone());
-                            error.set(None);
-                            loading.set(true);
-                            spawn(async move {
-                                let result = async {
-                                    let bytes = services::runtime::background(async move {
-                                        tokio::select! {
-                                            _ = cancellation.cancelled() => anyhow::bail!("Загрузка отменена"),
-                                            result = source.read(format) => result,
-                                        }
-                                    }).await?;
-                                    transfer(id, format, bytes).await
-                                }.await;
-                                drop(permit);
-                                loading.set(false);
-                                if let Err(failure) = result { error.set(Some(failure.to_string())); }
-                            });
-                        }
-                    },
-                    if *loading.read() { "Загрузка…" } else if remote { "Загрузить HTTPS-медиа" } else { "Подготовить плеер" }
-                }
-                }
-                button { class: "button", disabled: *opening.read(),
+        section {
+            id: id.clone(),
+            class: media_class,
+            "aria-label": "Медиа: {label}",
+            div { class: "chat-media-header",
+                span { class: "chat-media-title", title: "{label}", "{label}" }
+                button {
+                    class: "chat-media-open-icon",
+                    r#type: "button",
+                    title: "Открыть внешне",
+                    "aria-label": "Открыть внешне",
+                    disabled: *opening.read(),
                     onclick: move |_| {
                         if *opening.peek() { return; }
                         let source = source.clone();
@@ -214,12 +263,87 @@ fn MediaCard(
                             if let Err(failure) = result { error.set(Some(failure.to_string())); }
                         });
                     },
-                    "Открыть внешне"
+                    crate::app::shared::icons::build_icon { name: "open_in_new" }
                 }
             }
-            div { "data-chat-media-status": "", role: "status" }
+            if format.video() {
+                video {
+                    class: "chat-media-video",
+                    controls: true,
+                    playsinline: true,
+                    preload: "metadata",
+                    poster: poster_url.clone(),
+                    hidden: true,
+                    "aria-label": "{label}",
+                }
+            } else {
+                audio {
+                    class: "chat-media-audio",
+                    controls: true,
+                    preload: "metadata",
+                    hidden: true,
+                    "aria-label": "{label}",
+                }
+            }
+            div { class: "chat-media-load", "data-chat-media-load": "",
+                if remote {
+                    button {
+                        class: "chat-media-load-btn",
+                        r#type: "button",
+                        disabled: *loading.read(),
+                        onclick: {
+                            let mut start_load = start_load.clone();
+                            move |_| start_load()
+                        },
+                        crate::app::shared::icons::build_icon { name: "play_arrow" }
+                        if *loading.read() { "Загрузка…" } else { "Загрузить HTTPS-медиа" }
+                    }
+                } else if format.video() {
+                    div { class: "chat-media-poster",
+                        if let Some(url) = poster_url {
+                            img {
+                                class: "chat-media-poster-img",
+                                src: "{url}",
+                                alt: "{label}",
+                            }
+                        }
+                        if error.read().is_some() {
+                            button {
+                                class: "chat-media-play-btn",
+                                r#type: "button",
+                                title: "Повторить загрузку",
+                                "aria-label": "Повторить загрузку",
+                                onclick: {
+                                    let mut start_load = start_load.clone();
+                                    move |_| start_load()
+                                },
+                                crate::app::shared::icons::build_icon { name: "refresh" }
+                            }
+                        } else {
+                            span { class: "chat-media-loading-badge",
+                                crate::app::shared::icons::build_icon { name: "play_arrow" }
+                                if *loading.read() { "Загрузка…" } else { "Плеер…" }
+                            }
+                        }
+                    }
+                } else if error.read().is_some() {
+                    button {
+                        class: "chat-media-load-btn",
+                        r#type: "button",
+                        onclick: {
+                            let mut start_load = start_load.clone();
+                            move |_| start_load()
+                        },
+                        crate::app::shared::icons::build_icon { name: "refresh" }
+                        "Повторить загрузку"
+                    }
+                } else {
+                    small { class: "chat-media-loading-text", "Загрузка аудио…" }
+                }
+            }
+            div { class: "chat-media-status", "data-chat-media-status": "", role: "status" }
             if let Some(error) = error.read().as_ref() {
-                small { role: "alert", "{error}" }
+                small { class: "chat-media-error", role: "alert", "{error}" }
             }
         }
     }

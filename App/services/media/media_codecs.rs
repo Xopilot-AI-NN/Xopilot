@@ -388,6 +388,7 @@ pub(super) fn prepare(
         frames: Vec::new(),
         audio: None,
         warning: String::new(),
+        transcript: None,
     };
     if is_video {
         let (frames, duration) = video(bytes, token)?;

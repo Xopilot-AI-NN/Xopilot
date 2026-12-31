@@ -27,8 +27,9 @@ pub(crate) fn VirtualModels(
     let (top, visible_height) = viewport();
     let range =
         visible_rows(len, row_px, top, visible_height);
-    let before = row_px * range.start;
-    let after = row_px * (len - range.end);
+    // При замене двух отступов WebKit успевает уменьшить scrollHeight и
+    // сбрасывает scrollTop. Высота списка должна зависеть только от данных.
+    let total = len * row_px;
     rsx! {
         div { class: "virtual-model-list", role: "region", "aria-label": label, tabindex: "0",
             "data-model-count": "{model_count.unwrap_or(len)}",
@@ -40,14 +41,18 @@ pub(crate) fn VirtualModels(
                     viewport.set((top, view));
                 }
             },
-            if before > 0 {
-                div { "aria-hidden": "true", style: "height:{before}px;" }
-            }
-            for index in range {
-                div { key: "{index}", class: "virtual-model-row", style: "height:{row_px}px;", {row.call(index)} }
-            }
-            if after > 0 {
-                div { "aria-hidden": "true", style: "height:{after}px;" }
+            div { role: "list", style: "position:relative;height:{total}px;",
+                for index in range {
+                    div {
+                        key: "{index}",
+                        class: "virtual-model-row",
+                        role: "listitem",
+                        "aria-posinset": index + 1,
+                        "aria-setsize": len,
+                        style: "position:absolute;inset-inline:0;top:{index * row_px}px;height:{row_px}px;",
+                        {row.call(index)}
+                    }
+                }
             }
         }
     }

@@ -202,6 +202,25 @@ pub async fn generate_reply(
 pub async fn check_connection(
     config: &ApiConfig,
 ) -> Result<Vec<String>> {
+    if super::codex_auth::is_codex_url(&config.url) {
+        let store = super::REQUEST_STORE
+            .try_with(Clone::clone)
+            .ok();
+        if let Some(store) = store
+            && let Ok(models) =
+                super::codex_auth::fetch_models(&store)
+                    .await
+        {
+            return Ok(models
+                .into_iter()
+                .map(|m| m.id)
+                .collect());
+        }
+        return Ok(super::codex_auth::DEFAULT_MODELS
+            .iter()
+            .map(|(id, _)| (*id).to_owned())
+            .collect());
+    }
     let config = config.validate()?;
     match list_models(
         &config,
@@ -243,6 +262,40 @@ pub(super) async fn list_models(
     config: &ApiConfig,
     redirects: reqwest::redirect::Policy,
 ) -> Result<ModelCatalog> {
+    if super::codex_auth::is_codex_url(&config.url) {
+        let store = super::REQUEST_STORE
+            .try_with(Clone::clone)
+            .ok();
+        if let Some(store) = store
+            && let Ok(models) =
+                super::codex_auth::fetch_models(&store)
+                    .await
+        {
+            return Ok(ModelCatalog::Models(
+                models
+                    .into_iter()
+                    .map(|m| CatalogEntry {
+                        id: m.id,
+                        name: m.name,
+                        input_token_limit: m
+                            .input_token_limit,
+                        context_length: m.input_token_limit,
+                    })
+                    .collect(),
+            ));
+        }
+        return Ok(ModelCatalog::Models(
+            super::codex_auth::DEFAULT_MODELS
+                .iter()
+                .map(|(id, name)| CatalogEntry {
+                    id: (*id).to_owned(),
+                    name: (*name).to_owned(),
+                    input_token_limit: None,
+                    context_length: None,
+                })
+                .collect(),
+        ));
+    }
     let client = http_client::builder()?
         .connect_timeout(Duration::from_secs(5))
         .timeout(Duration::from_secs(15))
@@ -433,6 +486,16 @@ pub(crate) async fn generate_chat_reply(
     allow_inline: bool,
     metrics: Option<&metrics::Accumulator>,
 ) -> Result<ChatReply> {
+    if super::codex_auth::is_codex_url(&config.url) {
+        return super::responses::generate_codex_reply(
+            &config.model,
+            messages,
+            cancelled,
+            updates,
+            metrics,
+        )
+        .await;
+    }
     receive_chat_reply(
         config,
         messages,
@@ -452,6 +515,17 @@ pub(crate) async fn generate_follow_ups(
 ) -> Result<String> {
     let (updates, _) =
         tokio::sync::mpsc::unbounded_channel();
+    if super::codex_auth::is_codex_url(&config.url) {
+        return Ok(super::responses::generate_codex_reply(
+            &config.model,
+            messages,
+            cancelled,
+            updates,
+            metrics,
+        )
+        .await?
+        .text);
+    }
     Ok(receive_chat_reply(
         config,
         messages,

@@ -102,9 +102,9 @@ pub(super) fn build_model_picker() -> Element {
     rsx! {
         button {
             id: TRIGGER, class: "model-button tone-ai",
-            title: if model.is_empty() { "Выбор модели".to_owned() } else { format!("Выбор модели · {model}") },
+            title: if model.is_empty() { tr("Выбор модели").to_owned() } else { format!("{} · {model}", tr("Выбор модели")) },
             "aria-label": tr("Выбор модели"),
-            "aria-description": if model.is_empty() { "Модель не выбрана".to_owned() } else { format!("Активная модель: {model}") },
+            "aria-description": if model.is_empty() { tr("Модель не выбрана").to_owned() } else { format!("{}: {model}", tr("Активная модель")) },
             "aria-haspopup": "dialog", "aria-expanded": *open.read(),
             "aria-controls": open.read().then_some(if confirmation.read().is_some() { TRUST_MENU } else { MENU }),
             onclick: move |_| { if *open.peek() { close(); } else { open.set(true); } },
@@ -120,7 +120,7 @@ pub(super) fn build_model_picker() -> Element {
             }
             span { class: "model-name",
                 if model.is_empty() {
-                    span { class: "desktop-model-label", {tr("Модель не выбрана")} }
+                    span { class: "desktop-model-label", {tr("Выбрать модель")} }
                     span { class: "mobile-model-label", {tr("Модель")} }
                 } else { "{model_label}" }
             }

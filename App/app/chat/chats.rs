@@ -105,7 +105,7 @@ pub fn build_chats_dialog() -> Element {
                                 {crate::app::i18n::chat_title(&item.title)}
                             }
                             small {
-                                {crate::app::i18n::message_count(item.count)}
+                                {crate::app::i18n::chat_subtitle(item.workspace_name.as_deref(), item.count)}
                             }
                             ChatActivity { busy, unread }
                         }

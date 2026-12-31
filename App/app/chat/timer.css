@@ -1,0 +1,45 @@
+.timer-badge, .prompt-timer header, .timer-delay, .timer-entry {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+.timer-badge {
+    border: 0;
+    border-radius: 20px;
+    background: var(--raised);
+    color: var(--accent);
+    gap: 4px;
+    padding: 6px 10px;
+}
+.confirmation.prompt-timer {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+    width: min(480px, 100%);
+    max-height: 100%;
+    overflow: auto;
+    overflow-wrap: anywhere;
+    padding: clamp(16px, 4vw, 24px);
+}
+.prompt-timer header { color: var(--accent); }
+.prompt-timer header h2 { color: var(--text); margin: 0 auto 0 0; }
+.prompt-timer :is(textarea, input, select), .timer-list {
+    background: var(--raised);
+    color: var(--text);
+    border: 1px solid var(--edge);
+    border-radius: 14px;
+    padding: 10px 12px;
+    font: inherit;
+    min-width: 0;
+}
+.prompt-timer textarea { resize: vertical; min-height: 74px; line-height: 1.45; }
+.timer-delay input { width: 7em; }
+.timer-delay select { flex: 1; }
+.prompt-timer small { color: var(--muted); line-height: 1.45; }
+.prompt-timer [role="alert"] { color: var(--danger, #c94545); }
+.timer-list { max-height: 24vh; overflow: auto; padding-block: 0; }
+.timer-entry { padding: 10px 0; }
+.timer-entry + .timer-entry { border-top: 1px solid var(--edge); }
+.timer-entry > div { flex: 1; min-width: 0; }
+.timer-entry > div > * { display:block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.timer-entry strong { color: var(--accent); font-variant-numeric: tabular-nums; }

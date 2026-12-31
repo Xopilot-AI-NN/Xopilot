@@ -691,13 +691,13 @@ pub fn build_canvas_dialog() -> Element {
                             div { class: "canvas-pane-heading",
                                 span { {tr(source_label)} }
                                 div { class: "canvas-source-tools",
-                                    for (command, icon, label) in [("undo", "↶", "Отменить правку"), ("redo", "↷", "Повторить правку")] {
+                                    for (command, label) in [("undo", "Отменить правку"), ("redo", "Повторить правку")] {
                                         button {
                                             class: "canvas-tool", title: tr(label), "aria-label": tr(label),
                                             onclick: move |_| {
                                                 document::eval(&format!("const field = document.getElementById('canvas-content'); if (field && !field.closest('[hidden], [inert]')) {{ field.focus(); document.execCommand('{command}'); }}"));
                                             },
-                                            span { class: "canvas-history-icon", "aria-hidden": "true", "{icon}" }
+                                            icons::build_icon { name: command }
                                         }
                                     }
                                     button {

@@ -22,6 +22,11 @@
 }
 
 .chat-metric-count { color: var(--text); font-weight: 600; }
+.chat-metric-total { display: none; }
+@container project-chat (max-width: 550px) {
+    .chat-metric-breakdown { display: none; }
+    .chat-metric-total { display: inline; }
+}
 .chat-metric-percent {
     padding: 1px 5px;
     border-radius: 5px;
@@ -54,6 +59,7 @@
 .chat-metric-detail .progress-track { width: 100%; margin-block: 2px; }
 
 @media (max-width: 599px) {
-    .chat-metric-caption, .chat-metric-percent { display: none; }
+    .chat-metric-caption, .chat-metric-percent, .chat-metric-breakdown { display: none; }
+    .chat-metric-total { display: inline; }
     .chat-generation-metrics > summary { padding-inline: 5px; gap: 3px; font-size: 11px; }
 }

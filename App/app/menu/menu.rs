@@ -53,13 +53,20 @@ fn use_profile_summary(
     state: Signal<AppState>,
 ) -> ProfileSummary {
     let mut summary = use_signal(ProfileSummary::default);
+    // The window is keyed by session. Reload on account changes, not on
+    // drawer toggles or every edit to the chat draft.
+    let refresh = use_memo(move || {
+        let app = state.read();
+        (app.ready, app.screen == Screen::Account)
+    });
     let _load = use_resource(move || {
-        let _refresh = {
-            let app = state.read();
-            (app.screen == Screen::Account, app.sidebar)
-        };
+        let (ready, account) = refresh();
         async move {
-            let Ok(store) = state::store(state) else {
+            if !ready || account {
+                return;
+            }
+            let Some(store) = state.peek().store.clone()
+            else {
                 return;
             };
             let loaded = services::runtime::blocking(move || {
@@ -92,11 +99,11 @@ fn use_profile_summary(
 /// Строит основную панель навигации.
 #[component]
 pub fn build_menu() -> Element {
-    let mut state = use_context::<Signal<AppState>>();
+    let state = use_context::<Signal<AppState>>();
     let profile = use_profile_summary(state);
     let (open, changing_chat) = use_memo(move || {
         let app = state.read();
-        (app.sidebar, app.changing_chat)
+        (app.sidebar_open(), app.changing_chat)
     })();
     rsx! {
         aside {
@@ -109,7 +116,7 @@ pub fn build_menu() -> Element {
                     icon: "menu",
                     label: tr("Открыть меню"),
                     size: 50,
-                    onclick: move |_| state.write().sidebar = true,
+                    onclick: move |_| state.peek().set_sidebar(true),
                 }
                 brand::build_brand_button {
                     icon: "add_comment",
@@ -167,7 +174,7 @@ pub fn build_menu() -> Element {
 /// Открывает доступное выдвижное меню на узком экране.
 #[component]
 pub fn build_menu_overlay() -> Element {
-    let mut state = use_context::<Signal<AppState>>();
+    let state = use_context::<Signal<AppState>>();
     use_future(move || async move {
         let mut shortcuts = document::eval(
             r#"
@@ -232,25 +239,34 @@ pub fn build_menu_overlay() -> Element {
     };
     let profile = use_profile_summary(state);
     let mut projects = use_signal(|| false);
+    let mut tab_switched = use_signal(|| false);
     let mut pins = use_signal(Pins::new);
     let toggle = use_callback(move |key: String| {
         toggle_pin(state, pins, key)
     });
     let mut selected = use_signal(|| None::<i64>);
-    let open = use_memo(move || state.read().sidebar)();
+    let open =
+        use_memo(move || state.read().sidebar_open())();
     let changing_chat =
         use_memo(move || state.read().changing_chat)();
-    use_effect(use_reactive((&open,), move |(open,)| {
-        if open {
+    let ready = use_memo(move || state.read().ready);
+    use_effect(move || {
+        if ready() {
             spawn(async move {
                 let result = async {
                     let store = state::store(state)?;
                     let saved = services::runtime::blocking(move || store.with(|db| services::db::read_json::<Pins>(db,PIN_KEY))).await?;
-                    pins.set(saved);
+                    if *pins.peek() != saved {
+                        pins.set(saved);
+                    }
                     Ok(())
                 }.await;
                 state::report(state, result);
             });
+        }
+    });
+    use_effect(use_reactive((&open,), move |(open,)| {
+        if open {
             #[cfg(target_os = "android")]
             {
                 spawn(async move {
@@ -264,7 +280,7 @@ pub fn build_menu_overlay() -> Element {
                         .ok()
                         .and_then(|value| value.as_bool())
                         == Some(true)
-                        && state.peek().sidebar
+                        && state.peek().sidebar_open()
                     {
                         crate::app::shared::android_drawer::hide_keyboard(webview);
                     }
@@ -291,6 +307,15 @@ pub fn build_menu_overlay() -> Element {
             document::eval(
                 r#"
                 await new Promise(requestAnimationFrame);
+                const drawer = document.querySelector('.app[data-os="linux"] .drawer-layer:not(.open) > .drawer');
+                if (drawer) {
+                    const slide = drawer.getAnimations().find(a => a.transitionProperty === 'transform');
+                    if (slide) {
+                        const focused = document.activeElement;
+                        try { await slide.finished; } catch { return; }
+                        if (!drawer.isConnected || document.activeElement !== focused) return;
+                    }
+                }
                 if (!document.querySelector('[aria-modal="true"]')) {
                     document.getElementById('chat-prompt')?.focus({preventScroll:true});
                 }
@@ -308,7 +333,7 @@ pub fn build_menu_overlay() -> Element {
                 class: "drawer-scrim",
                 "aria-label": tr("Закрыть меню"),
                 tabindex: -1,
-                onclick: move |_| state.write().sidebar = false,
+                onclick: move |_| state.peek().set_sidebar(false),
             }
             aside {
                 class: "drawer",
@@ -319,60 +344,76 @@ pub fn build_menu_overlay() -> Element {
                 onkeydown: move |event| {
                     if event.key() == Key::Escape {
                         event.stop_propagation();
-                        state.write().sidebar = false;
+                        state.peek().set_sidebar(false);
                     }
                 },
                 div { class:"drawer-tabs",
                     for (tab,label) in [(false,"Чаты"),(true,"Рабочие пространства")] {
-                        button { "aria-pressed":projects()==tab, onclick: move |_| {selected.set(None);projects.set(tab);}, {tr(label)} }
+                        button {
+                            "aria-pressed": projects() == tab,
+                            onclick: move |_| {
+                                if projects() != tab {
+                                    tab_switched.set(true);
+                                }
+                                selected.set(None);
+                                projects.set(tab);
+                            },
+                            {tr(label)}
+                        }
                     }
                 }
-                if projects() && open {
-                    DrawerProjects { pins, toggle }
-                } else {
-                nav {
-                    class: "drawer-navigation",
-                    button {
-                        class: "drawer-item",
-                        disabled: changing_chat,
-                        onclick: move |_| {
-                            spawn(async move {
-                                let result = state::new_chat(state).await;
-                                state::report(state, result);
-                            });
-                        },
-                        span {
-                            class: "drawer-badge tone-create",
-                            icons::build_icon {
-                                name: "add_comment",
-                            }
-                        }
-                        span {
-                            {tr("Новый чат")}
-                        }
-                    }
-                    for (icon, label, screen) in [
-                        ("chat_bubble_outline", "Все чаты", Screen::Chats),
-                        ("library_books_outlined", "Материалы", Screen::Materials),
-                        ("lock_outlined", "Защищённые чаты", Screen::Private),
-                    ]
-                    {
-                        button {
-                            class: "drawer-item",
-                            onclick: move |_| state::navigate(state, screen),
-                            span {
-                                class: "drawer-badge tone-navigate",
-                                icons::build_icon {
-                                    name: icon,
+                div {
+                    key: if projects() { "drawer-tab-projects" } else { "drawer-tab-chats" },
+                    class: "drawer-tab-panel",
+                    "data-tab": if projects() { "projects" } else { "chats" },
+                    "data-switched": if tab_switched() { "true" } else { "false" },
+                    if projects() {
+                        DrawerProjects { pins, toggle }
+                    } else {
+                        nav {
+                            class: "drawer-navigation",
+                            button {
+                                class: "drawer-item",
+                                disabled: changing_chat,
+                                onclick: move |_| {
+                                    spawn(async move {
+                                        let result = state::new_chat(state).await;
+                                        state::report(state, result);
+                                    });
+                                },
+                                span {
+                                    class: "drawer-badge tone-create",
+                                    icons::build_icon {
+                                        name: "add_comment",
+                                    }
+                                }
+                                span {
+                                    {tr("Новый чат")}
                                 }
                             }
-                            span {
-                                {tr(label)}
+                            for (icon, label, screen) in [
+                                ("chat_bubble_outline", "Все чаты", Screen::Chats),
+                                ("library_books_outlined", "Материалы", Screen::Materials),
+                                ("lock_outlined", "Защищённые чаты", Screen::Private),
+                            ]
+                            {
+                                button {
+                                    class: "drawer-item",
+                                    onclick: move |_| state::navigate(state, screen),
+                                    span {
+                                        class: "drawer-badge tone-navigate",
+                                        icons::build_icon {
+                                            name: icon,
+                                        }
+                                    }
+                                    span {
+                                        {tr(label)}
+                                    }
+                                }
                             }
                         }
+                        DrawerHistory { selected, pins }
                     }
-                }
-                DrawerHistory { selected, pins }
                 }
                 div {
                     class: "drawer-bottom drawer-account-row",
@@ -433,13 +474,22 @@ fn ChatActions(
         popover::build_popover {
             key: "{confirm}",
             id: "drawer-chat-actions",
-            anchor: "drawer-chat-{id}",
+            anchor: "drawer-chat-more-{id}",
             role: "dialog",
             label: tr("Действия чата"),
             onclose: move |_| selected.set(None),
             if confirm() {
-                p { class: "popover-description", {tr("Удалить чат?")} }
-                button { class: "popup-item", onclick: move |_| selected.set(None), {tr("Отмена")} }
+                p {
+                    class: "popover-description",
+                    style: "margin: 0 0 4px; padding: 6px 12px 8px; font-weight: 600; font-size: 13px; border-bottom: 1px solid var(--line);",
+                    {tr("Удалить чат?")}
+                }
+                button {
+                    class: "popup-item",
+                    onclick: move |_| selected.set(None),
+                    icons::build_icon { name: "close" }
+                    {tr("Отмена")}
+                }
                 button {
                     class: "popup-item danger",
                     disabled: locked,
@@ -458,7 +508,7 @@ fn ChatActions(
                     onclick: move |_| {
                         selected.set(None);
                         if state.peek().active == Some(id) {
-                            state.write().sidebar = false;
+                            state.peek().set_sidebar(false);
                             return;
                         }
                         dioxus::core::spawn_forever(async move {
@@ -468,16 +518,24 @@ fn ChatActions(
                     icons::build_icon { name: "chat_bubble_outline" }
                     {tr("Открыть")}
                 }
-                button { class:"popup-item",
+                button {
+                    class: "popup-item",
                     onclick: move |_| { selected.set(None); toggle.call(format!("chat:{id}")); },
-                    if pins.read().contains(&format!("chat:{id}")) { "★ " {tr("Открепить")} } else { "☆ " {tr("Закрепить")} }
+                    icons::build_icon {
+                        name: if pins.read().contains(&format!("chat:{id}")) {
+                            "star"
+                        } else {
+                            "star_outline"
+                        }
+                    }
+                    if pins.read().contains(&format!("chat:{id}")) { {tr("Открепить")} } else { {tr("Закрепить")} }
                 }
                 button {
                     class: "popup-item",
                     onclick: move |_| {
                         selected.set(None);
                         let mut app = state.write();
-                        app.sidebar = false;
+                        app.set_sidebar(false);
                         app.chat_edit = Some(id);
                     },
                     icons::build_icon { name: "edit" }
@@ -500,7 +558,9 @@ fn DrawerHistory(
     pins: Signal<Pins>,
     mut selected: Signal<Option<i64>>,
 ) -> Element {
-    let mut state = use_context::<Signal<AppState>>();
+    let state = use_context::<Signal<AppState>>();
+    const PAGE: usize = 36;
+    let mut limit = use_signal(|| PAGE);
     let mut query = use_signal(String::new);
     let mut long_press_token = use_signal(|| 0u64);
     let mut long_press_opened = use_signal(|| None::<i64>);
@@ -537,6 +597,9 @@ fn DrawerHistory(
     });
     let changing_chat =
         use_memo(move || state.read().changing_chat)();
+    let rows = rows.read();
+    let visible = limit();
+    let more = rows.len() > visible;
     rsx! {
         div { class: "drawer-history",
             h3 { {tr("Ваши чаты")} }
@@ -547,70 +610,86 @@ fn DrawerHistory(
                     placeholder: tr("Найти чат"),
                     "aria-label": tr("Найти чат"),
                     value: "{query}",
-                    oninput: move |e| query.set(e.value()),
+                    oninput: move |e| {
+                        limit.set(PAGE);
+                        query.set(e.value());
+                    },
                 }
             }
             div { class: "recent-chats",
-                for (chat, active, busy, unread) in rows() {
-                    button {
+                onscroll: move |event| {
+                    let remaining = f64::from(event.scroll_height() - event.client_height()) - event.scroll_top();
+                    if more && remaining < 360.0 && *limit.peek() == visible {
+                        limit.set(visible + PAGE);
+                    }
+                },
+                for (chat, active, busy, unread) in rows.iter().take(visible).cloned() {
+                    div {
                         key: "{chat.id}",
-                        class: if active { "recent-chat active" } else { "recent-chat" },
-                        disabled: changing_chat,
-                        id: "drawer-chat-{chat.id}",
-                        "aria-haspopup": "dialog",
-                        "aria-expanded": selected() == Some(chat.id),
-                        "data-status": busy.then_some("busy").or_else(|| unread.then_some("unread")),
-                        onpointerdown: move |event| {
-                            if changing_chat || event.pointer_type() != "touch" {
-                                return;
-                            }
-                            let next = long_press_token.peek().wrapping_add(1);
-                            long_press_token.set(next);
-                            let id = chat.id;
-                            spawn(async move {
-                                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-                                if *long_press_token.peek() == next {
-                                    long_press_opened.set(Some(id));
-                                    selected.set(Some(id));
-                                }
-                            });
-                        },
-                        onpointerup: move |_| {
-                            let next = long_press_token.peek().wrapping_add(1);
-                            long_press_token.set(next);
-                        },
-                        onpointercancel: move |_| {
-                            let next = long_press_token.peek().wrapping_add(1);
-                            long_press_token.set(next);
-                        },
-                        onpointerleave: move |_| {
-                            let next = long_press_token.peek().wrapping_add(1);
-                            long_press_token.set(next);
-                        },
-                        onclick: move |_| {
-                            if *long_press_opened.peek() == Some(chat.id) {
-                                long_press_opened.set(None);
-                                return;
-                            }
-                            if state.peek().active == Some(chat.id) {
-                                state.write().sidebar = false;
-                                return;
-                            }
-                            let id = chat.id;
-                            dioxus::core::spawn_forever(async move {
-                                state::report(state, state::switch_chat(state, id).await);
-                            });
-                        },
+                        class: "recent-chat-row",
+                        "data-highlighted": active || selected() == Some(chat.id),
                         oncontextmenu: move |event| {
                             event.prevent_default();
                             if !changing_chat { selected.set(Some(chat.id)); }
                         },
-                        icons::build_icon { name: "chat_bubble_outline" }
-                        span { class: "recent-chat-copy",
-                            strong { if pins.read().contains(&format!("chat:{}",chat.id)) { "★ " } {crate::app::i18n::chat_title(&chat.title)} }
-                            small { {crate::app::i18n::message_count(chat.count)} }
-                        }
-                        span { class: "recent-chat-tail",
+                        onkeydown: move |event| {
+                            long_press_opened.set(None);
+                            if !changing_chat && (event.key() == Key::ContextMenu ||
+                                (event.key() == Key::F10 && event.modifiers().shift())) {
+                                event.prevent_default();
+                                event.stop_propagation();
+                                selected.set(Some(chat.id));
+                            }
+                        },
+                        button {
+                            class: if active { "recent-chat active" } else { "recent-chat" },
+                            disabled: changing_chat,
+                            id: "drawer-chat-{chat.id}",
+                            "aria-current": active,
+                            "aria-keyshortcuts": "Shift+F10",
+                            "data-status": busy.then_some("busy").or_else(|| unread.then_some("unread")),
+                            onpointerdown: move |event| {
+                                long_press_opened.set(None);
+                                if changing_chat || event.pointer_type() != "touch" {
+                                    return;
+                                }
+                                let next = long_press_token.peek().wrapping_add(1);
+                                long_press_token.set(next);
+                                let id = chat.id;
+                                spawn(async move {
+                                    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                                    if *long_press_token.peek() == next {
+                                        long_press_opened.set(Some(id));
+                                        selected.set(Some(id));
+                                    }
+                                });
+                            },
+                            onpointerup: move |_| {
+                                let next = long_press_token.peek().wrapping_add(1);
+                                long_press_token.set(next);
+                            },
+                            onpointercancel: move |_| {
+                                let next = long_press_token.peek().wrapping_add(1);
+                                long_press_token.set(next);
+                            },
+                            onpointerleave: move |_| {
+                                let next = long_press_token.peek().wrapping_add(1);
+                                long_press_token.set(next);
+                            },
+                            onclick: move |_| {
+                                if *long_press_opened.peek() == Some(chat.id) {
+                                    long_press_opened.set(None);
+                                    return;
+                                }
+                                if state.peek().active == Some(chat.id) {
+                                    state.peek().set_sidebar(false);
+                                    return;
+                                }
+                                let id = chat.id;
+                                dioxus::core::spawn_forever(async move {
+                                    state::report(state, state::switch_chat(state, id).await);
+                                });
+                            },
                             if busy {
                                 span {
                                     class: "recent-chat-spinner",
@@ -623,17 +702,33 @@ fn DrawerHistory(
                                     title: tr("Новый ответ"),
                                     "aria-hidden": "true",
                                 }
+                            } else {
+                                icons::build_icon { name: "chat_bubble_outline" }
                             }
-                            span {
-                                class: "recent-chat-more",
-                                title: tr("Действия чата"),
-                                onclick: move |event| {
-                                    event.stop_propagation();
-                                    if !changing_chat { selected.set(Some(chat.id)); }
-                                },
-                                icons::build_icon { name: "more_horiz" }
+                            span { class: "recent-chat-copy",
+                                strong { if pins.read().contains(&format!("chat:{}",chat.id)) { "★ " } {crate::app::i18n::chat_title(&chat.title)} }
+                                small { {crate::app::i18n::chat_subtitle(chat.workspace_name.as_deref(), chat.count)} }
                             }
                         }
+                        button {
+                            class: "recent-chat-more",
+                            id: "drawer-chat-more-{chat.id}",
+                            r#type: "button",
+                            disabled: changing_chat,
+                            title: tr("Действия чата"),
+                            "aria-label": format!("{} · {}", tr("Действия чата"), crate::app::i18n::chat_title(&chat.title)),
+                            "aria-haspopup": "dialog",
+                            "aria-expanded": selected() == Some(chat.id),
+                            "aria-controls": (selected() == Some(chat.id)).then_some("drawer-chat-actions"),
+                            onclick: move |_| selected.set(Some(chat.id)),
+                            icons::build_icon { name: "more_horiz" }
+                        }
+                    }
+                }
+                if more {
+                    button { class: "button", r#type: "button",
+                        onclick: move |_| limit.set(visible + PAGE),
+                        {tr("Показать ещё")}
                     }
                 }
             }
@@ -685,21 +780,25 @@ fn DrawerProjects(
     let mut state = use_context::<Signal<AppState>>();
     let mut query = use_signal(String::new);
     let mut items = use_signal(Vec::new);
-    use_future(move || async move {
-        let result = async {
-            let store = state::store(state)?;
-            let data =
-                services::runtime::blocking(move || {
-                    services::workspaces::list_workspaces(
-                        &store,
-                    )
-                })
-                .await?;
-            items.set(data.items);
-            Ok(())
+    // Keep the selected tab mounted while the drawer slides out.
+    let managing = use_memo(move || {
+        state.read().screen == Screen::Workspaces
+    });
+    use_effect(move || {
+        if managing() {
+            return;
         }
-        .await;
-        state::report(state, result);
+        spawn(async move {
+            let result = async {
+                let store = state::store(state)?;
+                let data = services::runtime::blocking(move || {
+                    services::workspaces::list_workspaces(&store)
+                }).await?;
+                items.set(data.items);
+                Ok(())
+            }.await;
+            state::report(state, result);
+        });
     });
     let mut rows = items();
     let pinned = pins.read();

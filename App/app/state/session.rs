@@ -11,7 +11,13 @@ pub fn report(
     result: Result<()>,
 ) {
     if let Err(error) = result {
-        state.write().error = Some(format!("{error:#}"));
+        let message = format!("{error:#}");
+        services::app_log::record(
+            "ERROR",
+            "ui.report",
+            &message,
+        );
+        state.write().error = Some(message);
     }
 }
 
@@ -96,7 +102,7 @@ pub fn navigate(
             value.dialog_history.push(previous);
         }
         value.screen = screen;
-        value.sidebar = false;
+        value.set_sidebar(false);
     }
 }
 
@@ -174,6 +180,7 @@ pub async fn initialize(mut state: Signal<AppState>) {
             actions,
             session,
             notifications_muted,
+            privacy_blur_media,
             english_ui,
         }) => {
             crate::app::i18n::set_english(english_ui);
@@ -195,12 +202,13 @@ pub async fn initialize(mut state: Signal<AppState>) {
             value.store = Some(store);
             value.agent = agent;
             value.notifications_muted = notifications_muted;
+            value.privacy_blur_media = privacy_blur_media;
             value.action_history = actions;
             value.apply(snapshot);
             value.screen = session.screen;
             value.settings_section =
                 session.settings_section;
-            value.sidebar = session.sidebar;
+            value.set_sidebar(session.sidebar);
             value.panel_docked = session.panel_docked;
             value.dialog_history = session.history;
             value.session_scrolls = session.scrolls;
@@ -240,65 +248,85 @@ pub async fn refresh(
     mut state: Signal<AppState>,
     requested: Option<i64>,
 ) -> Result<()> {
-    let store = store(state)?;
-    let (active, session, revision, title_rev) = {
-        let value = state.peek();
-        (
-            value.active,
-            value.session_revision,
-            value.history_revision,
-            value.title_revision,
-        )
-    };
-    let snapshot =
-        services::runtime::background(async move {
-            let snapshot = services::chat_store::snapshot(
-                &store, requested,
+    let source = store(state)?;
+    loop {
+        let store = source.clone();
+        let (
+            active,
+            session,
+            revision,
+            background,
+            title_rev,
+        ) = {
+            let value = state.peek();
+            (
+                value.active,
+                value.session_revision,
+                value.history_revision,
+                value.background_revision,
+                value.title_revision,
             )
+        };
+        let snapshot =
+            services::runtime::background(async move {
+                let snapshot =
+                    services::chat_store::snapshot(
+                        &store, requested,
+                    )
+                    .await?;
+                let agent = services::agent::settings(
+                    &store,
+                    snapshot.active,
+                )?;
+                let actions = services::task_history::load(
+                    &store,
+                    &snapshot.messages,
+                )?;
+                Ok::<_, anyhow::Error>((
+                    snapshot, agent, actions,
+                ))
+            })
             .await?;
-            let agent = services::agent::settings(
-                &store,
-                snapshot.active,
-            )?;
-            let actions = services::task_history::load(
-                &store,
-                &snapshot.messages,
-            )?;
-            Ok::<_, anyhow::Error>((
-                snapshot, agent, actions,
-            ))
-        })
-        .await?;
-    let (snapshot, agent, actions) = snapshot;
-    let mut value = state.write();
-    if value.active != active
-        || value.session_revision != session
-    {
-        return Ok(());
-    }
-    // Обновление заголовка/истории не должно затирать ещё набираемый текст.
-    let draft = (value.active == Some(snapshot.active))
-        .then(|| value.draft.clone());
-    // Старый снимок закладок или заголовка не должен заменить только что отправленные реплики.
-    if value.snapshot_stale(
-        snapshot.active,
-        revision,
-        title_rev,
-    ) {
-        value.bookmarks = snapshot.bookmarks;
-        return Ok(());
-    }
-    value.apply(snapshot);
-    value.agent = agent;
-    for (req_id, list) in actions {
-        if !value.is_request_active(req_id) {
-            value.action_history.insert(req_id, list);
+        let (snapshot, agent, actions) = snapshot;
+        let mut value = state.write();
+        if value.active != active
+            || value.session_revision != session
+        {
+            return Ok(());
         }
+        // A reply can land between the database read and opening its chat.
+        // Reload only on durable changes, never for each streaming delta.
+        if value.background_revision != background
+            || (active != Some(snapshot.active)
+                && (value.history_revision != revision
+                    || value.title_revision != title_rev))
+        {
+            continue;
+        }
+        // Обновление заголовка/истории не должно затирать ещё набираемый текст.
+        let draft = (value.active == Some(snapshot.active))
+            .then(|| value.draft.clone());
+        // Старый снимок закладок или заголовка не должен заменить только что отправленные реплики.
+        if value.snapshot_stale(
+            snapshot.active,
+            revision,
+            title_rev,
+        ) {
+            value.bookmarks = snapshot.bookmarks;
+            return Ok(());
+        }
+        value.apply(snapshot);
+        value.agent = agent;
+        for (req_id, list) in actions {
+            if !value.is_request_active(req_id) {
+                value.action_history.insert(req_id, list);
+            }
+        }
+        if let Some(draft) = draft {
+            value.draft = draft;
+        }
+        return Ok(());
     }
-    if let Some(draft) = draft {
-        value.draft = draft;
-    }
-    Ok(())
 }
 
 /// Сохраняет текст и вложения перед переключением чата.

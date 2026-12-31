@@ -1,10 +1,19 @@
 .drawer-layer {
+    --drawer-open-duration: 300ms;
+    --drawer-close-duration: 200ms;
+    --drawer-ease-open: cubic-bezier(.25, .65, .3, 1);
+    --drawer-ease-close: cubic-bezier(0.4, 0, 0.2, 1);
     position: absolute;
     inset: 10px;
     z-index: 20;
     pointer-events: none;
     visibility: hidden;
-    transition: visibility 0s var(--motion-drawer);
+    transition: visibility 0s var(--drawer-close-duration);
+}
+
+.app[data-platform=android] .drawer-layer {
+    --drawer-open-duration: 220ms;
+    --drawer-close-duration: 180ms;
 }
 
 .drawer-layer.open {
@@ -20,6 +29,8 @@
     border-radius: 16px;
     background: #0004;
     opacity: 0;
+    /* Avoid a full-window blend on every desktop WebKit frame. */
+    transition: none;
     contain: strict;
     transform: translate3d(0, 0, 0);
     backface-visibility: hidden;
@@ -51,12 +62,30 @@
     will-change: transform;
     contain: layout style paint;
     backface-visibility: hidden;
-    transition: transform var(--motion-drawer) var(--motion-out);
+    transition: transform var(--drawer-close-duration) var(--drawer-ease-close) 0ms;
     overflow: hidden;
 }
 
 .open .drawer {
     transform: translate3d(0, 0, 0);
+    transition: transform var(--drawer-open-duration) var(--drawer-ease-open) 0ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .drawer-layer,
+    .drawer-scrim,
+    .drawer,
+    .drawer-tabs button,
+    .drawer-tab-panel,
+    .drawer-layer .drawer-tabs,
+    .drawer-layer .drawer-navigation .drawer-item,
+    .drawer-layer .drawer-history h3,
+    .drawer-layer .drawer-history .outlined-search,
+    .drawer-layer .drawer-history .recent-chats,
+    .drawer-layer .drawer-account-row {
+        transition: none !important;
+        animation: none !important;
+    }
 }
 
 /* Opening settings from the drawer should not animate two overlapping scrims. */
@@ -93,7 +122,7 @@
 .drawer-badge {
     width: 36px;
     height: 36px;
-    border-radius: 18px;
+    border-radius: var(--radius-control);
     flex-shrink: 0;
     display: flex;
     align-items: center;
@@ -155,22 +184,60 @@
     gap: 6px;
 }
 
-.recent-chat {
+.recent-chat-row {
     display: flex;
     align-items: center;
-    gap: 9px;
-    padding: 10px;
+    min-width: 0;
+    flex: none;
     border-radius: 14px;
     border: 1px solid transparent;
     background: var(--raised);
     color: var(--accent);
-    text-align: left;
 }
 
-.recent-chat[aria-expanded="true"],
-.recent-chat.active {
+.recent-chat-row[data-highlighted="true"] {
     background: var(--selection);
     border-color: var(--edge);
+}
+
+.recent-chat,
+.recent-chat-more {
+    display: flex;
+    align-items: center;
+    background: transparent;
+    border: 0;
+    border-radius: 12px;
+    color: inherit;
+}
+
+.recent-chat {
+    flex: 1;
+    min-width: 0;
+    min-height: 46px;
+    text-align: start;
+    gap: 9px;
+    padding: 10px 2px 10px 10px;
+}
+
+.recent-chat-row > button:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+}
+
+.recent-chat-more {
+    justify-content: center;
+    flex: 0 0 40px;
+    height: 40px;
+    margin-inline-end: 3px;
+    padding: 0;
+    font-size: 18px;
+}
+
+@media (hover: hover) {
+    .recent-chat-more:hover,
+    .recent-chat:hover {
+        background: color-mix(in srgb, var(--accent) 10%, transparent);
+    }
 }
 
 .chat-list-activity {
@@ -217,30 +284,9 @@
     font-weight: 600;
 }
 
-.recent-chat-tail {
-    position: relative;
-    width: 24px;
-    height: 24px;
-    flex: none;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-}
-
-.recent-chat-more {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 24px;
-    height: 24px;
-    border-radius: 999px;
-}
-
-.recent-chat-more:hover {
-    background: var(--selection);
-}
-
 .recent-chat-spinner {
+    flex: none;
+    margin-inline: 1.5px;
     width: 14px;
     height: 14px;
     border-radius: 50%;
@@ -254,22 +300,12 @@
 }
 
 .recent-chat-dot {
+    flex: none;
+    margin-inline: 4.5px;
     width: 8px;
     height: 8px;
     border-radius: 50%;
     background: var(--accent);
-}
-
-.recent-chat[data-status] .recent-chat-more {
-    display: none;
-}
-
-.recent-chat[data-status]:is(:hover, :focus-within, [aria-expanded="true"]) .recent-chat-more {
-    display: inline-flex;
-}
-
-.recent-chat[data-status]:is(:hover, :focus-within, [aria-expanded="true"]) :is(.recent-chat-spinner, .recent-chat-dot) {
-    display: none;
 }
 
 .recent-chat small {
@@ -588,8 +624,52 @@
     font: inherit;
     font-size: 12px;
     cursor: pointer;
+    transition:
+        background-color 280ms var(--drawer-ease-open, cubic-bezier(0.16, 1, 0.3, 1)),
+        color 280ms var(--drawer-ease-open, cubic-bezier(0.16, 1, 0.3, 1)),
+        transform 160ms var(--drawer-ease-open, cubic-bezier(0.16, 1, 0.3, 1));
+}
+.drawer-tabs button:active {
+    transform: scale(0.96);
 }
 .drawer-tabs button[aria-pressed=true] { background: var(--selection); color: var(--text); }
+
+.drawer-tab-panel {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+}
+
+.drawer-tab-panel[data-switched="true"][data-tab="projects"] {
+    animation: drawer-tab-from-right 360ms var(--drawer-ease-open, cubic-bezier(0.16, 1, 0.3, 1));
+}
+
+.drawer-tab-panel[data-switched="true"][data-tab="chats"] {
+    animation: drawer-tab-from-left 360ms var(--drawer-ease-open, cubic-bezier(0.16, 1, 0.3, 1));
+}
+
+@keyframes drawer-tab-from-right {
+    from {
+        opacity: 0;
+        transform: translate3d(16px, 0, 0);
+    }
+    to {
+        opacity: 1;
+        transform: translate3d(0, 0, 0);
+    }
+}
+
+@keyframes drawer-tab-from-left {
+    from {
+        opacity: 0;
+        transform: translate3d(-16px, 0, 0);
+    }
+    to {
+        opacity: 1;
+        transform: translate3d(0, 0, 0);
+    }
+}
 .drawer-project { grid-template-columns: minmax(0,1fr) auto; }
 .drawer-project .drawer-item { overflow-wrap: anywhere; text-align: start; }
 .drawer-project .plain-icon { font-size: 19px; color: var(--accent); }

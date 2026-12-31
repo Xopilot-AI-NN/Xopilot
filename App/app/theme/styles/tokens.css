@@ -1,5 +1,8 @@
 /* Общая тема окна, меню, диалогов и строки ввода. */
 :root {
+    --radius-control: 11px;
+    --radius-panel: 16px;
+    --shadow-panel: 0 2px 6px #00000008, 0 10px 32px #00000009;
     --motion-press: 100ms;
     --motion-quick: 180ms;
     --motion-surface: 240ms;

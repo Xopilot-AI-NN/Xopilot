@@ -14,6 +14,67 @@ module.exports = async function run(ctx) {
     } = ctx;
     const windowId = getWindowId();
 
+    if (process.env.XOPILOT_TIMER_ONLY) {
+        await openModelCatalog(); await click('Подключить API');
+        await connectApi(`http://127.0.0.1:${server.address().port}/v1`);
+        await selectCatalogModel('interface-test');
+        await input('#chat-prompt', 'Черновик');
+        await click('Таймер ИИ');
+        await check('Таймер копирует черновик', "return document.querySelector('#timer-prompt').value==='Черновик'");
+        await input('#timer-unit', '1'); await input('#timer-amount', '0');
+        await check('Нулевой интервал запрещён', "return document.querySelector('.prompt-timer .primary').disabled");
+        await input('#timer-amount', '3');
+        await input('#timer-prompt', 'Пропустить этот запрос');
+        await click('Запланировать');
+        await click('Запланированные запросы'); await click('Отменить таймер');
+        await input('#timer-prompt', 'Задача нового режима про облака');
+        await click('Запланировать');
+        assert.equal(requests.length, 0);
+        await until("return !!document.querySelector('.message.assistant') && !document.querySelector('button[title=\"Остановить ответ\"]')", 'Нет ответа по таймеру', 16000);
+        await check('Таймер отправляет ровно один запрос и сохраняет черновик', `
+            const sent = document.querySelectorAll('.message.user');
+            return sent.length===1 && sent[0].innerText.includes('про облака')
+                && document.querySelector('#chat-prompt').value==='Черновик'
+                && !document.querySelector('.timer-badge');`);
+        assert(!JSON.stringify(requests).includes('Пропустить этот запрос'));
+        await evaluate("document.querySelector('.message.assistant .message-action-menu button').click();return true");
+        await click('Запланировать запрос');
+        await check('Ответ модели можно проверить до отправки', "return document.querySelector('#timer-prompt').value==='Ответ расширенного режима'");
+        await input('#timer-prompt', 'Задача нового режима для исходного чата');
+        await input('#timer-amount', '4');
+        await click('Запланировать');
+        await click('Новый чат');
+        await until("return !document.querySelector('.message.user')", 'Нет нового чата');
+        await until("return !document.querySelector('.timer-badge')", 'Таймер не сработал');
+        await wait(1500);
+        assert(requests.some(r => JSON.stringify(r.messages).includes('для исходного чата')));
+        await check('При смене чата таймер остаётся у исходного диалога', "return !document.querySelector('.message.user')");
+        // Even with no messages or draft, a scheduled chat has an owner.
+        await input('#chat-prompt', '');
+        const original = await evaluate("return document.querySelector('.recent-chat.active').id");
+        await menu(); await click('Таймер ИИ');
+        await input('#timer-unit', '1'); await input('#timer-amount', '8');
+        await input('#timer-prompt', 'Не отправлять после удаления');
+        await click('Запланировать');
+        const due = Date.now() + 8500;
+        await click('Новый чат');
+        await until(`return document.querySelector('.recent-chat.active')?.id !== ${JSON.stringify(original)}
+            && document.querySelector('.recent-chat.active') && !!document.querySelector('.timer-badge')`,
+            'Пустой чат с таймером использован повторно');
+        await click('Открыть меню');
+        await until("return !!document.querySelector('.drawer-layer.open')", 'Меню не открылось');
+        await evaluate(`document.getElementById(${JSON.stringify(original)}).click();return true`);
+        await until(`return document.querySelector('.recent-chat.active')?.id === ${JSON.stringify(original)}
+            && !document.querySelector('.drawer-layer.open')`, 'Чат с таймером не открылся');
+        await menu(); await click('Удалить чат'); await click('Удалить');
+        await until("return !document.querySelector('.timer-badge') && !document.querySelector('[role=alertdialog]')", 'Остался таймер удалённого чата');
+        await wait(Math.max(0, due - Date.now()));
+        assert(!JSON.stringify(requests).includes('Не отправлять после удаления'));
+        await check('Удаление чата убирает таймер и не запускает ответ в пустом чате',
+            "return !document.querySelector('.message.user, .snackbar.error')");
+        return true;
+    }
+
     if (process.env.XOPILOT_CHAT_CONTROLS_ONLY) {
         await openModelCatalog(); await click('Подключить API');
         await connectApi(`http://127.0.0.1:${server.address().port}/v1`);

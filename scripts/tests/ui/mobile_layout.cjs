@@ -1,10 +1,8 @@
 // Описание: Проверки вёрстки и навигации на узком экране (390px) и пустых закладок.
-const path = require('node:path');
-const { execFileSync } = require('node:child_process');
-
-module.exports = async function mobileLayout({ root, windowId, resize, wait, click, input, close, check, until, evaluate, menu, screenshot, preview }) {
+module.exports = async function mobileLayout({ windowId, resize, wait, click, input, close, check, until, evaluate, menu, screenshot, preview }) {
     if (!windowId) return;
     resize(390); await wait(350);
+    await check('Мобильная ширина действительно применена', 'return innerWidth > 0 && innerWidth <= 390;');
     if (preview) preview('dioxus-mobile');
     await click('Открыть меню'); await click('Настройки');
     await wait(250);
@@ -25,7 +23,7 @@ module.exports = async function mobileLayout({ root, windowId, resize, wait, cli
     }
     await click('Открыть меню');
     await wait(300);
-    execFileSync('niri', ['msg', 'action', 'screenshot-window', '--id', String(windowId), '--path', path.join(root, 'mobile-drawer.png')]);
+    screenshot('mobile-drawer');
     await click('Настройки'); await click('Профиль и аккаунт');
     await click('Изменить имя'); await input('input.profile-name-input', 'Имя на узком экране');
     screenshot('mobile-profile-name');
@@ -33,6 +31,7 @@ module.exports = async function mobileLayout({ root, windowId, resize, wait, cli
     await until("return document.querySelector('.profile-name span:first-child')?.textContent==='Имя на узком экране';", 'Ник не сохранился в узком окне');
     await close();
     resize(1000); await wait(350);
+    await check('Восстановлена ширина настольного окна', 'return innerWidth >= 960;');
     await menu(); await click('Закладки');
-    execFileSync('niri', ['msg', 'action', 'screenshot-window', '--id', String(windowId), '--path', path.join(root, 'desktop-empty-bookmarks.png')]);
+    screenshot('desktop-empty-bookmarks');
 };

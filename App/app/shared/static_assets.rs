@@ -18,7 +18,7 @@ pub const FONT: &str = concat!(
 pub const ICONS: &str = concat!(
     "/xopilot-static/",
     env!("CARGO_PKG_VERSION"),
-    "/MaterialIcons-Regular.otf"
+    "/MaterialSymbolsRounded-37e63682.ttf"
 );
 pub const ICON: &str = concat!(
     "/xopilot-static/",
@@ -49,9 +49,9 @@ pub fn build_static_assets() -> Element {
                     ),
                 ),
                 ICONS => (
-                    "font/otf",
+                    "font/ttf",
                     include_bytes!(
-                        "../../assets/fonts/material/MaterialIcons-Regular.otf"
+                        "../../assets/fonts/material/MaterialSymbolsRounded.ttf"
                     ),
                 ),
                 ICON => (

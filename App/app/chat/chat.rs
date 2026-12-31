@@ -20,6 +20,55 @@ fn focus_chat_control(id: &'static str) {
     ));
 }
 
+#[component]
+fn Welcome() -> Element {
+    let state = use_context::<Signal<AppState>>();
+    let timers =
+        try_consume_context::<super::timer::Timers>();
+    let (active, configured) = use_memo(move || {
+        let app = state.read();
+        (app.active, !app.model.is_empty())
+    })();
+    rsx! {
+        div { class: "empty chat-welcome",
+            icons::build_icon { name: "auto_awesome" }
+            h1 { {tr("С чего начнём?")} }
+            if configured {
+                p { {tr("Напишите вопрос, прикрепите файл или начните голосовой разговор.")} }
+                div { class: "welcome-actions",
+                    button { class: "button", onclick: move |_| state::navigate(state, Screen::Templates),
+                        icons::build_icon { name: "text_snippet" }
+                        {tr("Шаблоны")}
+                    }
+                    button { class: "button", onclick: move |_| state::navigate(state, Screen::Canvas),
+                        icons::build_icon { name: "draw" }
+                        "Canvas"
+                    }
+                    if let (Some(timers), Some(chat)) = (timers, active) {
+                        button { class: "button",
+                            onclick: move |_| timers.open(Some(chat), state.peek().draft.text.clone()),
+                            icons::build_icon { name: "timer" }
+                            {tr("Таймер ИИ")}
+                        }
+                    }
+                }
+            } else {
+                p { {tr("Выберите модель из каталога или подключите своего провайдера.")} }
+                div { class: "welcome-actions",
+                    button { class: "button primary", onclick: move |_| state::navigate(state, Screen::Model),
+                        icons::build_icon { name: "storage" }
+                        {tr("Выбрать модель")}
+                    }
+                    button { class: "button", onclick: move |_| state::navigate(state, Screen::Api),
+                        crate::settings::models::main::CloudIcon {}
+                        {tr("Подключить API")}
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Собирает заголовок, сообщения, карточки действий и строку ввода.
 #[component]
 pub fn build_chat() -> Element {
@@ -29,32 +78,71 @@ pub fn build_chat() -> Element {
     let mut bookmarks_only = use_signal(|| false);
     let mut popup = use_signal(|| false);
     let mut scrolled_up = use_signal(|| false);
+    let timers =
+        try_consume_context::<super::timer::Timers>();
     let mut deleting = use_signal(|| false);
-    let history = use_memo(move || {
-        let value = state.read();
-        let actions = value
+    // Draft edits and streaming deltas share AppState with the history.
+    // Compare a cheap key before cloning potentially megabytes of text.
+    let revision = use_memo(move || {
+        let app = state.read();
+        (
+            app.session_revision,
+            app.active,
+            app.history_revision,
+        )
+    });
+    let messages = use_memo(move || {
+        let _ = revision();
+        state.peek().messages.clone()
+    });
+    let running = use_memo(move || {
+        let app = state.read();
+        (app.busy, app.active_request)
+    });
+    let saved_actions = use_memo(move || {
+        let _ = revision();
+        let (_, current) = running();
+        let value = state.peek();
+        value
             .messages
             .iter()
+            .filter(|message| Some(message.id) != current)
             .filter_map(|message| {
                 value.action_history.get(&message.id).map(
                     |actions| (message.id, actions.clone()),
                 )
             })
-            .collect::<std::collections::HashMap<_, _>>();
+            .collect::<std::collections::HashMap<_, _>>()
+    });
+    // A streamed tool event only invalidates the current request's log.
+    let live_actions = use_memo(move || {
+        let app = state.read();
+        let id = app.active_request?;
+        Some((id, app.action_history.get(&id)?.clone()))
+    });
+    let history = use_memo(move || {
+        let value = state.read();
         (
-            value.messages.clone(),
             value.bookmarks.clone(),
-            actions,
             value.requests.statuses.clone(),
             value.requests.replies.clone(),
         )
     });
+    let messages = messages.read();
+    let saved_actions = saved_actions.read();
+    let live_actions = live_actions.read();
+    let actions_for = |id: &i64| {
+        live_actions
+            .as_ref()
+            .filter(|(current, _)| current == id)
+            .map(|(_, actions)| actions)
+            .or_else(|| saved_actions.get(id))
+    };
     let history = history.read();
-    let (messages, bookmarks, actions, statuses, replies) =
-        &*history;
+    let (bookmarks, statuses, replies) = &*history;
     let reply_requests =
         crate::services::reply_series::reply_requests(
-            messages, replies,
+            &messages, replies,
         );
     let incomplete = replies
         .iter()
@@ -194,6 +282,7 @@ pub fn build_chat() -> Element {
             previous_chat.set(active);
         },
     ));
+    let mut visible_limit = use_signal(|| 40usize);
     use_effect(use_reactive(
         (&reply_jump,),
         move |(target,)| {
@@ -201,14 +290,28 @@ pub fn build_chat() -> Element {
                 query.set(String::new());
                 searching.set(false);
                 bookmarks_only.set(false);
+                // Старое сообщение сначала должно попасть в список.
+                let position = state
+                    .peek()
+                    .messages
+                    .iter()
+                    .rev()
+                    .position(|m| m.id == id);
+                if let Some(position) = position
+                    && position >= *visible_limit.peek()
+                {
+                    visible_limit.set(position + 1);
+                }
                 state.write().reply_jump = None;
                 document::eval(&format!(
-                    "requestAnimationFrame(() => requestAnimationFrame(() => document.getElementById('chat-message-{id}')?.scrollIntoView({{block:'center'}})));"
+                    "let tries=60; const jump=()=>{{ const item=document.getElementById('chat-message-{id}'); if(item) requestAnimationFrame(()=>item.scrollIntoView({{block:'center'}})); else if(tries-->0) requestAnimationFrame(jump); }}; requestAnimationFrame(jump);"
                 ));
             }
         },
     ));
     let needle = query.read().to_lowercase();
+    let filtering =
+        !needle.is_empty() || *bookmarks_only.read();
     let filtered: Vec<_> = messages
         .iter()
         .rev()
@@ -221,12 +324,25 @@ pub fn build_chat() -> Element {
                     || bookmarks.contains(&m.id))
         })
         .collect();
+    let hidden_older = if filtering {
+        0
+    } else {
+        filtered.len().saturating_sub(*visible_limit.read())
+    };
+    let visible = if filtering {
+        filtered.as_slice()
+    } else {
+        let cap =
+            (*visible_limit.read()).min(filtered.len());
+        &filtered[..cap]
+    };
     #[cfg(all(
         feature = "desktop",
         not(target_os = "android")
     ))]
     let pet_menu = rsx! {
         crate::app::main::pet::build_pet_menu {
+            on_interact: move |_| popup.set(false),
             on_settings: move |_| {
                 popup.set(false);
                 state::navigate(state, Screen::Settings);
@@ -248,7 +364,7 @@ pub fn build_chat() -> Element {
                     icon: "menu",
                     label: tr("Открыть меню"),
                     size: 44,
-                    onclick: move |_| state.write().sidebar = true,
+                    onclick: move |_| state.peek().set_sidebar(true),
                 }
             }
             div {
@@ -265,6 +381,7 @@ pub fn build_chat() -> Element {
             composer::metrics::ChatMetrics {}
             div {
                 class: "chat-header-actions",
+                if timers.is_some() { super::timer::Badge {} }
                 if show_transfer {
                     button { class: "plain-icon chat-header-action", title: tr("Перенести в проект"), "aria-label": tr("Перенести в проект"), "aria-haspopup": "dialog",
                         onclick: move |_| state.write().chat_edit = active,
@@ -274,7 +391,7 @@ pub fn build_chat() -> Element {
                 if show_workspace {
                     button { class: "plain-icon chat-header-action", title: tr("Панель проекта"), "aria-label": tr("Панель проекта"), "aria-expanded": workspace_view,
                         disabled: panel_locked, onclick: move |_| state.write().workspace_view = !workspace_view,
-                        icons::build_icon { name: "view_sidebar" }
+                        icons::build_icon { name: if workspace_view { "right_panel_close" } else { "right_panel_open" } }
                     }
                 }
                 button {
@@ -421,6 +538,17 @@ pub fn build_chat() -> Element {
                                 {tr(label)}
                             }
                         }
+                        if let Some(timers) = timers {
+                            button {
+                                class:"popup-item", role:"menuitem", disabled:active.is_none(),
+                                onclick:move |_| {
+                                    popup.set(false);
+                                    timers.open(active,state.peek().draft.text.clone());
+                                },
+                                icons::build_icon {name:"timer"}
+                                {tr("Таймер ИИ")}
+                            }
+                        }
                         {pet_menu}
                     }
                     if active.is_some() {
@@ -538,18 +666,7 @@ pub fn build_chat() -> Element {
                     }
                 }
             } else if messages.is_empty() && !busy && transcript.is_none() {
-                div {
-                    class: "empty",
-                    icons::build_icon {
-                        name: "auto_awesome",
-                    }
-                    h1 {
-                        {tr("С чего начнём?")}
-                    }
-                    p {
-                        {tr("Напишите вопрос, прикрепите файл или начните голосовой разговор.")}
-                    }
-                }
+                Welcome {}
             } else {
                 section {
                     class: "messages",
@@ -573,18 +690,23 @@ pub fn build_chat() -> Element {
                             request: None,
                         }
                     }
-                    for item in filtered {
+                    for item in visible {
                         div {
                             key: "{item.id}",
                             id: "chat-message-{item.id}",
                             class: "message-turn",
                             message::build_message {
-                                message: item.clone(),
+                                message: (*item).clone(),
                                 partial: incomplete.get(&item.id).copied(),
                                 retry_request: reply_requests.get(&item.id).copied(),
+                                timing_steps: reply_requests.get(&item.id)
+                                    .filter(|request| replies.get(request) == Some(&item.id))
+                                    .and_then(actions_for)
+                                    .map(|steps| crate::app::tasks::action_card::timing_steps(steps))
+                                    .unwrap_or_default(),
                             }
                             if let Some(status) = statuses.get(&item.id) {
-                                if *status != RequestStatus::Completed {
+                                if *status != RequestStatus::Completed && !(*status == RequestStatus::Running && active_request == Some(item.id)) {
                                     small { class: "chat-request-status", role: "status", {status.label()} }
                                 } else if clarifications.contains(&item.id) {
                                     small { class: "chat-request-status", {tr("Уточнение обработано")} }
@@ -593,10 +715,10 @@ pub fn build_chat() -> Element {
                              if follow_up == Some(item.id) {
                                  small { class: "chat-request-status", role: "status", {tr("Готовятся дополнительные реплики…")} }
                              }
-                             if actions.get(&item.id).is_some_and(|actions| !actions.is_empty()) || active_request == Some(item.id) {
+                             if actions_for(&item.id).is_some_and(|actions| !actions.is_empty()) || active_request == Some(item.id) {
                                 crate::app::tasks::action_card::build_action_cards {
                                     request_id: item.id,
-                                    actions: actions.get(&item.id).cloned().unwrap_or_default(),
+                                    actions: actions_for(&item.id).cloned().unwrap_or_default(),
                                     active: active_request == Some(item.id),
                                 }
                             }
@@ -610,6 +732,18 @@ pub fn build_chat() -> Element {
                                     key: "{active_request:?}",
                                     request: active.zip(active_request),
                                 }
+                            }
+                        }
+                    }
+                    if hidden_older > 0 {
+                        div { class: "message-turn",
+                            button {
+                                class: "button",
+                                onclick: move |_| {
+                                    let current = *visible_limit.peek();
+                                    visible_limit.set(current + 40);
+                                },
+                                {format!("Показать более ранние ({hidden_older})")}
                             }
                         }
                     }
@@ -633,6 +767,7 @@ pub fn build_chat() -> Element {
         }
         SelectionQuoteButton {}
         ApprovalCard {}
+        QuestionCard {}
         composer::prompt::build_prompt {
         }
         if *deleting.read() {
@@ -683,6 +818,87 @@ pub fn build_chat() -> Element {
                             },
                             {tr("Удалить")}
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn QuestionCard() -> Element {
+    let app = use_context::<Signal<AppState>>();
+    let mut other_open = use_signal(|| false);
+    let mut other_text = use_signal(String::new);
+    let pending = use_memo(move || {
+        let value = app.read();
+        let q = value.question.as_ref()?;
+        Some((q.question.clone(), q.options.clone()))
+    });
+    let Some((question, options)) = pending() else {
+        return rsx! {};
+    };
+    let send_other = move |_| {
+        let text = other_text.peek().trim().to_owned();
+        if !text.is_empty() {
+            other_open.set(false);
+            other_text.set(String::new());
+            state::answer_question(app, Some(text));
+        }
+    };
+    rsx! {
+        section {
+            class: "chat-approval chat-question",
+            "aria-labelledby": "chat-question-title",
+            div { class: "chat-approval-heading", role: "status",
+                icons::build_icon { name: "chat_bubble_outline" }
+                h2 { id: "chat-question-title", "{question}" }
+            }
+            div { class: "row chat-approval-buttons",
+                for option in options {
+                    button {
+                        key: "{option}",
+                        class: "button",
+                        onclick: {
+                            let choice = option.clone();
+                            move |_| {
+                                other_open.set(false);
+                                other_text.set(String::new());
+                                state::answer_question(app, Some(choice.clone()));
+                            }
+                        },
+                        "{option}"
+                    }
+                }
+                button {
+                    class: if other_open() { "button primary" } else { "button" },
+                    onclick: move |_| other_open.toggle(),
+                    {tr("Другое")}
+                }
+                button {
+                    class: "button danger",
+                    onclick: move |_| {
+                        other_open.set(false);
+                        other_text.set(String::new());
+                        state::answer_question(app, None);
+                    },
+                    {tr("Отмена")}
+                }
+            }
+            if other_open() {
+                div { class: "row chat-question-other",
+                    input {
+                        class: "field",
+                        r#type: "text",
+                        placeholder: tr("Напиши свой вариант…"),
+                        value: "{other_text}",
+                        oninput: move |event| other_text.set(event.value()),
+                    }
+                    button {
+                        class: "button primary",
+                        disabled: other_text.read().trim().is_empty(),
+                        onclick: send_other,
+                        {tr("Отправить")}
                     }
                 }
             }

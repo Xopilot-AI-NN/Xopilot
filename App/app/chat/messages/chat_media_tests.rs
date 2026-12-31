@@ -259,7 +259,12 @@ fn chat_media_renders_native_controls_without_sources_or_autoplay()
         );
     }
     assert!(!html.contains("/private/path"));
-    assert_eq!(html.matches("Открыть внешне").count(), 2);
+    assert!(!html.contains("Подготовить плеер"));
+    assert_eq!(
+        html.matches("aria-label=\"Открыть внешне\"")
+            .count(),
+        2
+    );
 }
 
 #[test]

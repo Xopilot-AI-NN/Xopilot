@@ -557,6 +557,11 @@ pub(in crate::app::chat) fn ChatMetrics() -> Element {
         } else {
             format!("≈{compact_used}")
         };
+    let total_label = if let Some(max) = limit {
+        format!("{compact_used} / {}", compact_limit(max))
+    } else {
+        format!("{compact_used} {}", tr("ток."))
+    };
     let context_label = if let Some((input, output)) = live
     {
         let limit_text = limit
@@ -583,10 +588,8 @@ pub(in crate::app::chat) fn ChatMetrics() -> Element {
                 tr("ток.")
             )
         }
-    } else if let Some(max) = limit {
-        format!("{compact_used} / {}", compact_limit(max))
     } else {
-        format!("{compact_used} {}", tr("ток."))
+        total_label.clone()
     };
     let occupancy = limit
         .filter(|max| *max > 0)
@@ -619,7 +622,14 @@ pub(in crate::app::chat) fn ChatMetrics() -> Element {
                 title: "{monitor} · {label}",
                 "aria-label": "{monitor}: {label} · {context_label}",
                 span { class: "chat-metric-caption", {tr("Токены")} }
-                span { class: "chat-metric-count", "{context_label}" }
+                span { class: "chat-metric-count",
+                    if context_label == total_label {
+                        "{context_label}"
+                    } else {
+                        span { class: "chat-metric-breakdown", "{context_label}" }
+                        span { class: "chat-metric-total", "{total_label}" }
+                    }
+                }
                 if let Some(occupied) = occupied.as_ref() {
                     span { class: "chat-metric-percent", "{occupied}" }
                 }

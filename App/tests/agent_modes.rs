@@ -1,4 +1,4 @@
-// Проверяю работу единого адаптивного координатора, зависимые волны специалистов,
+// Проверяю вызов delegate_specialists основной моделью, зависимые волны специалистов,
 // передачу результатов между специалистами, отмену, права и сохранение настроек.
 use anyhow::Result;
 use serde_json::{Value, json};
@@ -18,9 +18,9 @@ use xopilot::services::{
     generation::Configuration,
 };
 
-/// Совместимый mock-сервер отвечает координатору, исследователям и исполнителю независимо.
+/// Совместимый mock-сервер: исполнитель вызывает команду по каждому плану, затем отвечает.
 async fn server_with_plan(
-    plan_reply: String,
+    plans: Vec<Value>,
 ) -> Result<(
     Configuration,
     Arc<Mutex<Vec<Value>>>,
@@ -41,7 +41,7 @@ async fn server_with_plan(
                 break;
             };
             let requests = requests.clone();
-            let plan_reply = plan_reply.clone();
+            let plans = plans.clone();
             tokio::spawn(async move {
                 let mut bytes = Vec::new();
                 let mut chunk = [0; 4096];
@@ -91,15 +91,7 @@ async fn server_with_plan(
                 let system = body["messages"][0]["content"]
                     .as_str()
                     .unwrap();
-                let content = if system.contains(
-                    "You coordinate task assessment",
-                ) {
-                    plan_reply
-                } else if system.contains(
-                    "Give a short public work plan",
-                ) {
-                    "Проверю данные и результат".to_owned()
-                } else if system
+                let content = if system
                     .contains("research specialist")
                 {
                     let read = body["messages"]
@@ -131,7 +123,15 @@ async fn server_with_plan(
                     let note = body["messages"]
                         .to_string()
                         .contains("Добавь проверку");
-                    json!({"final":if note {"Уточнённый ответ"} else {"Итог задачи"}}).to_string()
+                    let done = body["messages"]
+                        .to_string()
+                        .matches("Результат delegate_specialists")
+                        .count();
+                    if let Some(plan) = plans.get(done) {
+                        json!({"tool":"delegate_specialists","arguments":plan}).to_string()
+                    } else {
+                        json!({"final":if note {"Уточнённый ответ"} else {"Итог задачи"}}).to_string()
+                    }
                 };
                 let payload = json!({"choices":[{"message":{"content":content}}]}).to_string();
                 let header = format!(
@@ -164,14 +164,10 @@ async fn server() -> Result<(
     Arc<Mutex<Vec<Value>>>,
     tokio::task::JoinHandle<()>,
 )> {
-    server_with_plan(
-        json!({"specialists":[],"verification_rounds":0})
-            .to_string(),
-    )
-    .await
+    server_with_plan(Vec::new()).await
 }
 
-/// Простой запрос: координатор выбирает 0 специалистов и идёт напрямую в исполнителя.
+/// Простой запрос: исполнитель отвечает сам, не вызывая специалистов.
 #[tokio::test]
 async fn adaptive_agent_runs_directly_when_team_not_needed()
 -> Result<()> {
@@ -210,8 +206,8 @@ async fn adaptive_agent_runs_directly_when_team_not_needed()
     .await?;
     assert_eq!(answer, "Итог задачи");
     let requests = requests.lock().unwrap();
-    // 1 запрос координатору + 1 запрос исполнителю; исследователей не создано.
-    assert_eq!(requests.len(), 2);
+    // Один запрос исполнителю; исследователей не создано.
+    assert_eq!(requests.len(), 1);
     assert!(!requests.iter().any(|r| {
         r["messages"][0]["content"]
             .as_str()
@@ -284,12 +280,12 @@ async fn simple_chat_ignores_legacy_manual_verification_rounds()
     Ok(())
 }
 
-/// Сложный запрос: координатор запускает специалистов волнами по зависимостям,
-/// передаёт реальный результат первого второму, затем исполнителю и делает проверку.
+/// Сложный запрос: исполнитель запускает специалистов волнами по зависимостям,
+/// реальный результат первого получают второй специалист и сам исполнитель.
 #[tokio::test]
-async fn adaptive_coordinator_runs_dependent_waves_and_passes_results()
+async fn delegation_runs_dependent_waves_and_passes_results()
 -> Result<()> {
-    let plan_json = json!({
+    let plan = json!({
         "specialists": [
             {
                 "role": "Архитектор",
@@ -301,10 +297,8 @@ async fn adaptive_coordinator_runs_dependent_waves_and_passes_results()
                 "task": "Проверь выводы архитектора",
                 "depends_on": [0]
             }
-        ],
-        "verification_rounds": 1
-    })
-    .to_string();
+        ]
+    });
     let directory = tempfile::tempdir()?;
     let store =
         Store::new(advanced_xopilot::db::Database::open(
@@ -314,7 +308,7 @@ async fn adaptive_coordinator_runs_dependent_waves_and_passes_results()
     let chat =
         store.with(|db| Ok(db.create_chat("Тест")?))?;
     let (config, requests, server) =
-        server_with_plan(plan_json).await?;
+        server_with_plan(vec![plan]).await?;
     let (events, mut traces) = mpsc::unbounded_channel();
     let (updates, _) = mpsc::unbounded_channel();
     let content = json!([
@@ -390,16 +384,12 @@ async fn adaptive_coordinator_runs_dependent_waves_and_passes_results()
             })
         })
     }));
-    let planning_passes = requests
-        .iter()
-        .filter(|r| {
-            r["messages"][0]["content"]
-                .as_str()
-                .unwrap()
-                .contains("Give a short public work plan")
-        })
-        .count();
-    assert_eq!(planning_passes, 1);
+    let last = requests.last().unwrap();
+    assert!(
+        last["messages"]
+            .to_string()
+            .contains("Находка специалиста")
+    );
     let mut plan_count = 0;
     let mut done_summary = None;
     let mut tools = 0;
@@ -508,18 +498,7 @@ async fn cancelling_single_specialist_keeps_others_running()
                 let system = body["messages"][0]["content"]
                     .as_str()
                     .unwrap();
-                let content = if system.contains(
-                    "You coordinate task assessment",
-                ) {
-                    json!({
-                        "specialists": [
-                            {"role": "Медленный", "task": "Медленная проверка", "depends_on": []},
-                            {"role": "Быстрый", "task": "Быстрая проверка", "depends_on": []}
-                        ],
-                        "verification_rounds": 0
-                    })
-                    .to_string()
-                } else if system
+                let content = if system
                     .contains("research specialist")
                 {
                     let prompt =
@@ -539,9 +518,22 @@ async fn cancelling_single_specialist_keeps_others_running()
                     } else {
                         json!({"final":"Второй завершился успешно"}).to_string()
                     }
-                } else {
+                } else if body["messages"]
+                    .to_string()
+                    .contains(
+                        "Результат delegate_specialists",
+                    )
+                {
                     json!({"final":"Итог с одним выжившим"})
                         .to_string()
+                } else {
+                    json!({"tool":"delegate_specialists","arguments":{
+                        "specialists": [
+                            {"role": "Медленный", "task": "Медленная проверка", "depends_on": []},
+                            {"role": "Быстрый", "task": "Быстрая проверка", "depends_on": []}
+                        ]
+                    }})
+                    .to_string()
                 };
                 let payload = json!({"choices":[{"message":{"content":content}}]}).to_string();
                 let header = format!(
@@ -662,7 +654,7 @@ async fn running_task_accepts_note_and_closes_inbox_after_completion()
     tokio::time::timeout(
         std::time::Duration::from_secs(5),
         async {
-            while requests.lock().unwrap().len() < 2 {
+            while requests.lock().unwrap().is_empty() {
                 tokio::time::sleep(
                     std::time::Duration::from_millis(5),
                 )
@@ -816,5 +808,104 @@ fn advanced_preferences_survive_reload() -> Result<()> {
     drop(lifetime);
     assert!(control.submit("Слишком поздно").is_err());
     assert_eq!(control.take_pending(), ["Ожидает шага"]);
+    Ok(())
+}
+
+/// Запускает агента на планах делегирования и возвращает запросы и события.
+async fn delegate(
+    plans: Vec<Value>,
+) -> Result<(Vec<Value>, Vec<Event>)> {
+    let directory = tempfile::tempdir()?;
+    let store =
+        Store::new(advanced_xopilot::db::Database::open(
+            directory.path().join("test.db"),
+            "key",
+        )?);
+    let chat =
+        store.with(|db| Ok(db.create_chat("Тест")?))?;
+    let (config, requests, server) =
+        server_with_plan(plans).await?;
+    let (events, mut traces) = mpsc::unbounded_channel();
+    let (updates, _) = mpsc::unbounded_channel();
+    let answer = agent_modes::run(
+        config,
+        vec![
+            json!({"role":"system","content":"Инструкции"}),
+            json!({"role":"user","content":"Проверь"}),
+        ],
+        CancellationToken::new(),
+        updates,
+        ContextData {
+            store,
+            chat,
+            workspace: Default::default(),
+            settings: Settings {
+                enabled: true,
+                ..Default::default()
+            },
+            control: Default::default(),
+            events,
+        },
+    )
+    .await?;
+    assert_eq!(answer, "Итог задачи");
+    server.abort();
+    let mut seen = Vec::new();
+    while let Ok(event) = traces.try_recv() {
+        seen.push(event);
+    }
+    let requests = requests.lock().unwrap().clone();
+    Ok((requests, seen))
+}
+
+/// Действия специалистов из разных вызовов не должны делить один ID в журнале.
+#[tokio::test]
+async fn repeated_delegations_use_distinct_action_ids()
+-> Result<()> {
+    let plan = |task: &str| json!({"specialists":[{"role":"Роль","task":task}]});
+    let (_, events) =
+        delegate(vec![plan("Первая"), plan("Вторая")])
+            .await?;
+    let ids: Vec<_> = events
+        .iter()
+        .filter_map(|event| match event {
+            Event::ToolStarted { id, .. }
+                if *id >= 10_000 =>
+            {
+                Some(*id)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(ids.len(), 2);
+    assert_ne!(ids[0], ids[1]);
+    Ok(())
+}
+
+/// Пустая задача не сдвигает номера, на которые ссылается depends_on.
+#[tokio::test]
+async fn empty_task_does_not_shift_dependencies()
+-> Result<()> {
+    let (requests, _) = delegate(vec![json!({
+        "specialists": [
+            {"role":"А","task":"Задача А"},
+            {"role":"Б","task":" "},
+            {"role":"В","task":"Задача В"},
+            {"role":"Г","task":"Задача Г","depends_on":[2]}
+        ]
+    })])
+    .await?;
+    let dependent = requests
+        .iter()
+        .map(|r| r["messages"].to_string())
+        .find(|text| {
+            text.contains("Задача Г")
+                && text.contains(
+                    "Task for the research specialist",
+                )
+        })
+        .unwrap();
+    assert!(dependent.contains("(В)"));
+    assert!(!dependent.contains("(А)"));
     Ok(())
 }

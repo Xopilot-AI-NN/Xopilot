@@ -23,6 +23,7 @@ pub struct AppState {
     pub messages: Vec<StoredMessage>,
     pub bookmarks: std::collections::HashSet<i64>,
     pub draft: Draft,
+    pub scheduled: Vec<ScheduledPrompt>,
     pub message_queue: std::collections::VecDeque<i64>,
     pub requests: task_history::Requests,
     pub live_tokens:
@@ -31,13 +32,16 @@ pub struct AppState {
     pub request_started: Option<std::time::Instant>,
     pub follow_up: Option<(i64, CancellationToken)>,
     pub history_revision: u64,
+    pub background_revision: u64,
     pub title_revision: u64,
     pub reply_jump: Option<i64>,
     pub changing_chat: bool,
     pub writing_workspace: bool,
     pub screen: Screen,
     pub panel_docked: bool,
-    pub sidebar: bool,
+    // The drawer has its own subscribers. Toggling it must not invalidate
+    // the message history, workspace and composer. Headless states omit it.
+    pub sidebar: Option<Signal<bool>>,
     pub pc_panel_chat: Option<i64>,
     pub project_target: Option<String>,
     pub canvas_preview: Option<(i64, String)>,
@@ -70,6 +74,7 @@ pub struct AppState {
     pub dismissed_downloads:
         std::collections::HashSet<String>,
     pub approval: Option<services::agent::Approval>,
+    pub question: Option<services::agent::Question>,
     pub busy: bool,
     pub uploading: bool,
     pub live_active: bool,
@@ -93,6 +98,7 @@ pub struct AppState {
     pub workspace_name: String,
     pub notice: Option<String>,
     pub notifications_muted: bool,
+    pub privacy_blur_media: bool,
     pub settings_section: Option<usize>,
     pub api_provider_target: Option<&'static str>,
     pub api_connection_target: Option<String>,
@@ -105,6 +111,16 @@ pub struct AppState {
         std::collections::HashMap<i64, ChatRunState>,
 }
 
+/// Session-only prompts. The timer owns the permission snapshot, never the UI.
+#[derive(Clone)]
+pub struct ScheduledPrompt {
+    pub(crate) id: uuid::Uuid,
+    pub(crate) chat: i64,
+    pub(crate) text: String,
+    pub(crate) end: std::time::Instant,
+    pub(crate) cancel: CancellationToken,
+}
+
 #[derive(Clone, Default)]
 pub struct ChatRunState {
     pub busy: bool,
@@ -112,12 +128,27 @@ pub struct ChatRunState {
     pub requests: task_history::Requests,
     pub active_request: Option<i64>,
     pub approval: Option<services::agent::Approval>,
+    pub question: Option<services::agent::Question>,
     pub request_started: Option<std::time::Instant>,
     pub follow_up: Option<(i64, CancellationToken)>,
     pub agent_control: Option<services::agent::Control>,
     pub agent_progress: String,
     pub streaming: String,
     pub cancelled: Option<CancellationToken>,
+}
+
+/// A timer can start in a chat whose earlier requests were evicted.
+/// Persisted running requests load as Interrupted, so prefer live entries.
+pub(super) fn restore_missing_requests(
+    live: &mut task_history::Requests,
+    saved: task_history::Requests,
+) {
+    for (id, status) in saved.statuses {
+        live.statuses.entry(id).or_insert(status);
+    }
+    for (id, reply) in saved.replies {
+        live.replies.entry(id).or_insert(reply);
+    }
 }
 
 pub(crate) struct ChatRunMut<'a> {
@@ -127,6 +158,7 @@ pub(crate) struct ChatRunMut<'a> {
     pub requests: &'a mut task_history::Requests,
     pub active_request: &'a mut Option<i64>,
     pub approval: &'a mut Option<services::agent::Approval>,
+    pub question: &'a mut Option<services::agent::Question>,
     pub request_started: &'a mut Option<std::time::Instant>,
     pub follow_up: &'a mut Option<(i64, CancellationToken)>,
     pub agent_control:
@@ -267,6 +299,35 @@ impl TeamState {
 }
 
 impl AppState {
+    pub(crate) fn scheduled_chats(&self) -> Vec<i64> {
+        self.scheduled.iter().map(|job| job.chat).collect()
+    }
+
+    pub(crate) fn take_scheduled(
+        &mut self,
+        id: uuid::Uuid,
+    ) -> Option<ScheduledPrompt> {
+        let index = self
+            .scheduled
+            .iter()
+            .position(|job| job.id == id)?;
+        let job = self.scheduled.remove(index);
+        job.cancel.cancel();
+        Some(job)
+    }
+
+    pub(crate) fn sidebar_open(&self) -> bool {
+        self.sidebar.is_some_and(|open| open())
+    }
+
+    pub(crate) fn set_sidebar(&self, visible: bool) {
+        if let Some(mut open) = self.sidebar
+            && *open.peek() != visible
+        {
+            open.set(visible);
+        }
+    }
+
     pub(crate) fn workspace_locked(&self) -> bool {
         self.changing_chat || self.writing_workspace
     }
@@ -353,6 +414,7 @@ impl AppState {
                 requests: &mut self.requests,
                 active_request: &mut self.active_request,
                 approval: &mut self.approval,
+                question: &mut self.question,
                 request_started: &mut self.request_started,
                 follow_up: &mut self.follow_up,
                 agent_control: &mut self.agent_control,
@@ -370,6 +432,7 @@ impl AppState {
                 requests: &mut run.requests,
                 active_request: &mut run.active_request,
                 approval: &mut run.approval,
+                question: &mut run.question,
                 request_started: &mut run.request_started,
                 follow_up: &mut run.follow_up,
                 agent_control: &mut run.agent_control,
@@ -379,6 +442,17 @@ impl AppState {
             };
             f(&mut view)
         }
+    }
+
+    /// Убирает карточки, на которые завершённый запрос уже не ждёт ответа.
+    pub(crate) fn clear_pending_prompts(
+        &mut self,
+        chat_id: i64,
+    ) {
+        self.with_run_mut(chat_id, |run| {
+            *run.approval = None;
+            *run.question = None;
+        });
     }
 
     pub(crate) fn cleanup_run(&mut self, chat_id: i64) {
@@ -412,6 +486,7 @@ impl AppState {
                 ),
                 active_request: self.active_request.take(),
                 approval: self.approval.take(),
+                question: self.question.take(),
                 request_started: self
                     .request_started
                     .take(),
@@ -432,6 +507,7 @@ impl AppState {
             self.message_queue.clear();
             self.active_request = None;
             self.approval = None;
+            self.question = None;
             self.request_started = None;
             self.follow_up = None;
             self.agent_control = None;
@@ -569,6 +645,8 @@ impl AppState {
             }
             self.messages.push(message);
             self.history_revision += 1;
+        } else {
+            self.background_revision += 1;
         }
     }
 
@@ -602,6 +680,16 @@ impl AppState {
             self.workspace_file = None;
         }
         self.chats = snapshot.chats;
+        self.scheduled.retain(|job| {
+            let keep = self
+                .chats
+                .iter()
+                .any(|chat| chat.id == job.chat);
+            if !keep {
+                job.cancel.cancel();
+            }
+            keep
+        });
         self.unread_chats.retain(|id| {
             *id != snapshot.active
                 && self
@@ -611,14 +699,20 @@ impl AppState {
         });
         self.active = Some(snapshot.active);
         self.messages = snapshot.messages;
+        self.history_revision += 1;
         if let Some(run) =
             self.chat_runs.remove(&snapshot.active)
         {
             self.busy = run.busy;
             self.message_queue = run.message_queue;
             self.requests = run.requests;
+            restore_missing_requests(
+                &mut self.requests,
+                snapshot.requests,
+            );
             self.active_request = run.active_request;
             self.approval = run.approval;
+            self.question = run.question;
             self.request_started = run.request_started;
             self.follow_up = run.follow_up;
             self.agent_control = run.agent_control;

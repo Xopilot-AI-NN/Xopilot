@@ -28,6 +28,7 @@ pub fn parse(text: &str) -> Result<Reply> {
 pub(super) enum ToolScope {
     Read,
     CrossChatRead,
+    Coordinate,
     Change,
     Computer,
     ProjectRead,
@@ -53,6 +54,7 @@ impl ToolScope {
             self,
             Self::Read
                 | Self::CrossChatRead
+                | Self::Coordinate
                 | Self::Change
                 | Self::Computer
         )
@@ -289,6 +291,18 @@ const TOOL_CATALOG: &[(&str, &str, ToolScope, &str)] = {
             "List available tools and their exact argument schemas (pass {} for all, or query like 'memory', 'web', 'code', 'project' to filter).",
         ),
         (
+            "ask_user",
+            "{question,options?:[string]}",
+            Read,
+            "Ask the user a brief clarifying question with 2-5 concise clickable options when a decision blocks progress. The UI always automatically adds an 'Другое' (Other) free-text option, so do not duplicate it.",
+        ),
+        (
+            "delegate_specialists",
+            "{specialists:[{role,task,depends_on?:[index]}]}",
+            Coordinate,
+            "Delegate independent parallel read/research sub-tasks to up to 4 read-only specialists ONLY when a task genuinely needs multi-angle research or parallel investigation. Never call for simple questions or single-step actions. Specialists can only read/search; you perform any edits afterwards.",
+        ),
+        (
             "discover_tools",
             "{}",
             Read,
@@ -304,14 +318,17 @@ fn allowed_tool_entries(
 ) -> Vec<(&'static str, &'static str, &'static str)> {
     TOOL_CATALOG
         .iter()
-        .filter(|(_, _, scope, _)| {
+        .filter(|(name, _, scope, _)| {
             (!settings.read_only
-                || scope.research_allowed())
+                || (scope.research_allowed()
+                    // Вопросы специалистов до пользователя не доходят.
+                    && *name != "ask_user"))
                 && (!matches!(scope, ToolScope::Computer)
                     || (settings.enabled && computer))
                 && (!matches!(
                     scope,
                     ToolScope::CrossChatRead
+                        | ToolScope::Coordinate
                 ) || (settings.enabled
                     && !settings.read_only))
                 && (!scope.needs_folder()
@@ -510,8 +527,12 @@ For a memory import, extract durable facts from the supplied data and call save_
     };
     let folder = if workspace.folder.is_empty() {
         "Project folder: none attached. Do not call project tools or claim access to local/device files. For project requests, reply with \"final\" and explain how to attach a folder through Workspaces."
+            .to_owned()
     } else {
-        "Project folder: attached. Use project tools only for explicit requests about the attached project. Use relative paths inside it; never claim or attempt access to arbitrary device files."
+        format!(
+            "Project folder: attached ({}). For this folder and files inside it, ALWAYS use project tools (`list_project_files`, `read_project_file`, `search_project`, `write_project_file`) with relative paths — do NOT use `inspect_computer_folder`. Never claim or attempt access to arbitrary files outside this project folder.",
+            workspace.folder
+        )
     };
     format!(
         r#"
@@ -604,6 +625,10 @@ pub fn tool_title(tool: &str) -> &str {
         "open_app" => "запускаю приложение",
         "run_command" => "выполняю команду",
         "read_website" => "читаю сайт",
+        "ask_user" => "жду ответа пользователя",
+        "delegate_specialists" => {
+            "собираю команду специалистов"
+        }
         "tool" | "discover_tools" => {
             "смотрю доступные инструменты"
         }

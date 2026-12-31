@@ -25,7 +25,7 @@ impl Animation {
     fn clip(&self, phase: Phase) -> &[Pixbuf] {
         let preferred = match phase {
             Phase::Idle => &self.idle,
-            Phase::Walk => &self.walk,
+            Phase::Walk | Phase::Dance => &self.walk,
             Phase::Sleep => &self.sleep,
         };
         [preferred, &self.idle, &self.walk, &self.sleep]
@@ -76,6 +76,7 @@ impl Default for Placement {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PetEvent {
     Click,
+    Interact,
     DragEnded { x: i32, y: i32 },
 }
 
@@ -225,6 +226,14 @@ impl DesktopPet {
         self.running.get()
     }
 
+    pub fn dance(&self) {
+        if let Playback::Animated(_, motion) =
+            &mut self.state.borrow_mut().playback
+        {
+            motion.enter(Phase::Dance);
+        }
+    }
+
     pub fn set_sleeping(&self, sleep: bool) {
         if !self.is_running() {
             return;
@@ -358,6 +367,7 @@ enum Playback {
 enum Phase {
     Idle,
     Walk,
+    Dance,
     Sleep,
 }
 
@@ -423,6 +433,9 @@ impl Motion {
             }
             Phase::Sleep if self.age >= 5_400_000 => {
                 self.activate()
+            }
+            Phase::Dance if self.age >= 4_000_000 => {
+                self.rest()
             }
             Phase::Walk => {
                 let (x, y, w, h) =
@@ -501,7 +514,21 @@ impl State {
 
     fn rect(&self) -> Option<Rect> {
         self.frame()?;
-        bounded_rect(self.placement, self.bounds)
+        let (x, mut y, w, h) =
+            bounded_rect(self.placement, self.bounds)?;
+        if let Playback::Animated(_, motion) =
+            &self.playback
+            && motion.phase == Phase::Dance
+        {
+            let beat = std::f64::consts::PI
+                * motion.age as f64
+                / 500_000.;
+            y = (y
+                - (beat.sin().abs() * f64::from(h) * 0.22)
+                    .round() as i32)
+                .max(0);
+        }
+        Some((x, y, w, h))
     }
 
     fn flipped(&self) -> bool {
@@ -659,10 +686,17 @@ fn connect_surface(
             update_surface(window, before, after);
         }
     });
+    let on_event = Rc::new(on_event);
     window.connect_button_press_event({
+        let on_event = on_event.clone();
         let state = state.clone();
         move |_, event| {
             let mut state = state.borrow_mut();
+            if event.button() == 3 || (event.button() == 1 && event.event_type()==gdk::EventType::DoubleButtonPress) {
+                drop(state);
+                on_event(PetEvent::Interact);
+                return glib::Propagation::Stop;
+            }
             if event.button() != 1
                 || event.event_type()
                     != gdk::EventType::ButtonPress

@@ -28,34 +28,16 @@ enum ProjectField {
 enum Section {
     #[default]
     Overview,
-    Files,
-    Instructions,
     Chats,
-    Tools,
-    Editor,
-    Runtime,
+    Files,
+    Settings,
 }
 
-const SECTIONS: &[(Section, &str, &str)] = &[
-    (Section::Overview, "Обзор", "название путь состояние"),
-    (Section::Files, "Файлы", "папка дерево доступ поиск"),
-    (
-        Section::Instructions,
-        "Инструкции ИИ",
-        "модель контекст правила",
-    ),
-    (Section::Chats, "Чаты", "история сообщения"),
-    (
-        Section::Tools,
-        "Инструменты и разрешения",
-        "управление компьютером журнал",
-    ),
-    (Section::Editor, "Редактор", "CodeMirror VS Code Zed"),
-    (
-        Section::Runtime,
-        "Запуск и окружение",
-        "песочница runtime тесты сборка",
-    ),
+const SECTIONS: &[(Section, &str)] = &[
+    (Section::Overview, "Обзор"),
+    (Section::Chats, "Чаты"),
+    (Section::Files, "Файлы"),
+    (Section::Settings, "Настройки"),
 ];
 
 /// Управляет проектами, папкой и привязками чатов.
@@ -72,7 +54,6 @@ pub fn build_workspaces_dialog() -> Element {
     let mut status = use_signal(String::new);
     let mut sections =
         use_signal(HashMap::<String, Section>::new);
-    let mut section_query = use_signal(String::new);
     let mut chat_query = use_signal(String::new);
 
     use_drop(move || {
@@ -93,7 +74,6 @@ pub fn build_workspaces_dialog() -> Element {
             }
             confirming.set(false);
             files_open.set(false);
-            section_query.set(String::new());
         }
     });
     let mut load = use_resource(move || async move {
@@ -170,18 +150,6 @@ pub fn build_workspaces_dialog() -> Element {
             sections.read().get(&item.id).copied()
         })
         .unwrap_or_default();
-    let section_filter =
-        section_query.read().trim().to_lowercase();
-    let visible_sections = SECTIONS
-        .iter()
-        .filter(|(_, label, keywords)| {
-            label.to_lowercase().contains(&section_filter)
-                || keywords
-                    .to_lowercase()
-                    .contains(&section_filter)
-        })
-        .copied()
-        .collect::<Vec<_>>();
     let chat_filter =
         chat_query.read().trim().to_lowercase();
     let total_chats = app.chats.len();
@@ -212,7 +180,6 @@ pub fn build_workspaces_dialog() -> Element {
                     h2 {
                         if item.id.is_empty() { "Новое пространство" } else { "Настройки проекта" }
                     }
-                    if item.id.is_empty() || *edit_field.read() == ProjectField::Name {
                     label {
                         class: "field",
                         {tr("Название")}
@@ -236,8 +203,6 @@ pub fn build_workspaces_dialog() -> Element {
                             },
                         }
                     }
-                    }
-                    if item.id.is_empty() || *edit_field.read() == ProjectField::Instructions {
                     label {
                         class: "field",
                         "Инструкции для модели"
@@ -259,8 +224,6 @@ pub fn build_workspaces_dialog() -> Element {
                             },
                         }
                     }
-                    }
-                    if item.id.is_empty() || *edit_field.read() == ProjectField::Folder {
                     label {
                         class: "field",
                         "Локальная папка · необязательно"
@@ -285,8 +248,7 @@ pub fn build_workspaces_dialog() -> Element {
                     p {
                         class: "notice",
                         if cfg!(target_os="android") { "На Android доступны каталоги приложения." }
-                        else { "Оставьте поле пустым для работы только с чатами. Подключайте только папку проекта." }
-                    }
+                        else { "Оставьте поле пустым, если нужны только чаты без файлов проекта." }
                     }
                     div {
                         class: "row",
@@ -338,7 +300,6 @@ pub fn build_workspaces_dialog() -> Element {
                         onclick: move |_| {
                             if workspace_locked(state) { return; }
                             selected.set(None);
-                            section_query.set(String::new());
                             chat_query.set(String::new());
                             files_open.set(false);
                             confirming.set(false);
@@ -374,7 +335,7 @@ pub fn build_workspaces_dialog() -> Element {
                                         draft.set(Some(workspace.clone()));
                                     }
                                 },
-                                "Переименовать"
+                                "Изменить"
                             }
                             button {
                                 class: "button workspaces-delete danger",
@@ -441,26 +402,22 @@ pub fn build_workspaces_dialog() -> Element {
                             on_close: move |_| files_open.set(false),
                         }
                     } else {
-                        label { class: "outlined-search",
-                            icons::build_icon { name: "search" }
-                            input { value: "{section_query}", placeholder: "Поиск настроек проекта", "aria-label": "Поиск настроек проекта", oninput: move |event| section_query.set(event.value()) }
-                        }
-                        nav { class: "workspaces-sections", "aria-label": "Разделы проекта",
-                            for (target, label, _) in visible_sections.iter().copied() {
+                        nav { class: "workspaces-sections workspaces-tabs", "aria-label": "Разделы проекта",
+                            for (target, label) in SECTIONS.iter().copied() {
                                 button { class: "button", "aria-pressed": section == target,
                                     onclick: { let id = workspace.id.clone(); move |_| { sections.write().insert(id.clone(), target); } },
                                     icons::build_icon { name: match target {
-                                        Section::Overview=>"workspaces",Section::Files=>"folder_open",Section::Instructions=>"edit_note",
-                                        Section::Chats=>"chat_bubble_outline",Section::Tools=>"settings",Section::Editor=>"code",Section::Runtime=>"terminal"
+                                        Section::Overview => "workspaces",
+                                        Section::Chats => "chat_bubble_outline",
+                                        Section::Files => "folder_open",
+                                        Section::Settings => "settings",
                                     } }
                                     "{label}"
                                 }
                             }
-                            if visible_sections.is_empty() { p { class: "notice", "Нет подходящих разделов." } }
                         }
                         div {
                             class: "workspaces-start",
-                            if matches!(section, Section::Overview | Section::Chats) {
                             button {
                                 class: "button primary",
                                 disabled: chat_locked,
@@ -475,7 +432,6 @@ pub fn build_workspaces_dialog() -> Element {
                                 },
                                 icons::build_icon { name: "add_comment" }
                                 "Новый чат в проекте"
-                            }
                             }
                             if crate::services::platform_capabilities::capabilities().workspace_filesystem.is_supported() && !workspace.folder.is_empty() {
                                 button {
@@ -512,12 +468,107 @@ pub fn build_workspaces_dialog() -> Element {
                             }
                         }
                         if section == Section::Overview {
-                            section { class: "workspaces-panel workspaces-context",
-                                h3 { "Обзор проекта" }
-                                if workspace.folder.is_empty() { p { "Локальная папка не подключена." } }
-                                else { p { code { "{workspace.folder}" } } }
-                                p { "Связанных чатов: {project_chats.len()}" }
-                                if let Some(chat) = project_chats.first() { p { "Последний чат: {chat.title}" } }
+                            div { class: "workspaces-chips",
+                                span { class: if workspace.folder.is_empty() { "workspaces-chip" } else { "workspaces-chip is-ok" },
+                                    if workspace.folder.is_empty() { "Без папки" } else { "Папка подключена" }
+                                }
+                                span { class: "workspaces-chip", "Чатов: {project_chats.len()}" }
+                                span { class: if workspace.instructions.trim().is_empty() { "workspaces-chip" } else { "workspaces-chip is-ok" },
+                                    if workspace.instructions.trim().is_empty() { "Без инструкций" } else { "Инструкции заданы" }
+                                }
+                            }
+                            div { class: "workspaces-overview-grid",
+                                section { class: "workspaces-panel workspaces-context",
+                                    div { class: "workspaces-panel-heading",
+                                        icons::build_icon { name: "folder_open" }
+                                        h3 { "Папка проекта" }
+                                    }
+                                    if workspace.folder.is_empty() {
+                                        p { class: "workspaces-muted", "Подключите локальную папку, чтобы открывать файлы, редактор и терминал прямо в чате." }
+                                    } else {
+                                        p { class: "workspaces-path", code { "{workspace.folder}" } }
+                                    }
+                                    div { class: "row workspaces-actions",
+                                        button { class: "button", disabled: locked,
+                                            onclick: { let item = workspace.clone(); move |_| {
+                                                if workspace_locked(state) { return; }
+                                                status.set(String::new());
+                                                edit_field.set(ProjectField::Folder);
+                                                draft.set(Some(item.clone()));
+                                            } },
+                                            if workspace.folder.is_empty() { "Подключить папку" } else { "Изменить" }
+                                        }
+                                        if !workspace.folder.is_empty() {
+                                            button { class: "button", disabled: locked,
+                                                onclick: move |_| {
+                                                    if !workspace_locked(state) && !*confirming.peek() {
+                                                        files_open.set(true);
+                                                    }
+                                                },
+                                                "Открыть файлы"
+                                            }
+                                        }
+                                    }
+                                }
+                                section { class: "workspaces-panel workspaces-context",
+                                    div { class: "workspaces-panel-heading",
+                                        icons::build_icon { name: "edit_note" }
+                                        h3 { "Инструкции для модели" }
+                                    }
+                                    if workspace.instructions.trim().is_empty() {
+                                        p { class: "workspaces-muted", "Опишите цель, стек и правила ответов — модель будет учитывать их во всех чатах этого проекта." }
+                                    } else {
+                                        p { class: "workspaces-instructions", "{workspace.instructions}" }
+                                    }
+                                    button { class: "button", disabled: locked,
+                                        onclick: { let item = workspace.clone(); move |_| {
+                                            if workspace_locked(state) { return; }
+                                            status.set(String::new());
+                                            edit_field.set(ProjectField::Instructions);
+                                            draft.set(Some(item.clone()));
+                                        } },
+                                        if workspace.instructions.trim().is_empty() { "Добавить инструкции" } else { "Изменить" }
+                                    }
+                                }
+                            }
+                            if !project_chats.is_empty() {
+                                section { class: "workspaces-panel workspaces-context workspaces-recent-chats",
+                                    div { class: "workspaces-panel-heading",
+                                        icons::build_icon { name: "chat_bubble_outline" }
+                                        h3 { "Последние чаты" }
+                                        span { class: "workspaces-count", "{project_chats.len()}" }
+                                    }
+                                    ul { class: "workspaces-chat-list",
+                                        for chat in project_chats.iter().take(3) {
+                                            li { key: "{chat.id}",
+                                                button {
+                                                    class: "workspaces-link workspaces-chat",
+                                                    aria_current: if active == Some(chat.id) { "true" } else { "false" },
+                                                    disabled: chat_locked,
+                                                    onclick: { let id = chat.id; move |_| {
+                                                        spawn(async move {
+                                                            state::report(state, state::switch_chat(state, id).await);
+                                                        });
+                                                    } },
+                                                    span {
+                                                        strong { "{chat.title}" }
+                                                        small {
+                                                            if active == Some(chat.id) { "Текущий чат · " }
+                                                            "Сообщений: {chat.count}"
+                                                        }
+                                                    }
+                                                    icons::build_icon { name: "chevron_right" }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if project_chats.len() > 3 {
+                                        button { class: "button",
+                                            onclick: { let id = workspace.id.clone(); move |_| { sections.write().insert(id.clone(), Section::Chats); } },
+                                            "Показать все чаты ({project_chats.len()})"
+                                        }
+                                    }
+                                }
                             }
                         }
                         if section == Section::Chats {
@@ -596,65 +647,34 @@ pub fn build_workspaces_dialog() -> Element {
                                 }
                             }
                         }
-                        if section == Section::Instructions {
+                        if section == Section::Files {
                             section { class: "workspaces-panel workspaces-context",
-                                    div {
-                                        class: "workspaces-panel-heading",
-                                        icons::build_icon { name: "description" }
-                                        h4 { "Инструкции для модели" }
-                                    }
-                                    if !workspace.instructions.trim().is_empty() {
-                                        p { class: "workspaces-instructions", "{workspace.instructions}" }
-                                    }
+                                div {
+                                    class: "workspaces-panel-heading",
+                                    icons::build_icon { name: "folder_open" }
+                                    h3 { "Файлы проекта" }
+                                }
+                                if workspace.folder.is_empty() {
+                                    p { class: "workspaces-muted", "Локальная папка ещё не подключена. Укажите путь, чтобы открыть дерево файлов и редактор." }
                                     button {
-                                        class: "button",
+                                        class: "button primary",
                                         disabled: locked,
                                         onclick: {
                                             let workspace = workspace.clone();
                                             move |_| {
                                                 if workspace_locked(state) { return; }
                                                 status.set(String::new());
-                                                edit_field.set(ProjectField::Instructions);
+                                                edit_field.set(ProjectField::Folder);
                                                 draft.set(Some(workspace.clone()));
                                             }
                                         },
-                                        if workspace.instructions.trim().is_empty() { "Добавить инструкции" } else { "Изменить инструкции" }
+                                        "Подключить папку"
                                     }
-                            }
-                        }
-                        if section == Section::Files {
-                            section { class: "workspaces-panel workspaces-context",
-                                    div {
-                                        class: "workspaces-panel-heading",
-                                        icons::build_icon { name: "folder_open" }
-                                        h4 { "Файлы проекта" }
-                                    }
-                                    if workspace.folder.is_empty() {
+                                } else {
+                                    p { class: "workspaces-path", code { "{workspace.folder}" } }
+                                    div { class: "row workspaces-actions",
                                         button {
-                                            class: "button",
-                                            disabled: locked,
-                                            onclick: {
-                                                let workspace = workspace.clone();
-                                                move |_| {
-                                                    if workspace_locked(state) { return; }
-                                                    status.set(String::new());
-                                                    edit_field.set(ProjectField::Folder);
-                                                    draft.set(Some(workspace.clone()));
-                                                }
-                                            },
-                                            "Подключить папку"
-                                        }
-                                    } else {
-                                        p { code { "{workspace.folder}" } }
-                                        button { class: "button", disabled: locked,
-                                            onclick: { let item = workspace.clone(); move |_| {
-                                                if workspace_locked(state) { return; }
-                                                edit_field.set(ProjectField::Folder);
-                                                draft.set(Some(item.clone()));
-                                            } }, "Изменить папку"
-                                        }
-                                        button {
-                                            class: "button",
+                                            class: "button primary",
                                             disabled: locked,
                                             onclick: move |_| {
                                                 if !workspace_locked(state) && !*confirming.peek() {
@@ -663,33 +683,41 @@ pub fn build_workspaces_dialog() -> Element {
                                             },
                                             "Открыть файлы"
                                         }
+                                        button { class: "button", disabled: locked,
+                                            onclick: { let item = workspace.clone(); move |_| {
+                                                if workspace_locked(state) { return; }
+                                                edit_field.set(ProjectField::Folder);
+                                                draft.set(Some(item.clone()));
+                                            } },
+                                            "Изменить папку"
+                                        }
                                     }
+                                }
                             }
                         }
-                        if section == Section::Tools {
-                            section { class: "workspaces-panel workspaces-context",
-                                h3 { "Инструменты и разрешения" }
-                                p { "Адаптивный агент использует разрешения текущего чата. Доступ к ПК выдаётся отдельно и не открывает запись или терминал. Запуски выполняются в изолированной среде." }
-                            }
-                        }
-                        if section == Section::Editor && !cfg!(target_os="android") {
-                            section { class: "workspaces-panel workspaces-context",
-                                h3 { "Встроенный и внешний редакторы" }
-                                p { "Текстовые файлы открываются во встроенном Workbench. VS Code, Zed и пользовательская программа настраиваются в персонализации." }
-                                button { class: "button", disabled: locked, onclick: move |_| {
-                                    state::navigate(state, Screen::Settings);
-                                    state::select_settings_section(state, Some(1));
-                                }, "Настроить внешний редактор" }
-                            }
-                        }
-                        if section == Section::Runtime || (section == Section::Editor && cfg!(target_os="android")) {
-                            ProjectCode { key:"{workspace.id}", workspace:workspace.id.clone(), locked }
-                        }
-                        if section == Section::Runtime && !cfg!(target_os="android") {
-                            if let Some(reason) = crate::services::platform_capabilities::capabilities().local_code_execution.reason() {
-                                p { class: "workspaces-empty", "{reason}" }
-                            } else {
-                                p { class: "workspaces-empty", "Откройте чат этого проекта, затем вкладку «Запуск / Терминал» в рабочей панели." }
+                        if section == Section::Settings {
+                            div { class: "workspaces-settings-stack",
+                                if !cfg!(target_os="android") {
+                                    section { class: "workspaces-panel workspaces-context",
+                                        div { class: "workspaces-panel-heading",
+                                            icons::build_icon { name: "code" }
+                                            h3 { "Редактор" }
+                                        }
+                                        p { class: "workspaces-muted", "Файлы открываются во встроенном редакторе. При желании можно подключить VS Code или Zed." }
+                                        button { class: "button", disabled: locked, onclick: move |_| {
+                                            state::navigate(state, Screen::Settings);
+                                            state::select_settings_section(state, Some(1));
+                                        }, "Настроить внешний редактор" }
+                                    }
+                                }
+                                section { class: "workspaces-panel workspaces-context",
+                                    div { class: "workspaces-panel-heading",
+                                        icons::build_icon { name: "lock_outline" }
+                                        h3 { "Доступ и безопасность" }
+                                    }
+                                    p { class: "workspaces-muted", "Агент работает с правами текущего чата. Доступ к компьютеру выдаётся отдельно, а команды запускаются в папке проекта через вкладку «Терминал»." }
+                                }
+                                ProjectCode { key:"{workspace.id}", workspace:workspace.id.clone(), locked }
                             }
                         }
                     }

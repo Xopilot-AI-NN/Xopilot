@@ -7,6 +7,7 @@ const replySeries = require('./reply_series.cjs');
 
 module.exports = async function run(ctx) {
     const {
+        repository, getAppPid,
         root, server, requests, results, catalogLoads, getWindowId, modelDirectory,
         evaluate, until, click, input, check, close, screenshot, preview, menu,
         openModelCatalog, connectApi, selectCatalogModel, checkChatControls,
@@ -16,6 +17,11 @@ module.exports = async function run(ctx) {
 
     if (process.env.XOPILOT_AVATAR_UI_ONLY) {
         for (let i=0; i<6; i++) {
+            if (windowId && i > 0 && i <= 3) {
+                const width=i===3 ? 1000 : 390;
+                resize(width, i===2 ? 565 : 767);
+                await until(`return Math.abs(innerWidth-${width})<12;`, 'Не изменился размер окна Live');
+            }
             await click('Live — голосовой разговор');
             await until("return !!document.querySelector('.live-avatar[data-ready=true]');", 'Модель не открылась').catch(async error=>{
                 console.error(await evaluate("return [typeof window.xopilotAvatar, document.querySelector('.live-avatar output')?.textContent, !!document.createElement('canvas').getContext('webgl2')];"));
@@ -27,6 +33,30 @@ module.exports = async function run(ctx) {
                 return canvas.width>0 && canvas.height>0 && rect.right<=innerWidth &&
                     (innerWidth<980 || innerHeight<580 || rect.left>=document.querySelector('.main').getBoundingClientRect().right);
             `);
+            if (windowId && (i===1 || i===2)) {
+                await until("return !!document.querySelector('#call-model-choice');", 'Не загрузился выбор модели Live');
+                await check('Кнопки разговора и захвата видны сразу на узком экране', `
+                    const panel=document.querySelector('.live-panel');
+                    const controls=panel.querySelectorAll('.live-start,.live-tools button,.live-close,#call-model-choice');
+                    const bounds=panel.getBoundingClientRect();
+                    return controls.length===7 && !panel.scrollTop && panel.scrollWidth<=panel.clientWidth &&
+                        bounds.bottom<=innerHeight && bounds.top>=0 && Array.from(controls).every(button=>{
+                            const r=button.getBoundingClientRect();
+                            return r.height>0 && r.top>=bounds.top && r.bottom<=bounds.bottom && r.right<=bounds.right;
+                        });
+                `);
+                await check('Приветствие не перекрывает шапку и панель Live', `
+                    const empty=document.querySelector('.chat-body > .empty');
+                    if (!empty?.getClientRects().length) return true;
+                    const top=document.querySelector('.chat-header').getBoundingClientRect().bottom;
+                    const bottom=document.querySelector('.live-panel').getBoundingClientRect().top;
+                    return Array.from(empty.children).every(child=>{
+                        const r=child.getBoundingClientRect();
+                        return !r.height || (r.top>=top && r.bottom<=bottom);
+                    });
+                `);
+                screenshot(i===1?'live-mobile':'live-compact');
+            }
             if (i===0) {
                 await check('Проводник WebKit получает выбор VRM без подмены файла', `
                     const input=document.querySelector('.live-avatar input');
@@ -38,8 +68,17 @@ module.exports = async function run(ctx) {
                     window.removeEventListener('click',intercept);
                     return !intercepted;
                 `);
-                const {cat}=await import('../tools/live-avatar/cat.mjs');
+                const {cat}=await import('../../../tools/live-avatar/cat.mjs');
                 const model=await cat();
+                await evaluate(`
+                    const input=document.querySelector('.live-avatar input'), files=new DataTransfer();
+                    files.items.add(new File([new Uint8Array([1,2,3])],'truncated.vrm'));
+                    input.files=files.files;
+                    input.dispatchEvent(new Event('change'));
+                    return true;
+                `);
+                await until("return document.querySelector('.live-avatar output').textContent.includes('Не удалось открыть VRM');",'Нет ошибки формата VRM');
+                await check('Нечитаемый VRM не заменяет питомца', "return !!document.querySelector('.live-avatar[data-ready=true][data-model=cat]') && document.querySelector('.live-avatar input').value==='';");
                 await evaluate(`
                     const input=document.querySelector('.live-avatar input');
                     const files=new DataTransfer();
@@ -83,8 +122,10 @@ module.exports = async function run(ctx) {
             await click('Закрыть панель Live');
             await until("return !document.querySelector('.live-panel');",'Панель не закрылась');
             await check('Освобождение сцены', "const done=!window.lastLive.avatar;delete window.lastLive;return done;");
-            console.log(fs.readFileSync('/proc/'+child.pid+'/status','utf8').match(/VmRSS:.*/)[0]);
+            console.log(fs.readFileSync('/proc/'+getAppPid()+'/status','utf8').match(/VmRSS:.*/)[0]);
         }
+        assert.equal(requests.length,0,'Действия с аватаром не должны обращаться к модели');
+        console.log(`${results.length} проверок Live. Артефакты: ${root}`);
         return true;
     }
     if (process.env.XOPILOT_WEB_TOOLS_ONLY) {
@@ -143,6 +184,10 @@ module.exports = async function run(ctx) {
         await close();
         await click('Live — голосовой разговор');
         await until("return document.querySelector('#call-model-choice')?.textContent.includes('beta-model-id');",'В звонке отображается другая модель');
+        await check('Live показывает адрес сервера без пути и параметров', `
+            const name=document.querySelector('#call-model-choice').textContent;
+            return name.includes(${JSON.stringify(apiRoot)}) && !name.includes('/beta/v1');
+        `);
         await click('Модель Live');
         await click('Как в чате');
         await until("return document.querySelector('#call-model-choice')?.textContent.includes('alpha-model-id');",'Live не вернулся к модели чата');

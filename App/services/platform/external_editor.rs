@@ -42,6 +42,8 @@ pub(crate) fn load(store: &Store) -> Result<Preference> {
 }
 
 #[cfg(target_os = "linux")]
+pub(super) use linux::{desktop_command, known_in};
+#[cfg(target_os = "linux")]
 pub(crate) use linux::{detect, open, save};
 #[cfg(target_os = "windows")]
 pub(crate) use windows::{detect, open, save};
@@ -226,7 +228,7 @@ mod linux {
         project.is_none_or(|root| !path.starts_with(root))
     }
 
-    fn known_in(
+    pub(in crate::services) fn known_in(
         dir: &Path,
         name: &str,
         uid: u32,
@@ -420,7 +422,7 @@ mod linux {
         }
     }
 
-    fn editor_command(
+    pub(in crate::services) fn desktop_command(
         program: &Path,
         args: &[OsString],
         read_var: impl Fn(&str) -> Option<OsString>,
@@ -559,7 +561,7 @@ mod linux {
         let target = project_target(&project, &root, path)?;
         let args = editor_args(preference, &target)?;
         let command =
-            editor_command(&program, &args, |name| {
+            desktop_command(&program, &args, |name| {
                 env::var_os(name)
             })?;
         // Внешний редактор заново откроет имя; эта проверка не закрепляет файл для GUI.
@@ -844,7 +846,7 @@ mod linux {
 "#,
             )?;
             let mut command =
-                editor_command(&fake, &[], |name| {
+                desktop_command(&fake, &[], |name| {
                     Some(
                         match name {
                             "DISPLAY" => ":42",

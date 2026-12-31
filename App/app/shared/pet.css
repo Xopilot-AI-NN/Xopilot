@@ -48,3 +48,36 @@
 .pet-import { background:var(--raised); border: 1px solid var(--ai-edge); padding: 12px; border-radius: 12px; }
 .pet-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .pet-import pre { overflow: auto; }
+
+.pet-companion {
+    position: absolute;
+    z-index: 8;
+    right: 14px;
+    top: min(72px, 10%);
+    width: min(324px, calc(100% - 28px));
+    max-height: calc(90% - 14px);
+    overflow: auto;
+    display: grid;
+    gap: 10px;
+    padding: 16px;
+    border-radius: 22px;
+    background: var(--drawer);
+    color: var(--text);
+    border: 1px solid var(--edge);
+    box-shadow: var(--shadow-panel);
+    overflow-wrap: anywhere;
+}
+.pet-companion :is(header, form, .pet-choices) { display: flex; align-items: center; gap: 6px; }
+.pet-companion header { justify-content: space-between; }
+.pet-companion small { color: var(--muted); }
+.pet-companion p { background: var(--surface); margin: 0; padding: 12px; border-radius: 4px 15px 15px; }
+.pet-companion .pet-choices { flex-wrap: wrap; }
+.pet-companion .pet-choices button {
+    border-radius: 18px;
+    padding: 8px 12px;
+    border: none;
+    color: var(--text);
+    background: var(--selection);
+}
+.pet-companion summary { cursor: pointer; padding-block: 6px; }
+.pet-companion input { min-width: 0; flex: 1; padding: 10px; border: 1px solid var(--edge); background: var(--surface); color: var(--text); border-radius: 14px; }

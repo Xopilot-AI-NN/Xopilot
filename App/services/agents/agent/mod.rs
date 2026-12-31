@@ -12,14 +12,17 @@ mod tools;
 
 pub use control::{Control, ControlLifetime};
 pub use events::{
-    Approval, ContextData, Event, TeamMember, TeamSignal,
+    Approval, ContextData, Event, Question, TeamMember,
+    TeamSignal,
 };
 pub use permissions::{
     ApprovalMode, OperationKind, PermissionDecision,
     RiskLevel,
 };
 pub use runner::{chat, run};
-pub(crate) use runner::{chat_reply, requested_gesture};
+pub(crate) use runner::{
+    chat_reply, requested_gesture, run_reply,
+};
 pub use tools::{
     Call, Reply, parse, read_only_tool, tool_title,
 };

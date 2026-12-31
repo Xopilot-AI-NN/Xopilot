@@ -3,7 +3,9 @@ use super::chat_ops::{
     apply_chat_title, spawn_chat_title_generation,
 };
 use super::session::{report, store};
-use super::types::{AppState, ChatGeneration};
+use super::types::{
+    AppState, ChatGeneration, restore_missing_requests,
+};
 use crate::services::{
     self,
     db::Store,
@@ -310,6 +312,7 @@ async fn send_pending_with_config(
             chat_id,
             request_id,
             pinned_config.clone(),
+            None,
         )
         .await;
         let should_continue = matches!(result, Ok(Some(_)));
@@ -337,9 +340,25 @@ pub(super) struct ReplyUpdates {
     pub(super) text: String,
     pub(super) summaries:
         std::collections::HashMap<usize, String>,
+    finished: bool,
+    replace: bool,
 }
 
 impl ReplyUpdates {
+    /// Готовый ответ агента заменяет показанный черновик целиком.
+    pub(super) fn finish(&mut self, answer: &str) {
+        self.text = answer.to_owned();
+        self.finished = true;
+        self.replace = true;
+    }
+
+    /// Добавляет фрагмент черновика, пока готовый ответ не пришёл.
+    pub(super) fn preview(&mut self, text: &str) {
+        if !self.finished {
+            self.text.push_str(text);
+        }
+    }
+
     pub(super) fn pending(&self) -> bool {
         !self.text.is_empty() || !self.summaries.is_empty()
     }
@@ -355,7 +374,11 @@ impl ReplyUpdates {
         }
         let mut app = state.write();
         if !self.text.is_empty() {
+            let replace = std::mem::take(&mut self.replace);
             app.with_run_mut(chat, |run| {
+                if replace {
+                    run.streaming.clear();
+                }
                 run.streaming.push_str(&self.text)
             });
             self.text.clear();
@@ -378,6 +401,178 @@ impl ReplyUpdates {
     }
 }
 
+/// Bind the confirmed prompt to this chat, model, project and permission mode.
+/// Never serialize this snapshot: the selected configuration may contain credentials.
+#[derive(PartialEq)]
+pub(crate) struct TimerTarget {
+    session: u64,
+    chat: i64,
+    model: services::generation::Configuration,
+    workspace: services::workspaces::Workspace,
+    agent: bool,
+    approval: services::agent::ApprovalMode,
+}
+
+impl TimerTarget {
+    pub(crate) fn capture(
+        app: &AppState,
+        chat: i64,
+    ) -> Result<Self> {
+        let store = app
+            .store
+            .as_ref()
+            .context("Хранилище недоступно")?;
+        anyhow::ensure!(
+            app.ready
+                && !app.workspace_locked()
+                && !app.saving_agent_preferences
+                && app.chats.iter().any(|c| c.id == chat)
+                && services::pc_session::find(store, chat)
+                    .is_none(),
+            "Таймер недоступен для этого чата"
+        );
+        let settings =
+            services::agent::settings(store, chat)?;
+        Ok(Self {
+            session: app.session_revision,
+            chat,
+            model: services::generation::selected(store)?,
+            workspace:
+                services::workspaces::chat_workspace(
+                    store, chat,
+                )?,
+            agent: settings.enabled,
+            approval: settings.effective_approval_mode(),
+        })
+    }
+}
+
+/// Insert directly as Running. A restart cannot replay an expired timer as a queued command.
+pub(crate) async fn send_timed(
+    mut state: Signal<AppState>,
+    target: TimerTarget,
+    text: String,
+) -> Result<()> {
+    let chat = target.chat;
+    let db_store = store(state)?;
+    {
+        let app = state.peek();
+        anyhow::ensure!(
+            !app.is_chat_busy(chat)
+                && app.is_chat_queue_empty(chat)
+                && !app.live_active
+                && !app.uploading,
+            "Таймер отменён. Чат занят."
+        );
+        anyhow::ensure!(
+            !text.trim().is_empty()
+                && text.chars().count() <= 8000,
+            "Проверьте текст таймера"
+        );
+        anyhow::ensure!(
+            TimerTarget::capture(&app, chat)? == target,
+            "Таймер отменён. Модель, проект или режим изменились."
+        );
+    }
+    let message = db_store.with(|db| {
+        db.append_chat_message_with(
+            chat,
+            "user",
+            &text,
+            None,
+            &[],
+            None,
+            false,
+            |id| RequestStatus::Running.save(db, id),
+        )
+    })?;
+    let id = message.id;
+    {
+        let mut app = state.write();
+        app.append_visible_for(chat, message);
+        app.with_run_mut(chat, |run| *run.busy = true);
+    }
+    let result =
+        send_one(state, chat, id, None, Some(target)).await;
+    {
+        let mut app = state.write();
+        app.with_run_mut(chat, |run| *run.busy = false);
+        app.cleanup_run(chat);
+    }
+    if result?.is_some() {
+        send_pending_for(state, chat).await?;
+    }
+    Ok(())
+}
+
+/// Leave the signal free while SQLCipher reads an inactive chat. The
+/// user may return to it or queue another message before the read ends.
+pub(super) async fn with_history<T>(
+    mut state: Signal<AppState>,
+    store: &Store,
+    chat: i64,
+    restore: bool,
+    read: impl FnOnce(
+        &[advanced_xopilot::db::StoredMessage],
+        &task_history::Requests,
+        &std::collections::VecDeque<i64>,
+    ) -> Result<T>,
+) -> Result<T> {
+    let (background, saved) =
+        if state.peek().active == Some(chat) {
+            (None, None)
+        } else {
+            let db_store = store.clone();
+            services::runtime::blocking(move || {
+                db_store.with(|db| {
+                    let messages = db.get_messages(chat)?;
+                    let saved = if restore {
+                        Some(RequestStatus::load(
+                            db, &messages,
+                        )?)
+                    } else {
+                        None
+                    };
+                    Ok((Some(messages), saved))
+                })
+            })
+            .await?
+        };
+    {
+        let app = state.peek();
+        anyhow::ensure!(
+            app.store.as_ref().is_some_and(|current| {
+                current.same_database(store)
+            }) && app.is_chat_busy(chat),
+            "Сеанс чата завершён"
+        );
+    }
+    if let Some(saved) = saved {
+        state.write().with_run_mut(chat, |run| {
+            restore_missing_requests(run.requests, saved);
+        });
+    }
+    let app = state.peek();
+    if app.active == Some(chat) {
+        read(
+            &app.messages,
+            &app.requests,
+            &app.message_queue,
+        )
+    } else {
+        let run = app
+            .chat_runs
+            .get(&chat)
+            .context("Чат закрыт")?;
+        read(
+            &background
+                .context("История чата недоступна")?,
+            &run.requests,
+            &run.message_queue,
+        )
+    }
+}
+
 async fn send_one(
     mut state: Signal<AppState>,
     id: i64,
@@ -385,11 +580,14 @@ async fn send_one(
     pinned_config: Option<
         services::generation::Configuration,
     >,
+    timer: Option<TimerTarget>,
 ) -> Result<Option<String>> {
     let store = store(state)?;
-    store.with(|db| {
-        RequestStatus::Running.save(db, request_id)
-    })?;
+    if timer.is_none() {
+        store.with(|db| {
+            RequestStatus::Running.save(db, request_id)
+        })?;
+    }
     let token = CancellationToken::new();
     let usage =
         services::generation::metrics::Accumulator::default(
@@ -400,7 +598,9 @@ async fn send_one(
     {
         let mut value = state.write();
         value.with_run_mut(id, |run| {
-            run.message_queue.pop_front();
+            if timer.is_none() {
+                run.message_queue.pop_front();
+            }
             run.requests
                 .statuses
                 .insert(request_id, RequestStatus::Running);
@@ -432,24 +632,10 @@ async fn send_one(
     let mut generation = None;
     let mut cached_title_history = Vec::new();
     let result = async {
-        let history = if state.peek().active == Some(id) {
-            let value = state.read();
-            let history = services::reply_series::model_history(&value.messages, &value.requests.replies);
-            services::reply_series::history_for_request(&history, request_id, &value.message_queue)?
-        } else {
-            let db_store = store.clone();
-            let db_messages = services::runtime::blocking(move || {
-                db_store.with(|db| Ok(db.get_messages(id)?))
-            }).await?;
-            let value = state.peek();
-            let run = value.chat_runs.get(&id);
-            let empty_replies = std::collections::HashMap::new();
-            let empty_queue = std::collections::VecDeque::new();
-            let replies = run.map(|r| &r.requests.replies).unwrap_or(&empty_replies);
-            let queue = run.map(|r| &r.message_queue).unwrap_or(&empty_queue);
-            let history = services::reply_series::model_history(&db_messages, replies);
-            services::reply_series::history_for_request(&history, request_id, queue)?
-        };
+        let history = with_history(state, &store, id, timer.is_some(), |messages, requests, queue| {
+            let history = services::reply_series::model_history(messages, &requests.replies);
+            services::reply_series::history_for_request(&history, request_id, queue)
+        }).await?;
         let request = history.last().context("Сообщение отсутствует в истории")?.content.clone();
         let direct_gesture = if pinned_config.is_some() && state.peek().live_avatar && state.peek().live_active && state.peek().active == Some(id) {
             services::agent::requested_gesture(&request)
@@ -465,26 +651,34 @@ async fn send_one(
         let worker_store = store.clone();
         let pinned_for_worker = pinned_config.clone();
         let (config, workspace, agent_settings) = services::runtime::blocking(move || {
-            // Ошибка извлечения памяти не должна мешать ответу на сохранённое сообщение.
-            if let Err(error) = services::user_memory::capture(&worker_store, &request) {
-                tracing::warn!("Не удалось автоматически сохранить память: {error}");
-            }
             let config = match pinned_for_worker {
                 Some(pinned) => pinned,
                 None => services::generation::selected(&worker_store)?,
             };
             let mut agent_settings = services::agent::settings(&worker_store, id)?;
+            let workspace = services::workspaces::chat_workspace(&worker_store, id)?;
+            if let Some(target) = timer {
+                anyhow::ensure!(config == target.model && workspace == target.workspace
+                    && agent_settings.enabled == target.agent
+                    && agent_settings.effective_approval_mode() == target.approval
+                    && services::pc_session::find(&worker_store,id).is_none(),
+                    "Настройки таймера изменились. Запрос не отправлен.");
+            }
+            if let Err(error) = services::user_memory::capture(&worker_store, &request) {
+                tracing::warn!("Не удалось автоматически сохранить память: {error}");
+            }
             agent_settings.reasoning_effort =
                 services::api_chat::reasoning::load_for_configuration(&worker_store, &config);
             Ok((
                 config,
-                services::workspaces::chat_workspace(&worker_store, id)?,
+                workspace,
                 agent_settings,
             ))
         }).await?;
         // Кодеки WebView работают в UI-контексте. Подготовленные данные
         // кешируются по содержимому и повторно используются из истории.
         services::media::prepare_history(&history, &token).await?;
+        services::media::transcribe_history(&store, &history, &token).await?;
         let worker_store = store.clone();
         let worker_workspace = workspace.clone();
         let messages = services::runtime::blocking(move || {
@@ -587,7 +781,7 @@ async fn send_one(
                     match delta {
                         Some(delta) => {
                             if agent_settings.enabled {
-                                updates.text.push_str(&delta);
+                                updates.finish(&delta);
                             }
                         },
                         None => text_open = false,
@@ -596,9 +790,9 @@ async fn send_one(
                 event = event_rx.recv(), if events_open => {
                     match event {
                         Some(services::agent::Event::Text(text)) => {
-                            updates.text.push_str(&text);
+                            updates.preview(&text);
                         },
-                        Some(services::agent::Event::ResetText) => {
+                        Some(services::agent::Event::ResetText) => if !updates.finished {
                             updates.text.clear();
                             state.write().with_run_mut(id, |run| run.streaming.clear());
                         }
@@ -686,6 +880,17 @@ async fn send_one(
                                 action.state = "approval".into();
                             }
                             value.with_run_mut(id, |run| *run.approval = Some(approval));
+                            if value.active != Some(id) {
+                                value.unread_chats.insert(id);
+                            }
+                        }
+                        Some(services::agent::Event::Question(question)) => {
+                            let mut value = state.write();
+                            if let Some(action) = value.action_history.entry(request_id).or_default().iter_mut().rev()
+                                .find(|a| a.state == "running" && !a.is_service_step() && a.tool != task_history::TEAM_SUMMARY) {
+                                action.state = "approval".into();
+                            }
+                            value.with_run_mut(id, |run| *run.question = Some(question));
                             if value.active != Some(id) {
                                 value.unread_chats.insert(id);
                             }
@@ -948,7 +1153,7 @@ async fn send_one(
     {
         let mut value = state.write();
         value.live_tokens.remove(&request_id);
-        value.with_run_mut(id, |run| *run.approval = None);
+        value.clear_pending_prompts(id);
         if value.active == Some(id) {
             value.agent_control = None;
             value.agent_progress.clear();
@@ -1075,6 +1280,33 @@ pub fn answer_action(
     }
 }
 
+/// Передаёт выбранный вариант или текст «Другое» в ожидающий инструмент ask_user.
+pub fn answer_question(
+    mut state: Signal<AppState>,
+    answer: Option<String>,
+) {
+    let mut value = state.write();
+    if let Some(question) = value.question.take() {
+        if let Some(request) = value.active_request
+            && let Some(actions) =
+                value.action_history.get_mut(&request)
+        {
+            for action in actions
+                .iter_mut()
+                .filter(|action| action.state == "approval")
+            {
+                action.state = if answer.is_some() {
+                    "running"
+                } else {
+                    "failed"
+                }
+                .into();
+            }
+        }
+        question.answer(answer);
+    }
+}
+
 /// Отменяет активную генерацию и выполняемые инструменты через общий токен.
 pub fn cancel(state: Signal<AppState>) {
     // Отмена останавливает текущую серию. Другие отправленные сообщения ждут своей очереди.
@@ -1135,10 +1367,12 @@ fn set_request_statuses_for(
     });
     if value.active == Some(chat_id) {
         value.history_revision += 1;
+    } else {
+        value.background_revision += 1;
     }
 }
 
-fn update_team(
+pub(super) fn update_team(
     actions: &mut Vec<Action>,
     event: services::agent::TeamSignal,
 ) {
@@ -1149,14 +1383,22 @@ fn update_team(
             "role": member.role, "task": member.task, "state": "pending"
         })).collect::<Vec<_>>();
         actions.push(Action {
-            id: usize::MAX - 3,
+            id: usize::MAX
+                - 1000
+                - actions
+                    .iter()
+                    .filter(|action| {
+                        action.tool
+                            == task_history::TEAM_SUMMARY
+                    })
+                    .count(),
             tool: task_history::TEAM_SUMMARY.into(),
             state: "running".into(),
             output: json!({"members": members}),
             ..Default::default()
         });
     } else if let Some(action) =
-        actions.iter_mut().find(|action| {
+        actions.iter_mut().rev().find(|action| {
             action.tool == task_history::TEAM_SUMMARY
         })
     {
@@ -1196,31 +1438,19 @@ async fn send_follow_ups(
     totals: &mut services::generation::metrics::Totals,
 ) -> Result<()> {
     use services::{generation, reply_series};
-    let (revision, history, links) = {
-        let value = state.peek();
-        if value.active == Some(chat) {
-            (
-                value.history_revision,
-                value.messages.clone(),
-                value.requests.replies.clone(),
-            )
-        } else {
-            let db_store = store.clone();
-            let db_messages =
-                services::runtime::blocking(move || {
-                    db_store.with(|db| {
-                        Ok(db.get_messages(chat)?)
-                    })
-                })
-                .await?;
-            let links = value
-                .chat_runs
-                .get(&chat)
-                .map(|r| r.requests.replies.clone())
-                .unwrap_or_default();
-            (value.history_revision, db_messages, links)
-        }
-    };
+    let (history, links) = with_history(
+        state,
+        store,
+        chat,
+        false,
+        |messages, requests, _| {
+            Ok((
+                messages.to_vec(),
+                requests.replies.clone(),
+            ))
+        },
+    )
+    .await?;
     if reply_series::should_skip_follow_ups(
         &history,
         request_id,
@@ -1229,10 +1459,24 @@ async fn send_follow_ups(
         return Ok(());
     }
     let current = || {
+        let app = state.peek();
+        // Window revisions also change for messages in other chats.
+        // The request and its cancellation token follow this chat only.
+        let pending = if app.active == Some(chat) {
+            app.follow_up.as_ref()
+        } else {
+            app.chat_runs
+                .get(&chat)
+                .and_then(|run| run.follow_up.as_ref())
+        };
         !token.is_cancelled()
-            && (state.peek().active != Some(chat)
-                || state.peek().history_revision
-                    == revision)
+            && pending.is_some_and(|(id, token)| {
+                *id == request_id && !token.is_cancelled()
+            })
+            && app.is_chat_queue_empty(chat)
+            && app.store.as_ref().is_some_and(|current| {
+                current.same_database(store)
+            })
     };
     let code_store = store.clone();
     let prepared = services::runtime::blocking(move || {

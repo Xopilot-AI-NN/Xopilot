@@ -130,12 +130,118 @@ fn AssistantMarkdown(
     }
 }
 
+#[component]
+fn ChatAttachmentThumb(
+    name: String,
+    path: String,
+) -> Element {
+    let is_video =
+        services::attachments::is_video_name(&name);
+    let thumb_path = path.clone();
+    let thumb_name = name.clone();
+    let thumbnail = use_resource(move || {
+        let thumb_path = thumb_path.clone();
+        let thumb_name = thumb_name.clone();
+        async move {
+            services::runtime::blocking(move || {
+                services::attachments::preview_thumbnail_data_url(
+                    &thumb_name,
+                    std::path::Path::new(&thumb_path),
+                )
+            })
+            .await
+            .ok()
+        }
+    });
+    let thumb_url = thumbnail.read().clone().flatten();
+    rsx! {
+        div {
+            class: if is_video { "chat-attachment-thumb is-video" } else { "chat-attachment-thumb is-image" },
+            title: "{name}",
+            if let Some(url) = thumb_url {
+                img {
+                    class: "chat-attachment-thumb-img",
+                    src: "{url}",
+                    alt: "{name}",
+                }
+            } else {
+                span {
+                    class: "attachment-thumb-fallback",
+                    icons::build_icon {
+                        name: if is_video { "play_arrow" } else { "photo_camera" },
+                    }
+                }
+            }
+            if is_video {
+                span {
+                    class: "attachment-play-badge",
+                    icons::build_icon { name: "play_arrow" }
+                }
+            }
+            span { class: "chat-attachment-thumb-name", "{name}" }
+        }
+    }
+}
+
+fn attachment_ext(name: &str) -> String {
+    std::path::Path::new(name)
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .map(|ext| ext.to_ascii_uppercase())
+        .filter(|ext| !ext.is_empty() && ext.len() <= 6)
+        .unwrap_or_else(|| "FILE".into())
+}
+
+fn attachment_icon(name: &str) -> &'static str {
+    let ext = std::path::Path::new(name)
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .map(|ext| ext.to_ascii_lowercase())
+        .unwrap_or_default();
+    match ext.as_str() {
+        "xls" | "xlsx" | "csv" | "ods" => "table_chart",
+        "mp3" | "wav" | "ogg" | "oga" | "opus" | "flac"
+        | "m4a" | "aac" => "graphic_eq",
+        "mp4" | "m4v" | "mov" | "avi" | "mkv" | "webm" => {
+            "play_arrow"
+        }
+        "rs" | "py" | "js" | "ts" | "jsx" | "tsx"
+        | "json" | "toml" | "yaml" | "yml" | "html"
+        | "css" | "c" | "cpp" | "h" | "java" | "kt"
+        | "go" | "sh" | "xml" | "sql" | "rhai" => "code",
+        "zip" | "tar" | "gz" | "7z" | "rar" => {
+            "folder_open"
+        }
+        "txt" | "md" | "log" => "text_snippet",
+        _ => "description",
+    }
+}
+
+fn is_inline_media(name: &str) -> bool {
+    #[cfg(all(target_os = "linux", feature = "desktop"))]
+    {
+        super::chat_media_source::Format::from_name(name)
+            .is_some()
+    }
+    #[cfg(not(all(
+        target_os = "linux",
+        feature = "desktop"
+    )))]
+    {
+        let _ = name;
+        false
+    }
+}
+
 /// Отображает сообщение, цитаты, длительность и доступные действия.
 #[component]
 pub fn build_message(
     message: StoredMessage,
     partial: Option<services::task_history::RequestStatus>,
     retry_request: Option<i64>,
+    #[props(default)] timing_steps: Vec<
+        crate::app::tasks::action_card::TimingStep,
+    >,
 ) -> Element {
     let state = use_context::<Signal<AppState>>();
     let mut state = state;
@@ -203,7 +309,20 @@ pub fn build_message(
         rsx! {}
     };
 
+    let timers = try_consume_context::<
+        crate::app::chat::timer::Timers,
+    >();
     let copy_text = message.content.clone();
+    let hide_inline_media = !*editing.read();
+    let visible_attachments: Vec<_> = message
+        .attachments
+        .iter()
+        .filter(|(name, path)| {
+            services::api_chat::generated_images::is_generated(path)
+                || !(hide_inline_media && is_inline_media(name))
+        })
+        .cloned()
+        .collect();
     let begin_edit = EventHandler::new({
         let saved = message.content.clone();
         move |()| {
@@ -299,19 +418,34 @@ pub fn build_message(
                 if !*editing.read() {
                     {media}
                 }
-                if !message.attachments.is_empty() {
+                if !visible_attachments.is_empty() {
                     div {
                         class: "files",
-                        for (name, path) in message.attachments {
+                        for (name, path) in visible_attachments {
                             if services::api_chat::generated_images::is_generated(&path) {
                                 super::generated_image::GeneratedImage { path }
+                            } else if services::attachments::is_image_name(&name)
+                                || services::attachments::is_video_name(&name)
+                            {
+                                ChatAttachmentThumb { name, path }
                             } else {
-                                span {
-                                    class: "attachment",
-                                    icons::build_icon {
-                                        name: "description",
+                                div {
+                                    class: "chat-attachment-thumb is-file",
+                                    title: "{name}",
+                                    span {
+                                        class: "chat-file-tile-icon",
+                                        icons::build_icon {
+                                            name: attachment_icon(&name),
+                                        }
                                     }
-                                    "{name}"
+                                    span {
+                                        class: "chat-file-tile-ext",
+                                        "{attachment_ext(&name)}"
+                                    }
+                                    span {
+                                        class: "chat-file-tile-name",
+                                        "{name}"
+                                    }
                                 }
                             }
                         }
@@ -434,6 +568,17 @@ pub fn build_message(
                                 }
                                 {tr("Ответить")}
                             }
+                            if let Some(timers) = timers {
+                                button {
+                                    class:"popup-item", disabled:message.content.trim().is_empty(),
+                                    onclick:move |_| {
+                                        actions.set(false);
+                                        timers.open(active,message.content.clone());
+                                    },
+                                    icons::build_icon {name:"timer"}
+                                    {tr("Запланировать запрос")}
+                                }
+                            }
                             button {
                                 class: "popup-item",
                                 disabled: !can_branch,
@@ -515,10 +660,7 @@ pub fn build_message(
                     }
                 }
                 if let Some(seconds) = message.elapsed_seconds {
-                    span {
-                        class: "message-duration",
-                        {tr("Время ответа")} " · {seconds:.1} " {tr("с")}
-                    }
+                    crate::app::tasks::action_card::ResponseTiming { seconds, steps: timing_steps }
                 }
               }
             }

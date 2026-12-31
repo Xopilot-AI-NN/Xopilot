@@ -4,6 +4,7 @@ const unit = 'как запустить тест на unit2?';
 const topic = 'Как собрать проект на Linux?';
 const obsolete = 'Как включить обработку видео?';
 const multi = 'Дай три разных совета для тестов';
+const background = 'Подготовь два пункта в первом чате';
 const code = 'Покажи полный пример на Rhai';
 const question = 'Сколько дней в феврале?';
 const first = 'Начни с запуска unit2.';
@@ -18,10 +19,10 @@ let releaseDraft;
 let draftStarted;
 let releaseStream;
 
-function holdDraft() {
+function holdDraft(timeout = 6000) {
     draftStarted = true;
     return new Promise(resolve => {
-        const timer = setTimeout(resolve, 6000);
+        const timer = setTimeout(resolve, timeout);
         releaseDraft = () => { clearTimeout(timer); resolve(); };
     });
 }
@@ -57,6 +58,11 @@ async function mock(system, messages, reply, response) {
         const batch = (...replies) => reply(JSON.stringify({replies}));
         const request = context.request?.text;
         const last = context.visible_history.at(-1)?.text;
+        if (request === background) {
+            assert.equal(last, 'Первый пункт.');
+            batch('Второй пункт.');
+            return true;
+        }
         if (request === multi) {
             assert.equal(last, 'Первый совет.');
             batch('Второй совет.', 'Третий совет.');
@@ -68,13 +74,18 @@ async function mock(system, messages, reply, response) {
         }
         if ([unit, topic, obsolete].includes(request) && !context.draft && context.incoming.length === 0 &&
             [first, 'Сначала установи зависимости.', 'Проверь формат ролика.'].includes(last)) {
-            await holdDraft();
+            await holdDraft(request === topic ? 15000 : 6000);
             const text = request === unit ? 'Для ускорения выбери CUDA.' :
                 request === topic ? 'Для сборки проверь журнал компилятора.' : 'Загрузи видео.';
             if (!response.destroyed) batch(text);
             return true;
         }
         batch();
+        return true;
+    }
+    if (input === background) {
+        await holdDraft();
+        if (!response.destroyed) reply('Первый пункт.');
         return true;
     }
     const answers = new Map([
@@ -120,9 +131,10 @@ async function run({evaluate, wait, click, input, check, until, start, stop, req
         const nextStart = requests.length;
         try {
             await send(followUp);
-            await check('Реплика записана, пока готовится черновик: ' + followUp,
-                `return [...document.querySelectorAll('.message-turn .user .message-bubble')].at(0)?.innerText === ${JSON.stringify(followUp)} &&
-                    document.querySelector('#chat-prompt').value === '';`);
+            const saved = `return document.querySelector('.message-turn .user .message-bubble')?.innerText === ${JSON.stringify(followUp)} &&
+                document.querySelector('#chat-prompt').value === '';`;
+            await until(saved, 'Уточнение не сохранилось до завершения черновика', 2000);
+            await check('Реплика записана, пока готовится черновик: ' + followUp, saved);
             const startedNext = () => requests.slice(nextStart)
                 .some(request => request.messages.at(-1)?.content === followUp);
             for (let attempt = 0; !startedNext() && attempt < 40; attempt++) await wait(40);
@@ -195,6 +207,53 @@ async function run({evaluate, wait, click, input, check, until, start, stop, req
         [multi, 'Первый совет.', 'Второй совет.', 'Третий совет.', question]);
 
     await freshChat();
+    draftStarted = false;
+    await send(background);
+    for (let attempt = 0; !draftStarted && attempt < 75; attempt++) await wait(40);
+    assert(draftStarted, 'Первый чат не начал запрос');
+    const source = await evaluate("return document.querySelector('.recent-chat.active').id");
+    try {
+        await freshChat();
+        await input('#chat-prompt', 'Черновик второго чата');
+    } finally {
+        releaseDraft();
+    }
+    await click('Открыть меню');
+    await until(`return document.getElementById(${JSON.stringify(source)})?.dataset.status==='unread';`,
+        'Фоновая серия не оставила отметку непрочитанного чата');
+    await check('Ответы фонового чата не заменяют чужую ленту и черновик',
+        "return !document.querySelector('.message-turn') && document.querySelector('#chat-prompt').value==='Черновик второго чата';");
+    await evaluate(`document.getElementById(${JSON.stringify(source)}).click();return true;`);
+    await until(`return document.querySelector('.recent-chat.active')?.id===${JSON.stringify(source)}
+        && !document.querySelector('.drawer-layer.open') && document.querySelectorAll('.message.assistant').length===2;`,
+        'Обе фоновые реплики не появились после возврата');
+    assert.deepEqual(await replies(), ['Первый пункт.', 'Второй пункт.']);
+    await check('При возврате отметка прочтения и чужой черновик не остаются',
+        "return !document.querySelector('.recent-chat.active[data-status]') && !document.querySelector('#chat-prompt').value;");
+
+    await freshChat();
+    draftStarted = false;
+    await send(topic);
+    for (let attempt = 0; !draftStarted && attempt < 75; attempt++) await wait(40);
+    assert(draftStarted, 'Нет дополнительного ответа для проверки переключения');
+    const paused = await evaluate("return document.querySelector('.recent-chat.active').id");
+    const finish = releaseDraft;
+    try {
+        await freshChat();
+        await send(question);
+        await idle();
+        await click('Открыть меню');
+        await until(`return document.getElementById(${JSON.stringify(paused)})?.dataset.status==='busy';`, 'Первый чат не дождался возврата');
+        await evaluate(`document.getElementById(${JSON.stringify(paused)}).click();return true;`);
+        await until(`return document.querySelector('.recent-chat.active')?.id===${JSON.stringify(paused)}
+            && !document.querySelector('.drawer-layer.open');`, 'Не удалось вернуться в первый чат');
+    } finally {
+        finish();
+    }
+    await until("return document.querySelectorAll('.message.assistant').length===2;", 'Ответ в другом чате отменил продолжение первого');
+    assert.deepEqual(await replies(), ['Сначала установи зависимости.', 'Для сборки проверь журнал компилятора.']);
+
+    await freshChat();
     begin = requests.length;
     await send(code);
     await idle();
@@ -216,22 +275,27 @@ async function run({evaluate, wait, click, input, check, until, start, stop, req
     begin = requests.length;
     await send(held);
     await until("return document.querySelector('.work-reasoning-body')?.textContent.trimEnd().endsWith('Сверяю ограничения.');", 'Сводка не появилась в потоке');
-    await check('Публичная сводка скрыта в свёрнутом журнале без утечки приватного текста', "return !!document.querySelector('.chat-work-log:not([open]) .reasoning-trace:not([open])') && !document.querySelector('.reply-in-flight article,.agent-inline-label') && !document.querySelector('.messages').textContent.includes('Приватный текст');");
-    await evaluate("document.querySelector('.chat-work-log > summary').click(); document.querySelector('.reasoning-trace > summary').click(); return true;");
-    await check('Сводка сохраняет типографику Markdown', "return document.querySelector('.work-reasoning-body p strong')?.textContent==='Проверка условий' && document.querySelector('.work-log-meta-pill')?.textContent.includes('1 шаг');");
+    await check('Публичная сводка скрыта в свёрнутом журнале без утечки приватного текста', `
+        const log=document.querySelector('.chat-work-activity .reasoning-trace:not([open])');
+        return log && log.offsetHeight<=log.querySelector('summary').offsetHeight+2
+            && !log.querySelector('summary').textContent.includes('Проверка условий')
+            && !document.querySelector('.reply-in-flight article,.agent-inline-label')
+            && !document.querySelector('.messages').textContent.includes('Приватный текст');
+    `);
+    await evaluate("document.querySelector('.reasoning-trace > summary').click(); return true;");
+    await check('Сводка раскрывается за одно нажатие и сохраняет типографику Markdown', "return document.querySelector('.reasoning-trace[open] .work-reasoning-body p strong')?.textContent==='Проверка условий' && document.querySelectorAll('.chat-work-activity .claude-flow-item').length===1;");
     if (screenshot) screenshot('work-log-summary');
     if (resize) {
         resize(390); await wait(350);
-        await check('Журнал и сводка помещаются при ширине 390 px', "const log=document.querySelector('.chat-work-log');const summary=log.querySelector('.reasoning-trace');return innerWidth<=400 && log.getBoundingClientRect().right<=innerWidth && summary.scrollWidth<=summary.clientWidth;");
+        await check('Журнал и сводка помещаются при ширине 390 px', "const log=document.querySelector('.chat-work-activity');const summary=log.querySelector('.reasoning-trace[open]');return innerWidth<=400 && log.getBoundingClientRect().right<=innerWidth && summary.scrollWidth<=summary.clientWidth;");
         screenshot('work-log-summary-mobile');
         resize(1000); await wait(350);
     }
     await evaluate("document.querySelector('.reasoning-trace > summary').click(); return true;");
-    await check('Сворачивается только сводка, журнал остаётся открыт', "return !!document.querySelector('.chat-work-log[open] .reasoning-trace:not([open])');");
-    await evaluate("document.querySelector('.chat-work-log > summary').click(); return true;");
+    await check('Сворачивание сводки сохраняет доступ к ней в ленте', "return document.querySelector('.chat-work-activity .reasoning-trace:not([open]) > summary')?.offsetHeight>0;");
     await send(note1);
     await send(note2);
-    await check('Журнал остаётся свёрнутым при обновлении чата', "return !document.querySelector('.chat-work-log').open && document.querySelectorAll('.chat-request-status').length===3;");
+    await check('Журнал не раскрывается, оба уточнения имеют статус без повтора статуса основного запроса', "return !document.querySelector('.reasoning-trace').open && document.querySelectorAll('.chat-request-status').length===2 && document.querySelectorAll('.message.user').length===3;");
     releaseStream();
     await idle();
     assert.deepEqual(await replies(), ['Оба уточнения учтены.']);
@@ -242,7 +306,7 @@ async function run({evaluate, wait, click, input, check, until, start, stop, req
         [[held], [held, note1, note2]]
     );
     await stop(); await start();
-    await check('Сводка пережила перезапуск отдельно от ответа', "return !document.querySelector('.chat-work-log').open && document.querySelector('.work-reasoning-body').textContent.includes('Сверяю ограничения.') && !document.querySelector('.message.assistant').textContent.includes('Сверяю ограничения.') && !document.querySelector('.messages').textContent.includes('Приватный текст');");
+    await check('Сводка пережила перезапуск отдельно от ответа', "return !document.querySelector('.reasoning-trace').open && document.querySelector('.work-reasoning-body').textContent.includes('Сверяю ограничения.') && !document.querySelector('.message.assistant').textContent.includes('Сверяю ограничения.') && !document.querySelector('.messages').textContent.includes('Приватный текст');");
     await check('Уточнения отмечены обработанными после перезапуска', "return [...document.querySelectorAll('.chat-request-status')].filter(status=>status.textContent==='Уточнение обработано').length===2;");
 
     await freshChat();

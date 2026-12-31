@@ -97,6 +97,34 @@ fn ChatEditor(chat: i64) -> Element {
     let locked = *saving.read()
         || blocked.is_some()
         || catalog.is_none();
+    let save_selected = selected.clone();
+    let mut submit = move || {
+        if locked || *saving.peek() {
+            return;
+        }
+        let place = if creating {
+            Placement::New(project_name.peek().clone())
+        } else if let Some(id) =
+            save_selected.strip_prefix("project:")
+        {
+            Placement::Existing(id.to_owned())
+        } else {
+            Placement::Ordinary
+        };
+        let name = title.peek().clone();
+        saving.set(true);
+        failure.set(None);
+        spawn(async move {
+            let result =
+                state::edit_chat(app, chat, name, place)
+                    .await;
+            saving.set(false);
+            if let Err(error) = result {
+                failure.set(Some(format!("{error:#}")));
+            }
+        });
+    };
+    let mut submit_form = submit.clone();
     rsx! {
         div { class: "modal-backdrop confirmation-backdrop",
             onclick: close,
@@ -110,18 +138,7 @@ fn ChatEditor(chat: i64) -> Element {
                 form {
                     onsubmit: move |event| {
                         event.prevent_default();
-                        if locked || *saving.peek() { return; }
-                        let place = if creating { Placement::New(project_name.peek().clone()) }
-                            else if let Some(id) = selected.strip_prefix("project:") { Placement::Existing(id.to_owned()) }
-                            else { Placement::Ordinary };
-                        let name = title.peek().clone();
-                        saving.set(true);
-                        failure.set(None);
-                        spawn(async move {
-                            let result = state::edit_chat(app, chat, name, place).await;
-                            saving.set(false);
-                            if let Err(error) = result { failure.set(Some(format!("{error:#}"))); }
-                        });
+                        submit_form();
                     },
                     label { class: "field", {tr("Название чата")}
                         input { id: "chat-edit-name", "data-dialog-focus": "", value: "{title}", maxlength: 200, required: true,
@@ -129,7 +146,10 @@ fn ChatEditor(chat: i64) -> Element {
                     }
                     div { class: "field", span { {tr("Расположение / Перенести в")} }
                         build_select { id: "chat-edit-placement", label: tr("Расположение / Перенести в"), value: selected.clone(), options: choices,
-                            disabled: locked, onchange: move |value| destination.set(Some(value)) }
+                            disabled: locked, onchange: move |value| {
+                                failure.set(None);
+                                destination.set(Some(value));
+                            } }
                     }
                     if creating {
                         label { class: "field", {tr("Название нового пространства")}
@@ -142,7 +162,13 @@ fn ChatEditor(chat: i64) -> Element {
                     if let Some(message) = failure.read().as_ref() { p { role: "alert", "{message}" } }
                     div { class: "row dialog-actions",
                         button { class: "button", r#type: "button", disabled: *saving.read(), onclick: close, {tr("Отмена")} }
-                        button { class: "button primary", r#type: "submit", disabled: locked, {tr("Сохранить")} }
+                        button {
+                            class: "button primary",
+                            r#type: "button",
+                            disabled: locked,
+                            onclick: move |_| submit(),
+                            if *saving.read() { {tr("Сохранение…")} } else { {tr("Сохранить")} }
+                        }
                     }
                 }
             }

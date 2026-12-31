@@ -14,11 +14,12 @@ pub use chat_ops::{
     branch_chat, delete_chat, export_chat, import_chat,
     new_chat, new_project_chat, switch_chat,
 };
-pub use generation_runner::{
-    answer_action, cancel, send, send_live,
-};
 pub(crate) use generation_runner::{
-    continue_request, retry, send_pending,
+    TimerTarget, continue_request, retry, send_pending,
+    send_timed,
+};
+pub use generation_runner::{
+    answer_action, answer_question, cancel, send, send_live,
 };
 pub(crate) use session::{
     ChatChange, WorkspaceWrite, refresh_active_model,
@@ -30,6 +31,7 @@ pub use session::{
     select_settings_section, store,
 };
 pub use types::{
-    AppState, ChatGeneration, ChatRunState, SessionUsage,
-    TeamMemberState, TeamState,
+    AppState, ChatGeneration, ChatRunState,
+    ScheduledPrompt, SessionUsage, TeamMemberState,
+    TeamState,
 };

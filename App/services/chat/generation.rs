@@ -133,6 +133,44 @@ fn audio_local(name: &str) -> bool {
         || name.contains("12b")
 }
 
+/// В панели разговора показываем сервер без имени пользователя, пути и параметров API.
+pub(crate) fn live_api_label(
+    account: &str,
+    model: &str,
+    url: &str,
+) -> String {
+    let mut label = if account.is_empty() {
+        format!("API · {model}")
+    } else {
+        format!("API · {account} · {model}")
+    };
+    if let Ok(url) = reqwest::Url::parse(url)
+        && matches!(url.scheme(), "https" | "http")
+    {
+        label.push_str(" · ");
+        label.push_str(&url.origin().ascii_serialization());
+    }
+    label
+}
+
+#[test]
+fn live_labels_show_only_the_provider_origin() {
+    assert_eq!(
+        live_api_label(
+            "Work",
+            "voice",
+            "https://user:private@example.org:9443/path?token=private#test",
+        ),
+        "API · Work · voice · https://example.org:9443"
+    );
+    for invalid in ["invalid", "file:///private"] {
+        assert_eq!(
+            live_api_label("", "voice", invalid),
+            "API · voice"
+        );
+    }
+}
+
 pub fn live_models(
     store: &Store,
 ) -> Result<Vec<(String, String)>> {
@@ -158,14 +196,7 @@ pub fn live_models(
         }
         choices.push((
             format!("api:{}", m.id),
-            if m.account.is_empty() {
-                format!("API · {} · {}", m.model, m.url)
-            } else {
-                format!(
-                    "API · {} · {} · {}",
-                    m.account, m.model, m.url
-                )
-            },
+            live_api_label(&m.account, &m.model, &m.url),
         ));
     }
     Ok(choices)
@@ -249,14 +280,32 @@ pub(crate) async fn reply_measured(
     updates: tokio::sync::mpsc::UnboundedSender<String>,
     metrics: Option<&metrics::Accumulator>,
 ) -> Result<String> {
+    Ok(chat_reply_measured(
+        config, messages, token, updates, metrics, false,
+    )
+    .await?
+    .text)
+}
+
+pub(crate) async fn chat_reply_measured(
+    config: Configuration,
+    messages: Vec<Value>,
+    token: CancellationToken,
+    updates: tokio::sync::mpsc::UnboundedSender<String>,
+    metrics: Option<&metrics::Accumulator>,
+    allow_inline: bool,
+) -> Result<api_chat::ChatReply> {
     match config {
         Configuration::Api(config) => {
-            Ok(api_chat::generate_chat_reply(
-                config, messages, token, updates, false,
+            api_chat::generate_chat_reply(
+                config,
+                messages,
+                token,
+                updates,
+                allow_inline,
                 metrics,
             )
-            .await?
-            .text)
+            .await
         }
         Configuration::Local { path, backend } => {
             let messages =
@@ -327,7 +376,7 @@ pub(crate) async fn reply_measured(
                     &chosen, &reason, false,
                 );
             }
-            result.0
+            result.0.map(Into::into)
         }
     }
 }

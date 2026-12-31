@@ -38,34 +38,47 @@ try {
     }
     if (offset !== length) throw new Error('Incomplete media');
 
-    // Keep at most one prepared player and one object URL per WebView.
-    const active = Symbol.for('xopilot.chat.media');
-    window[active]?.();
+    // Keep a bounded registry of prepared players so multiple local players can stay visible.
+    const registryKey = Symbol.for('xopilot.chat.media');
+    const registry = window[registryKey] ?? new Map();
+    window[registryKey] = registry;
+    registry.get(id)?.release?.();
     const url = URL.createObjectURL(new Blob([bytes], {type: mime}));
     bytes = null;
     const observer = new MutationObserver(() => { if (!card.isConnected) release(); });
+    const pauseOthers = () => {
+        for (const [otherId, entry] of registry) {
+            if (otherId !== id) entry.pause?.();
+        }
+    };
     const failure = () => {
         release();
         status.textContent = 'Не удалось воспроизвести медиа. Возможно, WebKit не поддерживает кодек.';
     };
-    release = () => {
-        if (window[active] !== release) return;
-        delete window[active];
-        observer.disconnect();
-        window.removeEventListener('pagehide', release);
-        media.removeEventListener('error', failure);
-        media.pause();
-        media.removeAttribute('src');
-        media.load();
-        URL.revokeObjectURL(url);
-        media.hidden = true;
-        load.hidden = false;
-        status.textContent = '';
+    const entry = {
+        pause: () => media.pause(),
+        release: () => {
+            if (registry.get(id) !== entry) return;
+            registry.delete(id);
+            observer.disconnect();
+            window.removeEventListener('pagehide', release);
+            media.removeEventListener('error', failure);
+            media.removeEventListener('play', pauseOthers);
+            media.pause();
+            media.removeAttribute('src');
+            media.load();
+            URL.revokeObjectURL(url);
+            media.hidden = true;
+            load.hidden = false;
+            status.textContent = '';
+        },
     };
-    window[active] = release;
+    release = entry.release;
+    registry.set(id, entry);
     observer.observe(document, {childList: true, subtree: true});
     window.addEventListener('pagehide', release);
     media.addEventListener('error', failure);
+    media.addEventListener('play', pauseOthers);
     status.textContent = '';
     media.src = url;
     media.hidden = false;

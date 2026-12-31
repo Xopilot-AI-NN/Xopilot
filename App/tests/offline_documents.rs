@@ -43,7 +43,26 @@ fn office_files_preserve_unicode_and_do_not_execute_formula_strings()
 fn diagnostic_snapshot_contains_only_technical_fields() {
     let snapshot = diagnostics::snapshot();
     let object = snapshot.as_object().unwrap();
-    assert_eq!(object.len(), 6);
+    let mut fields: Vec<_> =
+        object.keys().map(String::as_str).collect();
+    fields.sort_unstable();
+    assert_eq!(
+        fields,
+        [
+            "active_model",
+            "application",
+            "architecture",
+            "build",
+            "format_version",
+            "last_error",
+            "litert_bundled",
+            "os",
+            "storage",
+            "timestamp_unix",
+            "uptime_secs",
+            "version",
+        ]
+    );
     assert_eq!(snapshot["application"], "Xopilot");
     assert!(!object.contains_key("messages"));
     assert!(!object.contains_key("api_key"));
