@@ -1,4 +1,21 @@
 // Описание: Один файл из проводника определяется по SHA-256 и устанавливается атомарно.
+// Only manual imports can match the previous catalog. Network downloads
+// must match the single digest pinned to their requested revision.
+const PREVIOUS_WEIGHTS: &[(&str, &str)] = &[
+    (
+        "gemma-4-e2b",
+        "181938105e0eefd105961417e8da75903eacda102c4fce9ce90f50b97139a63c",
+    ),
+    (
+        "gemma-4-e4b",
+        "0b2a8980ce155fd97673d8e820b4d29d9c7d99b8fa6806f425d969b145bd52e0",
+    ),
+    (
+        "gemma4:31b",
+        "a01a9bc1a569a39a5b872aaf959521af2fefdc234164db9209d24c4d844eed96",
+    ),
+];
+
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -162,7 +179,7 @@ impl Upload {
         let model = super::model_installer::MODELS
             .iter()
             .copied()
-            .find(|m| m.sha256 == digest)
+            .find(|m| m.sha256 == digest || PREVIOUS_WEIGHTS.contains(&(m.id, digest.as_str())))
             .context(
                 "Файл не совпадает с поддерживаемыми Gemma: проверьте оригинальный .litertlm",
             )?;
