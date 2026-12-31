@@ -254,6 +254,29 @@ module.exports = async function run(ctx) {
         await check('В длинном каталоге отрисованы только видимые строки', "return document.querySelectorAll('.model-managed-row').length < 20;");
         await evaluate("const list=document.querySelector('[data-model-count=\"322\"]');list.scrollTop=list.scrollHeight;return true;");
         await until("return document.querySelector('.model-managed-row[title]')?.textContent.includes('Extra 319') || [...document.querySelectorAll('.model-managed-row')].some(row=>row.textContent.includes('Extra 319'));", 'Прокрутка не дошла до конца каталога');
+        const verifyJump = async (selector, label) => {
+            await evaluate(`const list=document.querySelector('${selector}');list.scrollTop=0;return true;`);
+            await until(`return !!document.querySelector('${selector} [aria-posinset="1"]');`, 'Не вернулась первая строка');
+            await evaluate(`const list=document.querySelector('${selector}');list.scrollTop=list.scrollHeight;return true;`);
+            // Папки с одинаковым адресом сортируются по ID подключения. После Extra 319
+            // в каталоге может находиться ещё одна папка.
+            await until(`const list=document.querySelector('${selector}');return list.textContent.includes('Extra 319');`, 'Не показан конец списка');
+            // Дождаться следующего scroll, если движок скорректировал смещение при замене строк.
+            await wait(180);
+            await check(label, `
+                const list=document.querySelector('${selector}'), last=list.querySelector('[role=listitem]:last-child');
+                const bounds=list.getBoundingClientRect(), row=last.getBoundingClientRect();
+                return list.textContent.includes('Extra 319') && list.scrollTop>0
+                    && Math.abs(list.scrollHeight-list.clientHeight-list.scrollTop)<2
+                    && row.top>=bounds.top && row.bottom<=bounds.bottom+1
+                    && last.getAttribute('aria-posinset')===last.getAttribute('aria-setsize')
+                    && list.querySelectorAll('[role=listitem]').length<20;
+            `);
+        };
+        await verifyJump('.model-library .virtual-model-list', 'Каталог удерживает последнюю строку при резком переходе');
+        await close(); await click('Выбор модели');
+        await until(`return !!document.querySelector('#composer-model-menu [data-model-count="322"]');`, 'Быстрый выбор не обновился');
+        await verifyJump('#composer-model-menu .virtual-model-list', 'Последняя модель доступна и в быстром выборе');
         assert.equal(catalogLoads.get('/beta/v1/models'), 2, 'Обновление делает один запрос каталога');
         console.log(`${results.length} проверок каталога и быстрого выбора пройдено. Артефакты: ${root}`);
         return true;
