@@ -354,6 +354,15 @@
     margin-bottom: auto;
 }
 
+/* Skip offscreen Markdown in WebKitGTK. A fixed overlay must keep
+   the viewport as its containing block, even when opened in a turn. */
+@supports (content-visibility: auto) and (contain-intrinsic-block-size: auto 160px) {
+    .app[data-os="linux"] .messages > .message-turn:not(:has(.floating-menu, [aria-modal="true"])) {
+        content-visibility: auto;
+        contain-intrinsic-block-size: auto 160px;
+    }
+}
+
 .message {
     width: 100%;
     padding-right: 40px;

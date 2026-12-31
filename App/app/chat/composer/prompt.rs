@@ -262,15 +262,6 @@ pub fn build_prompt() -> Element {
             !app.message_queue.is_empty(),
         )
     })();
-    use_effect(move || {
-        let next = state.read().draft.text.clone();
-        let json = serde_json::to_string(&next)
-            .unwrap_or_else(|_| "\"\"".into());
-        let script = format!(
-            "const field=document.getElementById('chat-prompt');if(field&&field.value!=={json}){{field.value={json};field.style.height='auto';const cs=getComputedStyle(field);const minH=parseFloat(cs.minHeight)||52;const maxH=parseFloat(cs.maxHeight)||148;field.style.height=Math.max(minH,Math.min(field.scrollHeight,maxH))+'px';}}"
-        );
-        document::eval(&script);
-    });
     let image_key = use_memo(move || {
         let app = state.read();
         (
@@ -397,16 +388,30 @@ pub fn build_prompt() -> Element {
             None
         }
     });
-    let draft_text = draft.text.clone();
+    // Only synchronize on actual text changes. Coalesce height reads
+    // into one frame, outside of the input event and the Rust render.
     use_effect(use_reactive(
-        (&draft_text,),
+        (&draft.text,),
         move |(text,)| {
-            let empty = text.is_empty();
-            document::eval(if empty {
-                "const field=document.getElementById('chat-prompt'); if(field){field.value='';field.style.height='';field.scrollTop=0;}"
-            } else {
-                "requestAnimationFrame(()=>{const field=document.getElementById('chat-prompt'); if(field){field.style.height='auto';const cs=getComputedStyle(field);const minH=parseFloat(cs.minHeight)||52;const maxH=parseFloat(cs.maxHeight)||148;field.style.height=Math.max(minH,Math.min(field.scrollHeight,maxH))+'px';}});"
-            });
+            let json = serde_json::to_string(&text)
+                .expect("a string is valid JSON");
+            document::eval(&format!(
+                r#"
+                const field = document.getElementById('chat-prompt');
+                if (!field) return;
+                const text = {json};
+                if (field.value !== text) field.value = text;
+                if (field.xopilotResize) return;
+                field.xopilotResize = requestAnimationFrame(() => {{
+                    field.xopilotResize = 0;
+                    if (!field.isConnected) return;
+                    field.style.height = '';
+                    if (!field.value) {{ field.scrollTop = 0; return; }}
+                    if (field.scrollHeight > field.clientHeight)
+                        field.style.height = field.scrollHeight + 'px';
+                }});
+            "#
+            ));
         },
     ));
     use_effect(use_reactive((&images,), move |_| {
@@ -541,9 +546,6 @@ pub fn build_prompt() -> Element {
                     oninput: move |event| {
                         state.write().draft.text = event.value();
                         if !images { spawn(mentions::refresh(state, mention)); }
-                        document::eval(
-                            "const field=document.getElementById('chat-prompt'); if(field){field.style.height='auto';const cs=getComputedStyle(field);const minH=parseFloat(cs.minHeight)||52;const maxH=parseFloat(cs.maxHeight)||148;field.style.height=Math.max(minH,Math.min(field.scrollHeight,maxH))+'px';}",
-                        );
                     },
                     onkeydown: move |event| {
                         if open && !event.is_composing() {

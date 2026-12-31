@@ -81,31 +81,68 @@ pub fn build_chat() -> Element {
     let timers =
         try_consume_context::<super::timer::Timers>();
     let mut deleting = use_signal(|| false);
-    let history = use_memo(move || {
-        let value = state.read();
-        let actions = value
+    // Draft edits and streaming deltas share AppState with the history.
+    // Compare a cheap key before cloning potentially megabytes of text.
+    let revision = use_memo(move || {
+        let app = state.read();
+        (
+            app.session_revision,
+            app.active,
+            app.history_revision,
+        )
+    });
+    let messages = use_memo(move || {
+        let _ = revision();
+        state.peek().messages.clone()
+    });
+    let running = use_memo(move || {
+        let app = state.read();
+        (app.busy, app.active_request)
+    });
+    let saved_actions = use_memo(move || {
+        let _ = revision();
+        let (_, current) = running();
+        let value = state.peek();
+        value
             .messages
             .iter()
+            .filter(|message| Some(message.id) != current)
             .filter_map(|message| {
                 value.action_history.get(&message.id).map(
                     |actions| (message.id, actions.clone()),
                 )
             })
-            .collect::<std::collections::HashMap<_, _>>();
+            .collect::<std::collections::HashMap<_, _>>()
+    });
+    // A streamed tool event only invalidates the current request's log.
+    let live_actions = use_memo(move || {
+        let app = state.read();
+        let id = app.active_request?;
+        Some((id, app.action_history.get(&id)?.clone()))
+    });
+    let history = use_memo(move || {
+        let value = state.read();
         (
-            value.messages.clone(),
             value.bookmarks.clone(),
-            actions,
             value.requests.statuses.clone(),
             value.requests.replies.clone(),
         )
     });
+    let messages = messages.read();
+    let saved_actions = saved_actions.read();
+    let live_actions = live_actions.read();
+    let actions_for = |id: &i64| {
+        live_actions
+            .as_ref()
+            .filter(|(current, _)| current == id)
+            .map(|(_, actions)| actions)
+            .or_else(|| saved_actions.get(id))
+    };
     let history = history.read();
-    let (messages, bookmarks, actions, statuses, replies) =
-        &*history;
+    let (bookmarks, statuses, replies) = &*history;
     let reply_requests =
         crate::services::reply_series::reply_requests(
-            messages, replies,
+            &messages, replies,
         );
     let incomplete = replies
         .iter()
@@ -664,7 +701,7 @@ pub fn build_chat() -> Element {
                                 retry_request: reply_requests.get(&item.id).copied(),
                                 timing_steps: reply_requests.get(&item.id)
                                     .filter(|request| replies.get(request) == Some(&item.id))
-                                    .and_then(|request| actions.get(request))
+                                    .and_then(actions_for)
                                     .map(|steps| crate::app::tasks::action_card::timing_steps(steps))
                                     .unwrap_or_default(),
                             }
@@ -678,10 +715,10 @@ pub fn build_chat() -> Element {
                              if follow_up == Some(item.id) {
                                  small { class: "chat-request-status", role: "status", {tr("Готовятся дополнительные реплики…")} }
                              }
-                             if actions.get(&item.id).is_some_and(|actions| !actions.is_empty()) || active_request == Some(item.id) {
+                             if actions_for(&item.id).is_some_and(|actions| !actions.is_empty()) || active_request == Some(item.id) {
                                 crate::app::tasks::action_card::build_action_cards {
                                     request_id: item.id,
-                                    actions: actions.get(&item.id).cloned().unwrap_or_default(),
+                                    actions: actions_for(&item.id).cloned().unwrap_or_default(),
                                     active: active_request == Some(item.id),
                                 }
                             }

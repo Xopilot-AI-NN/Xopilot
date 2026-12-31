@@ -110,7 +110,14 @@ module.exports = async function run(ctx) {
             });
         `);
         screenshot('first-launch');
+        const baseHeight = await evaluate("return document.querySelector('#chat-prompt').clientHeight;");
+        await input('#chat-prompt', 'Строка\n'.repeat(16));
+        await until(`const field=document.querySelector('#chat-prompt');
+            return field.clientHeight>${baseHeight} && field.scrollHeight>field.clientHeight;`,
+            'Поле не выросло до ограничения высоты');
         await input('#chat-prompt', 'Мой вопрос');
+        await until(`return document.querySelector('#chat-prompt').clientHeight===${baseHeight};`,
+            'После сокращения текста ввод остался растянутым');
         await click('Выбрать модель');
         await until("return !!document.querySelector('.model-library #model-search');", 'Не открылся каталог моделей');
         await close();

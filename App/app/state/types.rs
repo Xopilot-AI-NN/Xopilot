@@ -699,6 +699,7 @@ impl AppState {
         });
         self.active = Some(snapshot.active);
         self.messages = snapshot.messages;
+        self.history_revision += 1;
         if let Some(run) =
             self.chat_runs.remove(&snapshot.active)
         {
