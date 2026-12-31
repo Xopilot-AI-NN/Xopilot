@@ -216,11 +216,11 @@ pub fn BackgroundSettings() -> Element {
                     }
                 }
                 label { class: "custom-background-slider",
-                    span { {tr("Прозрачность фона")} }
-                    output { "{opacity_preview.read().unwrap_or(100 - value.dim.min(90))}%" }
-                    input { r#type: "range", min: "10", max: "100", value: "{opacity_preview.read().unwrap_or(100 - value.dim.min(90))}", disabled: *working.read(),
+                    span { {tr("Непрозрачность фона")} }
+                    output { "{opacity_preview.read().unwrap_or(100 - value.dim.min(100))}%" }
+                    input { r#type: "range", min: "0", max: "100", value: "{opacity_preview.read().unwrap_or(100 - value.dim.min(100))}", disabled: *working.read(),
                         oninput: move |e| { if let Ok(n) = e.value().parse::<u8>() { opacity_preview.set(Some(n)); document::eval(&format!("document.querySelector('.custom-background-layer img')?.style.setProperty('opacity', '{}')", f32::from(n.min(100))/100.0)); } },
-                        onchange: move |e| { opacity_preview.set(None); if let Ok(n) = e.value().parse::<u8>() { update(state, working, move |v| v.dim = 100 - n.clamp(10,100)); } }
+                        onchange: move |e| { opacity_preview.set(None); if let Ok(n) = e.value().parse::<u8>() { update(state, working, move |v| v.dim = 100 - n.min(100)); } }
                     }
                 }
                 label { class: "custom-background-slider",

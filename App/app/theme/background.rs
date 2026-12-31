@@ -145,7 +145,7 @@ pub fn BackgroundLayer() -> Element {
                     src: value.source(),
                     alt: "",
                     style: {
-                        let opacity = 1.0 - f32::from(value.dim.min(90)) / 100.0;
+                        let opacity = 1.0 - f32::from(value.dim.min(100)) / 100.0;
                         let fit = value.fit_mode();
                         let pos = value.position_mode();
                         if let Some(filter) = value.filter_css() {
