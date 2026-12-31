@@ -331,6 +331,11 @@ fn CodeCard(
         });
     let draft_text = draft.read().clone();
     let dirty = *editor.read() && draft_text != saved_text;
+    let visible_text = if *editor.read() {
+        draft_text.as_str()
+    } else {
+        saved_text
+    };
     let running = token.read().is_some();
     let outcome = last_run.read().clone();
     let eligible = current.is_some()
@@ -503,7 +508,7 @@ fn CodeCard(
         }
     });
     let copy = {
-        let text = saved_text.to_owned();
+        let text = visible_text.to_owned();
         move |_| {
             let text = text.clone();
             spawn(async move {
@@ -516,8 +521,11 @@ fn CodeCard(
                     .await
                     .ok()
                     .and_then(|value| value.as_bool())
-                    != Some(true)
+                    == Some(true)
                 {
+                    state.write().notice =
+                        Some("Скопировано".into());
+                } else {
                     failure.set(
                         "Буфер обмена недоступен".into(),
                     );
@@ -527,15 +535,13 @@ fn CodeCard(
     };
     let code_lines = if compare.read().is_some() {
         12
+    } else if *confirm_leave.read() {
+        7
     } else {
-        (if *editor.read() {
-            draft_text.as_str()
-        } else {
-            saved_text
-        })
-        .split('\n')
-        .count()
-        .clamp(if *editor.read() { 4 } else { 1 }, 12)
+        visible_text
+            .split('\n')
+            .count()
+            .clamp(if *editor.read() { 4 } else { 1 }, 12)
     };
     let availability = capability.read();
     let reason = match availability.as_ref() {
@@ -545,38 +551,47 @@ fn CodeCard(
     };
     rsx! {
         section { class: "chat-code-card", "aria-label": tr("Блок кода"),
-            header { class: "chat-code-bar",
+            header { class: "chat-code-bar", "data-editor": *editor.read(),
                 strong { class: "chat-code-language", "{block.language}" }
                 if current.as_ref().is_some_and(|value| value.version > 0) { small { {tr("Версия")} " {current.as_ref().unwrap().version}" } }
-                div { class: "chat-code-actions",
-                    if *editor.read() && compare.read().is_some() && !*confirm_leave.read() {
+                if !collapsed() && !*confirm_leave.read() {
+                div { class: "chat-code-actions", role:"group", "aria-label":tr("Действия с кодом"),
+                    if *editor.read() && compare.read().is_some() {
                         button { class: "button", onclick: move |_| compare.set(None), {tr("Закрыть сравнение")} }
                         if *compare.read() == Some(Compare::Proposal) {
                             button { class: "button primary", disabled: *saving.read(), onclick: move |_| apply.call(reviewing.peek().clone()), {tr("Вставить в редактор")} }
                         }
                     } else if *editor.read() {
-                        button { class: "button", disabled: *saving.read(), onclick: move |_| {
+                        button { class: "plain-icon", title: tr("Закрыть редактор"), "aria-label": tr("Закрыть редактор"), disabled: *saving.read(), onclick: move |_| {
                             if dirty { confirm_leave.set(true); } else { undo.set(None); editor.set(false); }
-                        }, {tr("Закрыть редактор")} }
+                        }, icons::build_icon { name:"close" } }
                         button { class: "button primary", disabled: !dirty || *saving.read(), onclick: move |_| start.call((true, false)), {tr("Сохранить")} }
-                        if dirty { button { class: "button", disabled: !eligible || running || *saving.read(), title: tr(reason), onclick: move |_| start.call((true, true)), {tr("Сохранить и запустить")} } }
-                        else { button { class: "button", disabled: !eligible || running || *saving.read(), title: tr(reason), onclick: move |_| start.call((false, true)), {tr("Запустить")} } }
+                        if language.is_some() {
+                            button { class: "button", disabled: !eligible || running || *saving.read(), title: tr(reason),
+                                "aria-label": if dirty {tr("Сохранить и запустить")} else {tr("Запустить")},
+                                onclick: move |_| start.call((dirty, true)),
+                                icons::build_icon { name:"play_arrow" }
+                                if dirty { {tr("Сохранить и запустить")} } else { {tr("Запустить")} }
+                            }
+                        }
                         if current.as_ref().is_some_and(|r| r.version > 1) {
-                            button { class: "button", disabled: *saving.read(), onclick: move |_| compare.set(Some(Compare::History)), {tr("История версий")} }
+                            button { class: "plain-icon", title:tr("История версий"), "aria-label":tr("История версий"),
+                                disabled: *saving.read(), onclick: move |_| compare.set(Some(Compare::History)),
+                                icons::build_icon {name:"history"} }
                         }
                         if undo.read().is_some() {
-                            button { class: "button", disabled: *saving.read(), onclick: move |_| {
+                            button { class: "plain-icon", title:tr("Отменить замену"), "aria-label":tr("Отменить замену"), disabled: *saving.read(), onclick: move |_| {
                                 if let Some(text) = undo.take() {draft.set(text);}
-                            }, {tr("Отменить замену")} }
+                            }, icons::build_icon {name:"undo"} }
                         }
                         button { class: "button", disabled: *saving.read(), onclick: move |_| compare.set(Some(Compare::Original)), {tr("Сравнить с исходным")} }
-                        button { class: "button", disabled: draft_text == block.original || *saving.read(), onclick: {
+                        button { class: "plain-icon", title:tr("Вернуть исходник"), "aria-label":tr("Вернуть исходник"), disabled: draft_text == block.original || *saving.read(), onclick: {
                             let original = block.original.clone(); move |_| apply.call(original.clone())
-                        }, {tr("Вернуть исходник")} }
+                        }, icons::build_icon {name:"replay"} }
                         if let Some(line) = error_line {
                             button { class: "button", onclick: { let id = field_id.clone(); move |_| jump_to(&id, line) }, {tr("К строке ошибки")} " · {line}" }
                         }
-                        button { class: "button", disabled: *saving.read(), onclick: {
+                        button { class: "button", "aria-label": tr("Исправить с ИИ"), disabled: *saving.read(), onclick: {
                             let error = outcome.as_ref().filter(|run| output_matches && run.output.status == Status::Error).map(|run| run.output.text.chars().take(4000).collect::<String>());
                             let title = block.language.clone();
                             move |_| {
@@ -589,23 +604,25 @@ fn CodeCard(
                                 drop(value);
                                 document::eval("document.getElementById('chat-prompt')?.focus();");
                             }
-                        }, {tr("Исправить с ИИ")} }
+                        }, icons::build_icon {name:"auto_awesome"} {tr("Исправить с ИИ")} }
 
                         if let Some(candidate) = proposal.clone() {
                             button { class: "button", disabled: *saving.read(), onclick: move |_| { reviewing.set(candidate.clone()); compare.set(Some(Compare::Proposal)); }, {tr("Посмотреть правку ИИ")} }
                         }
                     } else {
                         if language.is_some() {
-                            button { class: "button primary", disabled: !eligible || running, title: tr(reason),
-                                onclick: move |_| start.call((false, true)), {tr("▶ Запустить")} }
+                            button { class: "button primary", disabled: !eligible || running, title: tr(reason), "aria-label":tr("Запустить"),
+                                onclick: move |_| start.call((false, true)), icons::build_icon {name:"play_arrow"} {tr("Запустить")} }
                         }
-                        button { class: "button", disabled: current.is_none(), onclick: {
+                        button { class: "button", "aria-label": tr("Редактировать код"), disabled: current.is_none(), onclick: {
                             let initial = saved_text.to_owned();
                             move |_| { draft.set(initial.clone()); compare.set(None); editor.set(true); }
-                        }, {tr("Редактировать код")} }
+                        }, icons::build_icon {name:"edit"} {tr("Редактировать код")} }
                     }
+                }
+                div { class: "chat-code-files",
                     button {
-                        class: "button", title: tr("Открыть копию в Canvas"),
+                        class: "plain-icon", title: tr("Открыть копию в Canvas"), "aria-label": tr("В Canvas"),
                         disabled: current.is_none() || *saving.read() || compare.read().is_some(),
                         onclick: {
                             let language = block.language.clone();
@@ -637,11 +654,11 @@ fn CodeCard(
                                 }
                             }
                         },
-                        {tr("В Canvas")}
+                        icons::build_icon {name:"draw"}
                     }
                     button { class: "plain-icon", title: tr("Скачать код"), "aria-label": tr("Скачать код"), disabled: current.is_none(),
                         onclick: {
-                            let source = if *editor.read() { draft_text.clone() } else { saved_text.to_owned() };
+                            let source = visible_text.to_owned();
                             let extension = match block.language.as_str() { "rhai" => "rhai", "rust" | "rs" => "rs", "python" | "py" => "py", "javascript" | "js" => "js", "typescript" | "ts" => "ts", "html" => "html", "css" => "css", "json" => "json", _ => "txt" };
                             move |_| {
                                 filename.set(format!("code-{message}-{}.{extension}", index + 1));
@@ -654,8 +671,10 @@ fn CodeCard(
                         icons::build_icon { name: "content_copy" }
                     }
                 }
+                }
                 button {
                     class:"plain-icon code-collapse-toggle",
+                    disabled: running || *confirm_leave.read() || *export_busy.read(),
                     title:if collapsed() {tr("Развернуть код")} else {tr("Свернуть код")},
                     "aria-label":if collapsed() {tr("Развернуть код")} else {tr("Свернуть код")},
                     "aria-expanded":!collapsed(),

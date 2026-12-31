@@ -1,6 +1,7 @@
 .message.user .markdown { white-space: normal; }
 .message.user .markdown pre { background: var(--surface); }
-.message-bubble:has(.chat-code-card) { width: min(100%, 760px); min-width: 0; }
+.message.assistant:has(.chat-code-card) { padding-right: 0; }
+.message-bubble:has(.chat-code-card) { width: 100%; min-width: 0; }
 .chat-code-card { container-type: inline-size; margin: 8px 0; min-width: 0; overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: var(--raised); }
 .chat-cmd-block { margin: 8px 0; min-width: 0; overflow: hidden; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
 .chat-cmd-bar { display: flex; align-items: center; gap: 4px; padding: 4px 10px; border-bottom: 1px solid var(--line); background: var(--raised); }
@@ -20,13 +21,21 @@
 .message.assistant:has(> .message-bubble > .reply-ink-shell:only-child .xopilot-work-block) > .message-bubble { width: 100%; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
 .message.assistant:has(> .message-bubble > .xopilot-work-block:only-child) > .message-footer,
 .message.assistant:has(> .message-bubble > .reply-ink-shell:only-child .xopilot-work-block) > .message-footer { display: none; }
-.chat-code-bar { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-bottom: 1px solid var(--line); }
-.chat-code-bar > :is(strong, small) { max-width: 20%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chat-code-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; padding: 7px 9px; border-bottom: 1px solid var(--line); }
+.chat-code-bar > :is(strong, small) { min-width: 0; max-width: 30%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .chat-code-language { color: var(--accent); font: 600 12px ui-monospace, monospace; overflow-wrap: anywhere; }
 .chat-code-bar small, .chat-code-hint, .chat-code-result small { color: var(--muted); font-size: 12px; }
 .chat-code-actions, .chat-code-editor-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
-.chat-code-actions { flex: 1; min-width: 0; flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-inline: contain; scrollbar-width: thin; }
-.chat-code-actions > button { flex: none; white-space: nowrap; }
+.chat-code-actions { min-width: 0; margin-inline-start: auto; }
+.chat-code-actions > button { max-width: 100%; overflow-wrap: anywhere; white-space: normal; }
+.chat-code-files { display: flex; align-items: center; gap: 2px; }
+.chat-code-bar[data-editor=true] .chat-code-actions { order: 1; flex-basis: 100%; }
+.chat-code-bar[data-editor=true] .chat-code-files { margin-inline-start: auto; }
+.chat-code-bar .plain-icon { flex: none; border-radius: 11px; }
+.chat-code-bar .plain-icon:hover:not(:disabled) { background: var(--selection); }
+.chat-code-bar .material-icons { font-size: 18px; }
+.chat-code-bar .button { display: inline-flex; align-items: center; justify-content: center; gap: 4px; }
+.chat-code-bar:not(:has(.chat-code-files)) .code-collapse-toggle { margin-inline-start: auto; }
 .chat-code-card .button { padding: 5px 8px; min-height: 34px; font-size: 12px; }
 .chat-code-card .plain-icon { width: 34px; height: 34px; }
 .chat-code-hint { margin: 0; padding: 6px 9px; overflow-wrap: anywhere; }
@@ -83,10 +92,14 @@
 .chat-code-result-status { color: var(--accent); font-size: 13px; }
 .chat-code-result pre { margin-top: 6px; border-radius: 8px; background: var(--raised); }
 @container (max-width: 530px) {
-    .chat-code-bar { flex-wrap: wrap; gap: 4px 8px; }
-    .chat-code-bar > :is(strong, small) { max-width: 40%; }
+    .chat-code-bar { padding-inline: 6px; gap: 4px; }
     .chat-code-actions { order: 1; flex-basis: 100%; }
-    .chat-code-card .code-collapse-toggle { margin-inline-start: auto; }
+    .chat-code-files { margin-inline-start: auto; }
+    .chat-code-bar[data-editor=false] .chat-code-actions .button { flex: 1 1 auto; }
+}
+@container (max-width: 340px) {
+    .chat-code-actions { gap: 3px; }
+    .chat-code-bar .button { padding-inline: 6px; }
 }
 @media (pointer: coarse) {
     .chat-code-card .plain-icon { width: 44px; }

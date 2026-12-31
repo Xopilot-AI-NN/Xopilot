@@ -1313,6 +1313,7 @@ pub fn english(label: &str) -> &str {
             "Close comparison"
         }
         "Запустить" => "Run",
+        "Действия с кодом" => "Code actions",
         "Нет изменений" => "No changes",
         "Сравнение версий" => {
             "Compare versions"

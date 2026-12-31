@@ -28,7 +28,15 @@ module.exports = async function run(ctx) {
         const rhai = "[...document.querySelectorAll('.chat-code-card')].find(x=>x.querySelector('.chat-code-language').textContent==='rhai' && x.closest('.message-bubble').innerText.includes('Пример:'))";
         await until(`return !${rhai}.querySelector('button').disabled;`, 'Rhai не активировался');
         const within = async (text) => {
-            await evaluate(`const card=${rhai};const button=[...card.querySelectorAll('button,[role=button]')].find(x=>x.textContent.trim()===${JSON.stringify(text)} || x.getAttribute('aria-label')===${JSON.stringify(text)});if(!button||button.disabled)throw Error('Кнопка недоступна: '+${JSON.stringify(text)});setTimeout(()=>button.click(),0);return true;`);
+            await evaluate(`
+                const card=${rhai}, label=${JSON.stringify(text)};
+                const button=[...card.querySelectorAll('button,[role=button]')].find(x=>x.textContent.trim()===label || x.getAttribute('aria-label')===label);
+                if(!button || button.disabled || !button.getClientRects().length) throw Error('Кнопка недоступна: '+label);
+                button.scrollIntoView({block:'nearest'});
+                const r=button.getBoundingClientRect();
+                if(!button.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2))) throw Error('Кнопка перекрыта: '+label);
+                setTimeout(()=>button.click(),0);return true;
+            `);
             await wait(120);
         };
         await within('Открыть редактор блока кода');
@@ -57,10 +65,17 @@ module.exports = async function run(ctx) {
             return Math.abs(number.getBoundingClientRect().left - mirror.getBoundingClientRect().left) < 1;
         `);
         await input('.chat-code-input', 'print(42);');
-        await check('При несохранённых правках нельзя запустить старую версию', `const card=${rhai};return ![...card.querySelectorAll('button:enabled')].some(b=>['Запустить','▶ Запустить'].includes(b.textContent.trim())) && card.innerText.includes('Сохранить и запустить');`);
+        await check('При несохранённых правках нельзя запустить старую версию', `const card=${rhai};return ![...card.querySelectorAll('button:enabled')].some(b=>['Запустить','▶ Запустить'].includes(b.getAttribute('aria-label') || b.textContent.trim())) && card.innerText.includes('Сохранить и запустить');`);
+        await evaluate("Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{window.snippetCopy=text;}}});return true;");
+        await within('Копировать код');
+        await check('Копируется текущая правка до сохранения', "return window.snippetCopy==='print(42);';");
+        await evaluate('delete navigator.clipboard;delete window.snippetCopy;return true;');
         await evaluate("setTimeout(()=>document.querySelector('.chat-code-input').dispatchEvent(new KeyboardEvent('keydown',{key:'s',code:'KeyS',ctrlKey:true,bubbles:true,cancelable:true})),0);return true;");
         await until(`return ${rhai}.querySelector('.chat-code-bar small')?.textContent==='Версия 1';`, 'Ctrl+S не сохранил код');
-        await within('Закрыть редактор'); await within('▶ Запустить');
+        await within('Закрыть редактор');
+        await within('Свернуть код');
+        await check('В свёрнутом блоке нельзя случайно запустить код', `return !${rhai}.querySelector('.chat-code-actions,.chat-code-source');`);
+        await within('Развернуть код'); await within('Запустить');
         await until(`return ${rhai}.querySelector('.chat-code-result pre')?.textContent.trim()==='42';`, 'Из чата запустилась не сохранённая версия');
         await within('Скачать код');
         await input('input[aria-label="Имя файла кода"]', 'edited.rhai'); await within('Сохранить файл');
@@ -100,8 +115,16 @@ module.exports = async function run(ctx) {
         await check('Правка ИИ сначала попадает в черновик', `return ${rhai}.querySelector('.chat-code-input').value.includes('99') && ${rhai}.querySelector('.chat-code-bar small').textContent==='Версия 2';`);
         await within('Отменить замену');
         await evaluate(`const card=${rhai};card.style.maxWidth='320px';card.querySelector('.snippet-inputs').open=true;return true;`);
-        await within('Показать все действия');
-        await check('Действия не выходят за границы карточки на ширине 320px', `const c=${rhai}, r=c.getBoundingClientRect();return [...c.querySelectorAll('.chat-code-bar button,.snippet-fields textarea')].every(b=>b.getBoundingClientRect().right<=r.right+1);`);
+        await check('Все действия доступны сразу без горизонтальной прокрутки карточки шириной 320px', `
+            const c=${rhai}, r=c.getBoundingClientRect(), actions=c.querySelector('.chat-code-actions');
+            const buttons=[...c.querySelectorAll('.chat-code-bar button')];
+            return actions.scrollWidth<=actions.clientWidth+1 && r.width<=321 &&
+                ['В Canvas','Копировать код','История версий','Исправить с ИИ','Закрыть редактор'].every(name=>buttons.some(b=>b.getAttribute('aria-label')===name)) &&
+                [...buttons,...c.querySelectorAll('.snippet-fields textarea')].every(b=>{
+                    const bounds=b.getBoundingClientRect();
+                    return bounds.width>0 && bounds.left>=r.left-1 && bounds.right<=r.right+1;
+                });
+        `);
         await input('.chat-code-card:has(.chat-code-input) .snippet-fields textarea:first-of-type','example');
         await input('.chat-code-card:has(.chat-code-input) .snippet-fields label:last-child textarea','42');
         await input('.chat-code-input','print(argv[0] + stdin);');
@@ -110,9 +133,15 @@ module.exports = async function run(ctx) {
         await evaluate(`${rhai}.style.maxWidth='';return true;`);
         if (windowId) {
             resize(390); await wait(350);
-            await check('Редактор кода помещается в узком окне', `const card=${rhai};return card.getBoundingClientRect().right<=innerWidth && card.scrollWidth<=card.clientWidth+1;`);
+            await check('Редактор кода использует всю ширину реплики в узком окне', `
+                const card=${rhai}, rect=card.getBoundingClientRect();
+                return rect.right<=innerWidth && Math.abs(rect.left-(innerWidth-rect.right))<=6 &&
+                    card.scrollWidth<=card.clientWidth+1 && rect.width>=innerWidth-56;
+            `);
         }
         await input('.chat-code-input','print(73);');
+        await evaluate(`${rhai}.scrollIntoView({block:'start'});return true;`);
+        screenshot('snippet-editor');
         await within('В Canvas');
         await until("return document.querySelector('#canvas-content')?.value==='print(73);';", 'Не перенесён черновик в Canvas');
         await click('Рядом');
