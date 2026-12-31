@@ -38,6 +38,7 @@ function installDrawerSwipe(onOpen, onEdgeChange, onClose) {
         }
         const {layer, drawer, scrim} = drawerElements();
         if (layer) {
+            delete layer.dataset.dragging;
             layer.style.visibility = '';
             layer.style.transition = '';
         }
@@ -60,6 +61,7 @@ function installDrawerSwipe(onOpen, onEdgeChange, onClose) {
         const width = Math.max(220, drawer.getBoundingClientRect().width || 280);
         const targetX = mode === 'open' ? '0px' : `${-width}px`;
         const targetOpacity = mode === 'open' ? '1' : '0';
+        layer.dataset.dragging = mode;
         layer.style.visibility = 'visible';
         layer.style.transition = '';
         drawer.style.transition = '';
@@ -86,6 +88,7 @@ function installDrawerSwipe(onOpen, onEdgeChange, onClose) {
                 if (!layer || !drawer) return;
                 const width = Math.max(220, drawer.getBoundingClientRect().width || 280);
                 gesture.elements = {drawer, scrim, width};
+                layer.dataset.dragging = gesture.mode;
                 layer.style.visibility = 'visible';
                 layer.style.transition = 'none';
                 drawer.style.transition = 'none';

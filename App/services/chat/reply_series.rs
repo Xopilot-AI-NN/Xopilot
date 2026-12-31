@@ -375,12 +375,42 @@ pub fn decide(
     Ok(Some(chosen))
 }
 
+// Some models omit the comma between two complete JSON strings.
+// Only recover that exact envelope. Never guess at quotes or truncated text.
+fn missing_reply_separator(input: &str) -> Option<Value> {
+    let items = input
+        .strip_prefix('{')?
+        .trim_start()
+        .strip_prefix("\"replies\"")?
+        .trim_start()
+        .strip_prefix(':')?
+        .trim_start()
+        .strip_prefix('[')?
+        .strip_suffix('}')?
+        .trim_end()
+        .strip_suffix(']')?;
+    let mut stream =
+        serde_json::Deserializer::from_str(items)
+            .into_iter::<String>();
+    let first = stream.next()?.ok()?;
+    let rest = &items[stream.byte_offset()..];
+    if !rest.starts_with(char::is_whitespace) {
+        return None;
+    }
+    let second =
+        serde_json::from_str::<String>(rest).ok()?;
+    Some(json!({"replies": [first, second]}))
+}
+
 pub(crate) fn batch_replies(
     output: &str,
     history: &[StoredMessage],
 ) -> Result<Vec<String>> {
-    let object: Value =
-        serde_json::from_str(json_object(output))?;
+    let input = json_object(output);
+    let object: Value = serde_json::from_str(input)
+        .or_else(|error| {
+            missing_reply_separator(input).ok_or(error)
+        })?;
     let replies = if object.get("decision").is_some() {
         // Модель может ответить форматом одной реплики, использовавшимся ранее.
         decide(output, None, &[])?
@@ -657,6 +687,24 @@ mod tests {
             attachments: vec![],
             created_at: 0,
             elapsed_seconds: None,
+        }
+    }
+
+    #[test]
+    fn missing_comma_only_recovers_two_complete_strings() {
+        let output = r#"{"replies":["Сохрани файл."
+            "Запусти \"cargo test\"."]}"#;
+        assert_eq!(
+            batch_replies(output, &[]).unwrap(),
+            ["Сохрани файл.", "Запусти \"cargo test\"."]
+        );
+        for invalid in [
+            r#"{"replies":["one" "two]}"#,
+            r#"{"replies":["one" "two" "three"]}"#,
+            r#"{"replies":["one" "two"],"covered":[1]}"#,
+            r#"{"replies":["one" 42]}"#,
+        ] {
+            assert!(batch_replies(invalid, &[]).is_err());
         }
     }
 

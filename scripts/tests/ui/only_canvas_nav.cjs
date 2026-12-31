@@ -90,6 +90,22 @@ module.exports = async function run(ctx) {
         return true;
     }
     if (process.env.XOPILOT_NAVIGATION_UI_ONLY) {
+        await check('Фон виден под чатом, при отключении возвращается заливка', `
+            const layout = document.querySelector('.app > .layout');
+            const chat = layout.querySelector('main.main');
+            const color = () => getComputedStyle(chat).backgroundColor;
+            const original = color();
+            const layer = document.createElement('div');
+            layer.className = 'custom-background-layer';
+            layout.before(layer);
+            let transparent;
+            try {
+                transparent = color() === 'rgba(0, 0, 0, 0)';
+            } finally {
+                layer.remove();
+            }
+            return transparent && color() === original && original !== 'rgba(0, 0, 0, 0)';
+        `);
         await openModelCatalog(); await click("Подключить API");
         await connectApi(`http://127.0.0.1:${server.address().port}/v1`);
         await selectCatalogModel("interface-test");

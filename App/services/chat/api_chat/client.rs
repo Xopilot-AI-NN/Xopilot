@@ -154,7 +154,7 @@ pub(super) async fn send_request(
                 }
                 bail!(
                     "Не удалось подключиться к API: {}",
-                    connect_reason(&error)
+                    connect_reason(error)
                 );
             }
         };
@@ -311,7 +311,7 @@ pub(super) async fn list_models(
     }
     let mut response =
         request.send().await.map_err(|error| {
-            anyhow::anyhow!(connect_reason(&error))
+            anyhow::anyhow!(connect_reason(error))
         })?;
     let status = response.status();
     match status {
@@ -455,12 +455,12 @@ fn parse_models(
 }
 
 /// Различает тайм-аут, отказ соединения, недоступный адрес и остальные сетевые ошибки.
-fn connect_reason(error: &reqwest::Error) -> String {
+fn connect_reason(error: reqwest::Error) -> String {
     if error.is_timeout() {
         return "Сервер не ответил за отведённое время. Проверьте адрес, порт и firewall".into();
     }
     if error.is_connect() {
-        let mut source = std::error::Error::source(error);
+        let mut source = std::error::Error::source(&error);
         while let Some(error) = source {
             if let Some(io) =
                 error.downcast_ref::<std::io::Error>()
@@ -475,7 +475,7 @@ fn connect_reason(error: &reqwest::Error) -> String {
         }
         return "Не удалось установить соединение с сервером: проверьте адрес и порт".into();
     }
-    format!("Сетевая ошибка: {error}")
+    format!("Сетевая ошибка: {}", error.without_url())
 }
 
 pub(crate) async fn generate_chat_reply(

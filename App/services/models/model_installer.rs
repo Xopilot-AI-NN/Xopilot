@@ -23,24 +23,24 @@ pub struct Model {
     pub url: &'static str,
     pub sha256: &'static str,
 }
-// Модели litert чтобы занимали меньше места и работали на слабом оборудовании.
-// А ну и дифицит памяти...
+// Each download pins the repository commit and LFS digest together.
+// Explicit updates select another verified pair via model_updates::source.
 pub const MODELS: &[Model] = &[
     Model {
         id: "gemma-4-e2b",
         name: "Gemma4-e2b",
         filename: "gemma-4-E2B-it.litertlm",
-        size: "2.59 GB",
-        url: "https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it.litertlm?download=true",
-        sha256: "181938105e0eefd105961417e8da75903eacda102c4fce9ce90f50b97139a63c",
+        size: "2.48 GB",
+        url: "https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/c6a1202a829ddd234650c1adaebfa7215c935c8b/gemma-4-E2B-it.litertlm?download=true",
+        sha256: "3bbd6af6e175fec302cf1a0ebbbf13a0dd15a446215e20abec980042d9f27415",
     },
     Model {
         id: "gemma-4-e4b",
         name: "Gemma4-e4b",
         filename: "gemma-4-E4B-it.litertlm",
-        size: "3.66 GB",
-        url: "https://huggingface.co/litert-community/gemma-4-E4B-it-litert-lm/resolve/main/gemma-4-E4B-it.litertlm?download=true",
-        sha256: "0b2a8980ce155fd97673d8e820b4d29d9c7d99b8fa6806f425d969b145bd52e0",
+        size: "3.49 GB",
+        url: "https://huggingface.co/litert-community/gemma-4-E4B-it-litert-lm/resolve/b36a48015f01c40eb6f973fc4dd3b7e67d1f734e/gemma-4-E4B-it.litertlm?download=true",
+        sha256: "5fe10535721076d52470ace26f54952b1648fbbaf5e56f707e5432a74dc5bd1d",
     },
     // Универсальный артефакт CPU/GPU, отдельная GPU-only сборка не подходит fallback CPU.
     Model {
@@ -48,16 +48,16 @@ pub const MODELS: &[Model] = &[
         name: "Gemma 4 12B",
         filename: "gemma-4-12B-it.litertlm",
         size: "6.88 GB",
-        url: "https://huggingface.co/litert-community/gemma-4-12B-it-litert-lm/resolve/main/gemma-4-12B-it.litertlm?download=true",
+        url: "https://huggingface.co/litert-community/gemma-4-12B-it-litert-lm/resolve/df3ff553432f708b7a32cf47246e275a5a7274a8/gemma-4-12B-it.litertlm?download=true",
         sha256: "58fd31b778ca2c21c80d634fb34fc5a89d11d563a38dfd3cbf1b40dbf252a8b6",
     },
     Model {
         id: "gemma4:31b",
         name: "Gemma 4 31B GPU",
         filename: "gemma-4-31B-it-gpu.litertlm",
-        size: "19.8 GB",
-        url: "https://huggingface.co/litert-community/gemma-4-31B-it-litert-lm/resolve/main/gemma-4-31B-it-gpu.litertlm?download=true",
-        sha256: "a01a9bc1a569a39a5b872aaf959521af2fefdc234164db9209d24c4d844eed96",
+        size: "20.13 GB",
+        url: "https://huggingface.co/litert-community/gemma-4-31B-it-litert-lm/resolve/186f98b1433bff6a2e53acc57cd76a6531821d23/gemma-4-31B-it-gpu.litertlm?download=true",
+        sha256: "637f04f465ed1d3210cedeabce124b8e12fb660c76e2755f53793430700e31d2",
     },
 ];
 /// Находит поддерживаемую модель по ID или имени файла.
@@ -633,6 +633,35 @@ mod tests {
     use super::*;
     use std::io::Write;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[test]
+    fn catalog_downloads_pin_the_exact_weight_revision() {
+        for spec in MODELS {
+            let (commit, file) = spec
+                .url
+                .split_once("/resolve/")
+                .unwrap()
+                .1
+                .split_once('/')
+                .unwrap();
+            assert_eq!(commit.len(), 40);
+            assert!(
+                commit
+                    .bytes()
+                    .all(|b| b.is_ascii_hexdigit())
+            );
+            assert_eq!(
+                file,
+                format!("{}?download=true", spec.filename)
+            );
+            assert_eq!(spec.sha256.len(), 64);
+            assert!(
+                spec.sha256
+                    .bytes()
+                    .all(|b| b.is_ascii_hexdigit())
+            );
+        }
+    }
 
     #[test]
     fn import_provenance_preserves_existing_weights() {
