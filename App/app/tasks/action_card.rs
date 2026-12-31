@@ -239,6 +239,70 @@ fn compact_step(action: &Action) -> bool {
         && model_summary(action).is_none()
 }
 
+/// Время под сообщением не требует копии аргументов и результата действия.
+#[derive(Clone, PartialEq)]
+pub struct TimingStep {
+    id: usize,
+    label: String,
+    seconds: f64,
+}
+
+pub(crate) fn timing_steps(
+    actions: &[Action],
+) -> Vec<TimingStep> {
+    actions
+        .iter()
+        .filter(|a| compact_step(a))
+        .map(|a| TimingStep {
+            id: a.id,
+            label: a.arguments["label"]
+                .as_str()
+                .unwrap_or("Запрос к модели")
+                .to_owned(),
+            seconds: a.seconds,
+        })
+        .collect()
+}
+
+#[component]
+pub(crate) fn ResponseTiming(
+    seconds: f64,
+    steps: Vec<TimingStep>,
+) -> Element {
+    let label = format!(
+        "{} · {seconds:.1} {}",
+        tr("Время ответа"),
+        tr("с")
+    );
+    if steps.is_empty() {
+        return rsx! { span { class: "message-duration", "{label}" } };
+    }
+    rsx! {
+        details { class: "chat-work-log work-disclosure reply-timing",
+            summary { class: "message-duration",
+                "{label}"
+                span { class: "work-caret", icons::build_icon { name: "expand_more" } }
+            }
+            details { class: "work-disclosure work-services",
+                summary { class: "claude-inline-summary",
+                    {tr("Запрос к модели")}
+                    span { class: "work-caret", icons::build_icon { name: "expand_more" } }
+                }
+                for step in steps {
+                    div {
+                        key: "{step.id}",
+                        class: "work-service-step",
+                        "data-tool": task_history::MODEL_STEP,
+                        "data-state": "completed",
+                        span { {tr(&step.label)} }
+                        small { "{step.seconds:.1} " {tr("с")} }
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn format_step_noun(step_count: usize) -> &'static str {
     match step_count % 100 {
         11..=14 => "шагов",
@@ -278,6 +342,46 @@ pub fn build_action_cards(
             && model_summary(action).is_some()
     });
     let step_count = timeline.len();
+    let plain = active && team.is_none() && {
+        let value = state.read();
+        !value.agent.enabled
+            && value.approval.is_none()
+            && value.question.is_none()
+            && value.canvas_preview.is_none()
+            && timeline
+                .iter()
+                .all(|a| a.tool == task_history::MODEL_STEP)
+    };
+    if plain
+        && timeline
+            .iter()
+            .all(|a| model_summary(a).is_none())
+    {
+        return rsx! {
+            div { class: "chat-work-activity",
+                if timeline.is_empty() {
+                    super::task_messages::build_task_messages { summary_streaming: false }
+                } else {
+                    details { class: "work-disclosure reply-progress",
+                        summary {
+                            super::task_messages::build_task_messages { summary_streaming: false }
+                            span { class: "work-caret", icons::build_icon { name: "expand_more" } }
+                        }
+                        for step in timeline {
+                            div {
+                                key: "{step.id}",
+                                class: "work-service-step",
+                                "data-tool": step.tool.clone(),
+                                "data-state": step.state.clone(),
+                                span { {tr(step.arguments["label"].as_str().unwrap_or("Запрос к модели"))} }
+                                small { {tr(step.status_label())} }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+    }
     enum FlowSegment<'a> {
         Note(&'a str),
         Work(Vec<&'a Action>),
@@ -328,7 +432,7 @@ pub fn build_action_cards(
     }
     let overview = overview.join(" · ");
 
-    let status = if active {
+    let status = if active && !plain {
         let value = state.read();
         if value
             .cancelled
@@ -362,15 +466,7 @@ pub fn build_action_cards(
             Some(("running", "В работе"))
         }
     } else {
-        reply_status.and_then(|action| {
-            match action.state.as_str() {
-                "interrupted" => {
-                    Some(("interrupted", "Остановлено"))
-                }
-                "failed" => Some(("failed", "Ошибка")),
-                _ => None,
-            }
-        })
+        None
     };
 
     let pause_control = if active {
@@ -495,11 +591,9 @@ pub fn build_action_cards(
                     }
                 }
             }
-            if active || !overview.is_empty() && pause_control.is_some() {
+            if let Some((phase, label)) = status {
                 div { class: "work-active-bar",
-                    if let Some((phase, label)) = status {
-                        span { class: "work-state work-log-state", "data-state": phase, {tr(label)} }
-                    }
+                    span { class: "work-state work-log-state", "data-state": phase, {tr(label)} }
                     if !overview.is_empty() {
                         span { class: "work-log-meta-pill", "{overview}" }
                     }
@@ -600,20 +694,16 @@ fn ReasoningCard(
     } else {
         tr("Мышление").to_owned()
     };
-    let preview = summary_preview(&text, 72);
-    let summary_label =
-        preview.unwrap_or_else(|| duration_label.clone());
     rsx! {
         details {
             class: "reasoning-trace work-disclosure claude-thought-box",
             "data-state": phase.clone(),
             summary { class: "claude-thought-meta",
-                span { class: "claude-inline-title", "{summary_label}" }
+                span { class: "claude-inline-title", "{duration_label}" }
                 span { class: "work-caret claude-caret", icons::build_icon { name: "expand_more" } }
             }
             div {
                 class: "claude-expanded-body work-reasoning-body markdown work-reveal",
-                small { class: "claude-duration", "{duration_label}" }
                 div { dangerous_inner_html: markdown_html(&text) }
             }
         }

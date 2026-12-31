@@ -289,17 +289,32 @@ const server = http.createServer(async (request, response) => {
         const read=message.messages.some(m=>m.role==='assistant'&&String(m.content).includes('list_canvases'));
         jsonReply(JSON.stringify(read?{final:'Проверенный список документов прочитан'}:{tool:'list_canvases',arguments:{}}));return;
     }
+    // Координатор запускается явным вызовом из основного цикла, а не на каждую реплику.
+    if (latest === 'Задача нового режима: проверь документы' && system.includes('Xopilot tool protocol')) {
+        jsonReply(JSON.stringify({tool:'delegate_specialists',arguments:{}}));
+        return;
+    }
     if(String(message.messages.filter(m=>m.role==='user').at(-1)?.content).includes('Задача нового режима')){jsonReply(JSON.stringify({final:'Ответ расширенного режима'}));return;}
     if (process.env.XOPILOT_COMPOSER_STATUS_ONLY && latest === 'Проверка этапов ответа') {
         response.writeHead(200, {'Content-Type':'text/event-stream'});
-        await wait(300);
+        await wait(600);
         if (response.destroyed) return;
         response.write('data: ' + JSON.stringify({choices:[{delta:{content:'{"final":"Начало ответа.'}}]}) + '\n\n');
         await wait(1800);
         if (!response.destroyed) response.end('data: '+JSON.stringify({choices:[{delta:{content:' **Markdown** и окончание ответа."}'}}],usage:{prompt_tokens:120,completion_tokens:30}})+'\n\ndata: [DONE]\n\n');
         return;
     }
-    const isPlainUiStream = ['Вопрос UI-проверки', 'Следующий запрос из очереди', 'Ответ для отмены'].some(q => JSON.stringify(message.messages).includes(q));
+    if (latest === 'Проверка отмены SSE' || latest === 'Проверка обрыва SSE') {
+        response.writeHead(200, {'Content-Type':'text/event-stream'});
+        response.write('data: '+JSON.stringify({choices:[{delta:{content:'Первый фрагмент SSE'}}]})+'\n\n');
+        if (latest === 'Проверка обрыва SSE') {
+            await wait(950);
+            if (!response.destroyed) response.end();
+        }
+        return;
+    }
+    const isPlainUiStream = ['Вопрос UI-проверки', 'Следующий запрос из очереди', 'Ответ для отмены',
+        'Одиночный потоковый ответ', 'Исходный запрос для уточнения', 'Уточнение пользователя'].includes(latest);
     if(message.messages[0]?.content?.includes('Xopilot tool protocol') && !isPlainUiStream){
         const turn=agentRequests++,step=turn%3,run=Math.floor(turn/3);
         const answer=step===0?{tool:'read_project_file',arguments:{path:'example.txt'}}:

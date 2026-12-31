@@ -135,7 +135,8 @@ fn ChatAttachmentThumb(
     name: String,
     path: String,
 ) -> Element {
-    let is_video = services::attachments::is_video_name(&name);
+    let is_video =
+        services::attachments::is_video_name(&name);
     let thumb_path = path.clone();
     let thumb_name = name.clone();
     let thumbnail = use_resource(move || {
@@ -219,9 +220,13 @@ fn attachment_icon(name: &str) -> &'static str {
 fn is_inline_media(name: &str) -> bool {
     #[cfg(all(target_os = "linux", feature = "desktop"))]
     {
-        return super::chat_media_source::Format::from_name(name).is_some();
+        super::chat_media_source::Format::from_name(name)
+            .is_some()
     }
-    #[cfg(not(all(target_os = "linux", feature = "desktop")))]
+    #[cfg(not(all(
+        target_os = "linux",
+        feature = "desktop"
+    )))]
     {
         let _ = name;
         false
@@ -234,6 +239,9 @@ pub fn build_message(
     message: StoredMessage,
     partial: Option<services::task_history::RequestStatus>,
     retry_request: Option<i64>,
+    #[props(default)] timing_steps: Vec<
+        crate::app::tasks::action_card::TimingStep,
+    >,
 ) -> Element {
     let state = use_context::<Signal<AppState>>();
     let mut state = state;
@@ -301,8 +309,9 @@ pub fn build_message(
         rsx! {}
     };
 
-    let timers =
-        try_consume_context::<crate::app::chat::timer::Timers>();
+    let timers = try_consume_context::<
+        crate::app::chat::timer::Timers,
+    >();
     let copy_text = message.content.clone();
     let hide_inline_media = !*editing.read();
     let visible_attachments: Vec<_> = message
@@ -651,10 +660,7 @@ pub fn build_message(
                     }
                 }
                 if let Some(seconds) = message.elapsed_seconds {
-                    span {
-                        class: "message-duration",
-                        {tr("Время ответа")} " · {seconds:.1} " {tr("с")}
-                    }
+                    crate::app::tasks::action_card::ResponseTiming { seconds, steps: timing_steps }
                 }
               }
             }

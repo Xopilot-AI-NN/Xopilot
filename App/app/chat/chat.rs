@@ -624,9 +624,14 @@ pub fn build_chat() -> Element {
                                 message: (*item).clone(),
                                 partial: incomplete.get(&item.id).copied(),
                                 retry_request: reply_requests.get(&item.id).copied(),
+                                timing_steps: reply_requests.get(&item.id)
+                                    .filter(|request| replies.get(request) == Some(&item.id))
+                                    .and_then(|request| actions.get(request))
+                                    .map(|steps| crate::app::tasks::action_card::timing_steps(steps))
+                                    .unwrap_or_default(),
                             }
                             if let Some(status) = statuses.get(&item.id) {
-                                if *status != RequestStatus::Completed {
+                                if *status != RequestStatus::Completed && !(*status == RequestStatus::Running && active_request == Some(item.id)) {
                                     small { class: "chat-request-status", role: "status", {status.label()} }
                                 } else if clarifications.contains(&item.id) {
                                     small { class: "chat-request-status", {tr("Уточнение обработано")} }

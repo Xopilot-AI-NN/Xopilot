@@ -120,9 +120,10 @@ async function run({evaluate, wait, click, input, check, until, start, stop, req
         const nextStart = requests.length;
         try {
             await send(followUp);
-            await check('Реплика записана, пока готовится черновик: ' + followUp,
-                `return [...document.querySelectorAll('.message-turn .user .message-bubble')].at(0)?.innerText === ${JSON.stringify(followUp)} &&
-                    document.querySelector('#chat-prompt').value === '';`);
+            const saved = `return document.querySelector('.message-turn .user .message-bubble')?.innerText === ${JSON.stringify(followUp)} &&
+                document.querySelector('#chat-prompt').value === '';`;
+            await until(saved, 'Уточнение не сохранилось до завершения черновика', 2000);
+            await check('Реплика записана, пока готовится черновик: ' + followUp, saved);
             const startedNext = () => requests.slice(nextStart)
                 .some(request => request.messages.at(-1)?.content === followUp);
             for (let attempt = 0; !startedNext() && attempt < 40; attempt++) await wait(40);
@@ -216,22 +217,27 @@ async function run({evaluate, wait, click, input, check, until, start, stop, req
     begin = requests.length;
     await send(held);
     await until("return document.querySelector('.work-reasoning-body')?.textContent.trimEnd().endsWith('Сверяю ограничения.');", 'Сводка не появилась в потоке');
-    await check('Публичная сводка скрыта в свёрнутом журнале без утечки приватного текста', "return !!document.querySelector('.chat-work-log:not([open]) .reasoning-trace:not([open])') && !document.querySelector('.reply-in-flight article,.agent-inline-label') && !document.querySelector('.messages').textContent.includes('Приватный текст');");
-    await evaluate("document.querySelector('.chat-work-log > summary').click(); document.querySelector('.reasoning-trace > summary').click(); return true;");
-    await check('Сводка сохраняет типографику Markdown', "return document.querySelector('.work-reasoning-body p strong')?.textContent==='Проверка условий' && document.querySelector('.work-log-meta-pill')?.textContent.includes('1 шаг');");
+    await check('Публичная сводка скрыта в свёрнутом журнале без утечки приватного текста', `
+        const log=document.querySelector('.chat-work-activity .reasoning-trace:not([open])');
+        return log && log.offsetHeight<=log.querySelector('summary').offsetHeight+2
+            && !log.querySelector('summary').textContent.includes('Проверка условий')
+            && !document.querySelector('.reply-in-flight article,.agent-inline-label')
+            && !document.querySelector('.messages').textContent.includes('Приватный текст');
+    `);
+    await evaluate("document.querySelector('.reasoning-trace > summary').click(); return true;");
+    await check('Сводка раскрывается за одно нажатие и сохраняет типографику Markdown', "return document.querySelector('.reasoning-trace[open] .work-reasoning-body p strong')?.textContent==='Проверка условий' && document.querySelectorAll('.chat-work-activity .claude-flow-item').length===1;");
     if (screenshot) screenshot('work-log-summary');
     if (resize) {
         resize(390); await wait(350);
-        await check('Журнал и сводка помещаются при ширине 390 px', "const log=document.querySelector('.chat-work-log');const summary=log.querySelector('.reasoning-trace');return innerWidth<=400 && log.getBoundingClientRect().right<=innerWidth && summary.scrollWidth<=summary.clientWidth;");
+        await check('Журнал и сводка помещаются при ширине 390 px', "const log=document.querySelector('.chat-work-activity');const summary=log.querySelector('.reasoning-trace[open]');return innerWidth<=400 && log.getBoundingClientRect().right<=innerWidth && summary.scrollWidth<=summary.clientWidth;");
         screenshot('work-log-summary-mobile');
         resize(1000); await wait(350);
     }
     await evaluate("document.querySelector('.reasoning-trace > summary').click(); return true;");
-    await check('Сворачивается только сводка, журнал остаётся открыт', "return !!document.querySelector('.chat-work-log[open] .reasoning-trace:not([open])');");
-    await evaluate("document.querySelector('.chat-work-log > summary').click(); return true;");
+    await check('Сворачивание сводки сохраняет доступ к ней в ленте', "return document.querySelector('.chat-work-activity .reasoning-trace:not([open]) > summary')?.offsetHeight>0;");
     await send(note1);
     await send(note2);
-    await check('Журнал остаётся свёрнутым при обновлении чата', "return !document.querySelector('.chat-work-log').open && document.querySelectorAll('.chat-request-status').length===3;");
+    await check('Журнал не раскрывается, оба уточнения имеют статус без повтора статуса основного запроса', "return !document.querySelector('.reasoning-trace').open && document.querySelectorAll('.chat-request-status').length===2 && document.querySelectorAll('.message.user').length===3;");
     releaseStream();
     await idle();
     assert.deepEqual(await replies(), ['Оба уточнения учтены.']);
@@ -242,7 +248,7 @@ async function run({evaluate, wait, click, input, check, until, start, stop, req
         [[held], [held, note1, note2]]
     );
     await stop(); await start();
-    await check('Сводка пережила перезапуск отдельно от ответа', "return !document.querySelector('.chat-work-log').open && document.querySelector('.work-reasoning-body').textContent.includes('Сверяю ограничения.') && !document.querySelector('.message.assistant').textContent.includes('Сверяю ограничения.') && !document.querySelector('.messages').textContent.includes('Приватный текст');");
+    await check('Сводка пережила перезапуск отдельно от ответа', "return !document.querySelector('.reasoning-trace').open && document.querySelector('.work-reasoning-body').textContent.includes('Сверяю ограничения.') && !document.querySelector('.message.assistant').textContent.includes('Сверяю ограничения.') && !document.querySelector('.messages').textContent.includes('Приватный текст');");
     await check('Уточнения отмечены обработанными после перезапуска', "return [...document.querySelectorAll('.chat-request-status')].filter(status=>status.textContent==='Уточнение обработано').length===2;");
 
     await freshChat();

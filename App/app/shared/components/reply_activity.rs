@@ -36,15 +36,6 @@ pub fn build_reply_activity(
     let text =
         use_memo(move || state.read().streaming.clone());
     let text = text.read();
-    let started = use_memo(move || {
-        let value = state.read();
-        if request == value.active.zip(value.active_request)
-        {
-            value.request_started
-        } else {
-            None
-        }
-    });
     let stream = request
         .map(|(chat, request)| format!("{chat}:{request}"))
         .unwrap_or_else(|| "live".into());
@@ -76,7 +67,7 @@ pub fn build_reply_activity(
                     }
                 }
             }
-            if let Some(started) = started() {
+            if request.is_none() && let Some(started) = state.read().request_started {
                 ReplyClock { started }
             }
         }
@@ -84,7 +75,9 @@ pub fn build_reply_activity(
 }
 
 #[component]
-fn ReplyClock(started: std::time::Instant) -> Element {
+pub(in crate::app) fn ReplyClock(
+    started: std::time::Instant,
+) -> Element {
     let mut tick = use_signal(std::time::Instant::now);
     use_future(move || async move {
         loop {
@@ -98,6 +91,8 @@ fn ReplyClock(started: std::time::Instant) -> Element {
     let seconds = tick
         .read()
         .saturating_duration_since(started)
-        .as_secs_f64();
-    rsx! { small { class: "message-duration", "Время ответа · {seconds:.0} с" } }
+        .as_secs();
+    let minutes = seconds / 60;
+    let rest = seconds % 60;
+    rsx! { small { class: "reply-clock", "{minutes}:{rest:02}" } }
 }
