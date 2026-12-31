@@ -3,7 +3,9 @@ use super::chat_ops::{
     apply_chat_title, spawn_chat_title_generation,
 };
 use super::session::{report, store};
-use super::types::{AppState, ChatGeneration};
+use super::types::{
+    AppState, ChatGeneration, restore_missing_requests,
+};
 use crate::services::{
     self,
     db::Store,
@@ -503,6 +505,74 @@ pub(crate) async fn send_timed(
     Ok(())
 }
 
+/// Leave the signal free while SQLCipher reads an inactive chat. The
+/// user may return to it or queue another message before the read ends.
+pub(super) async fn with_history<T>(
+    mut state: Signal<AppState>,
+    store: &Store,
+    chat: i64,
+    restore: bool,
+    read: impl FnOnce(
+        &[advanced_xopilot::db::StoredMessage],
+        &task_history::Requests,
+        &std::collections::VecDeque<i64>,
+    ) -> Result<T>,
+) -> Result<T> {
+    let (background, saved) =
+        if state.peek().active == Some(chat) {
+            (None, None)
+        } else {
+            let db_store = store.clone();
+            services::runtime::blocking(move || {
+                db_store.with(|db| {
+                    let messages = db.get_messages(chat)?;
+                    let saved = if restore {
+                        Some(RequestStatus::load(
+                            db, &messages,
+                        )?)
+                    } else {
+                        None
+                    };
+                    Ok((Some(messages), saved))
+                })
+            })
+            .await?
+        };
+    {
+        let app = state.peek();
+        anyhow::ensure!(
+            app.store.as_ref().is_some_and(|current| {
+                current.same_database(store)
+            }) && app.is_chat_busy(chat),
+            "Сеанс чата завершён"
+        );
+    }
+    if let Some(saved) = saved {
+        state.write().with_run_mut(chat, |run| {
+            restore_missing_requests(run.requests, saved);
+        });
+    }
+    let app = state.peek();
+    if app.active == Some(chat) {
+        read(
+            &app.messages,
+            &app.requests,
+            &app.message_queue,
+        )
+    } else {
+        let run = app
+            .chat_runs
+            .get(&chat)
+            .context("Чат закрыт")?;
+        read(
+            &background
+                .context("История чата недоступна")?,
+            &run.requests,
+            &run.message_queue,
+        )
+    }
+}
+
 async fn send_one(
     mut state: Signal<AppState>,
     id: i64,
@@ -562,24 +632,10 @@ async fn send_one(
     let mut generation = None;
     let mut cached_title_history = Vec::new();
     let result = async {
-        let history = if state.peek().active == Some(id) {
-            let value = state.read();
-            let history = services::reply_series::model_history(&value.messages, &value.requests.replies);
-            services::reply_series::history_for_request(&history, request_id, &value.message_queue)?
-        } else {
-            let db_store = store.clone();
-            let db_messages = services::runtime::blocking(move || {
-                db_store.with(|db| Ok(db.get_messages(id)?))
-            }).await?;
-            let value = state.peek();
-            let run = value.chat_runs.get(&id);
-            let empty_replies = std::collections::HashMap::new();
-            let empty_queue = std::collections::VecDeque::new();
-            let replies = run.map(|r| &r.requests.replies).unwrap_or(&empty_replies);
-            let queue = run.map(|r| &r.message_queue).unwrap_or(&empty_queue);
-            let history = services::reply_series::model_history(&db_messages, replies);
-            services::reply_series::history_for_request(&history, request_id, queue)?
-        };
+        let history = with_history(state, &store, id, timer.is_some(), |messages, requests, queue| {
+            let history = services::reply_series::model_history(messages, &requests.replies);
+            services::reply_series::history_for_request(&history, request_id, queue)
+        }).await?;
         let request = history.last().context("Сообщение отсутствует в истории")?.content.clone();
         let direct_gesture = if pinned_config.is_some() && state.peek().live_avatar && state.peek().live_active && state.peek().active == Some(id) {
             services::agent::requested_gesture(&request)
@@ -1311,6 +1367,8 @@ fn set_request_statuses_for(
     });
     if value.active == Some(chat_id) {
         value.history_revision += 1;
+    } else {
+        value.background_revision += 1;
     }
 }
 
@@ -1380,31 +1438,19 @@ async fn send_follow_ups(
     totals: &mut services::generation::metrics::Totals,
 ) -> Result<()> {
     use services::{generation, reply_series};
-    let (revision, history, links) = {
-        let value = state.peek();
-        if value.active == Some(chat) {
-            (
-                value.history_revision,
-                value.messages.clone(),
-                value.requests.replies.clone(),
-            )
-        } else {
-            let db_store = store.clone();
-            let db_messages =
-                services::runtime::blocking(move || {
-                    db_store.with(|db| {
-                        Ok(db.get_messages(chat)?)
-                    })
-                })
-                .await?;
-            let links = value
-                .chat_runs
-                .get(&chat)
-                .map(|r| r.requests.replies.clone())
-                .unwrap_or_default();
-            (value.history_revision, db_messages, links)
-        }
-    };
+    let (history, links) = with_history(
+        state,
+        store,
+        chat,
+        false,
+        |messages, requests, _| {
+            Ok((
+                messages.to_vec(),
+                requests.replies.clone(),
+            ))
+        },
+    )
+    .await?;
     if reply_series::should_skip_follow_ups(
         &history,
         request_id,
@@ -1413,10 +1459,24 @@ async fn send_follow_ups(
         return Ok(());
     }
     let current = || {
+        let app = state.peek();
+        // Window revisions also change for messages in other chats.
+        // The request and its cancellation token follow this chat only.
+        let pending = if app.active == Some(chat) {
+            app.follow_up.as_ref()
+        } else {
+            app.chat_runs
+                .get(&chat)
+                .and_then(|run| run.follow_up.as_ref())
+        };
         !token.is_cancelled()
-            && (state.peek().active != Some(chat)
-                || state.peek().history_revision
-                    == revision)
+            && pending.is_some_and(|(id, token)| {
+                *id == request_id && !token.is_cancelled()
+            })
+            && app.is_chat_queue_empty(chat)
+            && app.store.as_ref().is_some_and(|current| {
+                current.same_database(store)
+            })
     };
     let code_store = store.clone();
     let prepared = services::runtime::blocking(move || {

@@ -407,3 +407,83 @@ fn timer_removal_is_chat_scoped_and_idempotent()
     assert!(second.cancel.is_cancelled());
     Ok(())
 }
+
+#[tokio::test]
+async fn background_read_releases_the_ui_and_keeps_live_status()
+-> anyhow::Result<()> {
+    use super::generation_runner::with_history;
+    use crate::services::{
+        chat_store, db::Store, task_history::RequestStatus,
+    };
+    use std::task::{Context, Waker};
+
+    let db = advanced_xopilot::db::Database::open(
+        ":memory:", "test-key",
+    )?;
+    let a = db.create_chat("A")?;
+    let b = db.create_chat("B")?;
+    let add = |role, text| {
+        db.append_chat_message(
+            a,
+            role,
+            text,
+            None,
+            &[],
+            None,
+            false,
+        )
+    };
+    let question = add("user", "First")?.id;
+    let answer = add("ai", "Answer")?.id;
+    RequestStatus::Completed.save_with_reply(
+        &db,
+        question,
+        Some(answer),
+    )?;
+    let running = add("user", "Next")?.id;
+    RequestStatus::Running.save(&db, running)?;
+    let opened = chat_store::load(&db, Some(a))?;
+    let mut app = AppState::default();
+    app.apply(chat_store::load(&db, Some(b))?);
+    let store = Store::new(db);
+    app.store = Some(store.clone());
+    app.with_run_mut(a, |run| {
+        *run.busy = true;
+        *run.active_request = Some(running);
+        run.requests
+            .statuses
+            .insert(running, RequestStatus::Running);
+    });
+    let dom = VirtualDom::new(|| rsx! {});
+    let mut state =
+        dom.in_scope(ScopeId::ROOT, || Signal::new(app));
+    let inspect = |messages: &[StoredMessage], requests: &crate::services::task_history::Requests,
+                   _: &std::collections::VecDeque<i64>| {
+        assert_eq!(messages.len(), 3);
+        assert_eq!(requests.replies.get(&question), Some(&answer));
+        assert_eq!(requests.statuses[&running], RequestStatus::Running);
+        Ok(())
+    };
+    with_history(state, &store, a, true, inspect).await?;
+    assert!(state.peek().requests.replies.is_empty());
+    // Recreate an evicted run. Loading A while the worker waits on the
+    // database must merge the links from the snapshot and keep Running.
+    state.write().with_run_mut(a, |run| {
+        run.requests.replies.clear();
+    });
+    let mut read = std::pin::pin!(with_history(
+        state, &store, a, false, inspect
+    ));
+    store.with(|_| {
+        let mut cx = Context::from_waker(Waker::noop());
+        assert!(read.as_mut().poll(&mut cx).is_pending());
+        state
+            .try_write()
+            .expect("UI is writable during I/O")
+            .apply(opened);
+        Ok(())
+    })?;
+    read.await?;
+    assert_eq!(state.peek().active_request, Some(running));
+    Ok(())
+}

@@ -32,6 +32,7 @@ pub struct AppState {
     pub request_started: Option<std::time::Instant>,
     pub follow_up: Option<(i64, CancellationToken)>,
     pub history_revision: u64,
+    pub background_revision: u64,
     pub title_revision: u64,
     pub reply_jump: Option<i64>,
     pub changing_chat: bool,
@@ -134,6 +135,20 @@ pub struct ChatRunState {
     pub agent_progress: String,
     pub streaming: String,
     pub cancelled: Option<CancellationToken>,
+}
+
+/// A timer can start in a chat whose earlier requests were evicted.
+/// Persisted running requests load as Interrupted, so prefer live entries.
+pub(super) fn restore_missing_requests(
+    live: &mut task_history::Requests,
+    saved: task_history::Requests,
+) {
+    for (id, status) in saved.statuses {
+        live.statuses.entry(id).or_insert(status);
+    }
+    for (id, reply) in saved.replies {
+        live.replies.entry(id).or_insert(reply);
+    }
 }
 
 pub(crate) struct ChatRunMut<'a> {
@@ -630,6 +645,8 @@ impl AppState {
             }
             self.messages.push(message);
             self.history_revision += 1;
+        } else {
+            self.background_revision += 1;
         }
     }
 
@@ -688,6 +705,10 @@ impl AppState {
             self.busy = run.busy;
             self.message_queue = run.message_queue;
             self.requests = run.requests;
+            restore_missing_requests(
+                &mut self.requests,
+                snapshot.requests,
+            );
             self.active_request = run.active_request;
             self.approval = run.approval;
             self.question = run.question;
