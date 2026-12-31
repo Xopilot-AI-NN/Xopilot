@@ -175,13 +175,14 @@ test('drawer coalesces touch samples, measures once and drops pending frames on 
     let measures = 0;
     const drawer = {style: {}, getBoundingClientRect() { measures++; return {width: 280}; }};
     const scrim = {style: {}};
-    options.layer = {style: {}, querySelector: name => name === '.drawer' ? drawer : scrim};
+    options.layer = {style: {}, dataset: {}, querySelector: name => name === '.drawer' ? drawer : scrim};
     event('touchstart', [finger(20, 200)]);
     for (const x of [40, 65, 90]) event('touchmove', [finger(x, 200)]);
     assert.equal(frames.length, 1);
     frames.shift()();
     assert.equal(drawer.style.transform, 'translate3d(-210px, 0, 0)');
     assert.equal(scrim.style.opacity, '0.25');
+    assert.equal(options.layer.dataset.dragging, 'open');
     event('touchmove', [finger(120, 200)]);
     frames.shift()();
     assert.equal(measures, 1);
@@ -190,4 +191,5 @@ test('drawer coalesces touch samples, measures once and drops pending frames on 
     frames.shift()();
     assert.equal(drawer.style.transform, '');
     assert.equal(scrim.style.opacity, '');
+    assert.equal(options.layer.dataset.dragging, undefined);
 });

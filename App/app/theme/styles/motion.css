@@ -755,6 +755,8 @@
 
 /* Keep the account outside both scroll areas, including with the keyboard up. */
 .app .drawer {
+    border: 1px solid var(--line);
+    border-radius: var(--radius-panel);
     overflow: hidden;
 }
 
@@ -805,15 +807,15 @@
     }
 
     /* Slide groups, never individual history rows. Reset only once offscreen.
-       A touch drag sets inline visibility and reveals the complete panel. */
-    .drawer-layer:not(.open):not([style*="visibility: visible"]) :is(
+       Start the cascade on the first drag frame and keep it through the handoff to .open. */
+    .drawer-layer:not(.open, [data-dragging]) :is(
         .drawer-tabs, .drawer-navigation .drawer-item, .drawer-history h3,
         .drawer-history .outlined-search, .recent-chats, .drawer-account-row > button
     ) {
         translate: var(--start, -106% 0);
         transition: translate 0s var(--slide-out);
     }
-    .drawer-layer.open :is(
+    .drawer-layer:is(.open, [data-dragging]) :is(
         .drawer-tabs, .drawer-navigation .drawer-item, .drawer-history h3,
         .drawer-history .outlined-search, .recent-chats, .drawer-account-row > button
     ) {
