@@ -493,9 +493,9 @@ pub fn LiveButton(visible: bool) -> Element {
                         error.set(String::new());
                     }
                 }
-                MediaEvent::Error { message } => {
-                    error.set(message)
-                }
+                MediaEvent::Error { message } => error.set(
+                    services::app_log::sanitize(&message),
+                ),
                 MediaEvent::Frame { id, source, data } => {
                     let expected = media
                         .frame
@@ -595,7 +595,7 @@ pub fn LiveButton(visible: bool) -> Element {
                         }
                     }
                     div { class: "live-header-actions",
-                        button { class:"live-tool", disabled:running, "aria-pressed":*avatar.read(), title:"3D-питомец", onclick:move |_| avatar.toggle(), "3D" }
+                        button { class:"live-tool", disabled:running, "aria-pressed":*avatar.read(), title:tr("3D-питомец"), "aria-label":tr("3D-питомец"), onclick:move |_| avatar.toggle(), "3D" }
                         button {
                             class: "message-action",
                             title: tr("Открыть Canvas рядом"),
@@ -620,7 +620,7 @@ pub fn LiveButton(visible: bool) -> Element {
                 div { class: "live-visual", hidden: source == Source::Off,
                     video { class: "live-preview", autoplay: true, muted: true, playsinline: true, hidden: source == Source::Off || pending, "aria-label": tr("Предпросмотр захвата") }
                     div { class: "live-visual-bar",
-                        span { role: "status", if pending { "Запрашиваю доступ…" } else if source == Source::Camera { "Камера включена" } else { "Экран демонстрируется" } }
+                        span { role: "status", if pending { {tr("Запрашиваю доступ…")} } else if source == Source::Camera { {tr("Камера включена")} } else { {tr("Экран демонстрируется")} } }
                         button { class: "live-source-stop", "data-live-source": "off", {tr("Отключить захват")} }
                     }
                 }
@@ -628,7 +628,7 @@ pub fn LiveButton(visible: bool) -> Element {
                     "data-listening": (stage==Some(Phase::Listening)).to_string(),
                     "data-thinking": matches!(stage,Some(Phase::Recognizing | Phase::Answering)).to_string(),
                     if *avatar.read() {
-                        canvas { "aria-label":"3D-питомец Live",
+                        canvas { "aria-label":tr("3D-питомец Live"),
                             onmounted:move |_| {
                                 if !*library_loaded.peek() {
                                     document::eval(concat!(include_str!("../../../assets/live-avatar.js"), "\nwindow.xopilotAvatar = XopilotLiveAvatar;"));
@@ -638,10 +638,10 @@ pub fn LiveButton(visible: bool) -> Element {
                             }
                         }
                         output { role:"status" }
-                        div { class:"live-avatar-tools",
-                            button { class:"live-tool", "data-wave":"", "Помахать" }
-                            label { class:"live-tool", "Загрузить VRM", input { r#type:"file",accept:".vrm", "aria-label":"Загрузить VRM" } }
-                            button { class:"live-tool", "data-reset":"", "Рыжик" }
+                        div { class:"live-avatar-tools", role:"group", "aria-label":tr("3D-питомец"),
+                            button { class:"live-tool", "data-wave":"", {tr("Помахать")} }
+                            label { class:"live-tool", {tr("Загрузить VRM")} input { r#type:"file",accept:".vrm", "aria-label":tr("Загрузить VRM") } }
+                            button { class:"live-tool", "data-reset":"", title:tr("Вернуть встроенного питомца"), {tr("Рыжик")} }
                         }
                     } else { span { class:"live-orb", icons::build_icon { name:"graphic_eq" } } }
                 }
@@ -668,12 +668,12 @@ pub fn LiveButton(visible: bool) -> Element {
                             })();
                             let (chat, pinned_config, store) = match config {
                                 Ok(value) => value,
-                                Err(cause) => { error.set(format!("{cause:#}")); return; }
+                                Err(cause) => { error.set(services::app_log::sanitize(&format!("{cause:#}"))); return; }
                             };
                             services::speech::stop();
 
                             pinned_label.set(match &pinned_config {
-                                services::generation::Configuration::Api(api)=>format!("API · {} · {}",api.model,api.url),
+                                services::generation::Configuration::Api(api)=>services::generation::live_api_label("", &api.model, &api.url),
                                 services::generation::Configuration::Local{path,..}=>format!("LiteRT · {}",path.file_stem().unwrap_or_default().to_string_lossy()),
                             });
                             let token = CancellationToken::new();
@@ -694,7 +694,7 @@ pub fn LiveButton(visible: bool) -> Element {
                                 cancellation.set(None);
                                 media.clear();
                                 if !token.is_cancelled() && let Err(cause) = result {
-                                    error.set(format!("{cause:#}"));
+                                    error.set(services::app_log::sanitize(&format!("{cause:#}")));
                                 }
                             });
                         },
@@ -702,7 +702,7 @@ pub fn LiveButton(visible: bool) -> Element {
                         if running { {tr("Остановить")} } else { {tr("Начать разговор")} }
                     }
                     div { class: "live-tools", role: "group", "aria-label": tr("Звук и захват"),
-                        button { class: "live-tool", "aria-pressed": voice_on, "aria-label": tr("Голос"), title: if voice_on { "Голос включён" } else { "Голос выключен" },
+                        button { class: "live-tool", "aria-pressed": voice_on, "aria-label": tr("Голос"), title: if voice_on { tr("Голос включён") } else { tr("Голос выключен") },
                             onclick: move |_| {
                                 let next = !*muted.peek();
                                 muted.set(next);
@@ -711,27 +711,29 @@ pub fn LiveButton(visible: bool) -> Element {
                             icons::build_icon { name: if voice_on { "volume_up" } else { "volume_off" } }
                             span { {tr("Голос")} }
                         }
-                        button { class:"live-tool", "aria-pressed": *duplex.read(), disabled: running, title:"Слушать во время ответа. При эхо используйте наушники.", onclick:move |_| duplex.toggle(),
+                        button { class:"live-tool", "aria-pressed": *duplex.read(), disabled: running, title:tr("Слушать во время ответа. При эхо используйте наушники."), onclick:move |_| duplex.toggle(),
                             icons::build_icon {name:"mic"}
-                            span { "Перебивать" }
+                            span { {tr("Перебивать")} }
                         }
                         button { class: "live-tool", "data-live-source": "camera", disabled: !camera || stopping, "aria-pressed": source == Source::Camera,
-                            title: if camera { tr("Камера") } else { "Камера недоступна в этой версии WebView" },
+                            title: if camera { tr("Камера") } else { tr("Камера недоступна в этой версии WebView") },
                             icons::build_icon { name: "photo_camera" }
                             span { {tr("Камера")} }
                         }
                         button { class: "live-tool", "data-live-source": "screen", disabled: !screen || stopping, "aria-pressed": source == Source::Screen,
-                            title: if screen { "Демонстрация экрана" } else { "Захват экрана недоступен в этой версии WebView" },
+                            title: if screen { tr("Демонстрация экрана") } else { tr("Захват экрана недоступен в этой версии WebView") },
                             LiveSymbol { screen: true }
                             span { {tr("Экран")} }
                         }
                     }
                 }
-                small { class:"live-privacy", "Промежуточная расшифровка использует дополнительные запросы к аудиомодели. Для перебивания лучше использовать наушники." }
-                if camera || screen {
-                    small { class: "live-privacy", "При захвате к реплике прикрепляется кадр. Он остаётся в чате; видео и звук экрана не передаются." }
-                } else if support.is_some() {
-                    small { class: "live-privacy", "Камера и захват экрана недоступны в этой версии WebView." }
+                div { class:"live-privacy",
+                    small { {tr("Промежуточная расшифровка требует дополнительных запросов к аудиомодели. Для перебивания лучше использовать наушники.")} }
+                    if camera || screen {
+                        small { {tr("Кадр с камеры или экрана сохраняется в чате. Видео и звук экрана не передаются.")} }
+                    } else if support.is_some() {
+                        small { {tr("Камера и захват экрана недоступны в этой версии WebView.")} }
+                    }
                 }
             }
         }

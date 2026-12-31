@@ -7,10 +7,19 @@
 .composer-tools:has(.live-panel) > :not(.live-panel) { display: none; }
 .composer-tools:has(.live-panel) { display: block; }
 
+/* An inline call may leave less room than the welcome art needs. */
+.main:has(.live-panel) .chat-body:has(> .empty) {
+    container: live-chat / size;
+}
+@container live-chat (height < 184px) {
+    .empty { display: none; }
+}
+
 .live-panel {
     min-width: 0;
     box-sizing: border-box;
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 12px;
     padding: 14px;
     max-height: min(52dvh, 430px);
@@ -23,7 +32,15 @@
 .live-header, .live-visual-bar { justify-content: space-between; gap: 8px; }
 .live-identity { gap: 10px; flex: 1; min-width: 0; }
 .live-heading { min-width: 0; }
-.live-header-actions { gap: 6px; }
+.live-header-actions { gap: 3px; }
+.live-header-actions .message-action {
+    width: 36px;
+    height: 36px;
+    border-radius: 12px;
+    color: var(--muted);
+}
+.live-header-actions .message-action .material-icons { font-size: 19px; }
+.live-header-actions .message-action:hover { background: var(--selection); color: var(--accent); }
 .live-heading h2 { margin: 0; font-size: .99rem; font-weight: 680; line-height: 1.22; }
 .live-mark {
     display: grid;
@@ -111,16 +128,21 @@
 .live-tool svg, .live-start svg { width: 18px; height: 18px; flex-shrink: 0; }
 .live-panel svg { max-width: 100%; }
 .live-panel :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.live-privacy { color: var(--muted); font-size: .72rem; line-height: 1.35; }
+.live-privacy { display: grid; gap: 6px; color: var(--muted); line-height: 1.35; }
+.live-privacy small { font-size: .74rem; }
 .live-error { margin: 0; border-inline-start: 2px solid var(--danger-edge); padding-inline-start: 8px; font-size: .82rem; overflow-wrap: anywhere; }
 
 @media (max-width: 510px) {
     .live-panel { padding: 10px; gap: 9px; }
     .live-actions { gap: 5px; }
     .live-start, .live-tools { flex-basis: 100%; }
+    .live-tools { background: var(--raised); border-radius: 14px; padding: 4px; }
+    .live-tools .live-tool { padding-inline: 1px; }
 }
-@media (max-height: 540px) {
-    .live-panel { max-height: 57dvh; }
+@media (max-width: 370px) {
+    .live-mark { display: none; }
+    .live-tools { gap: 2px; }
+    .live-tool { font-size: .69rem; }
 }
 
 .live-transcript { opacity: .8; white-space: pre-wrap; }
@@ -188,8 +210,20 @@
 @media (width < 980px), (height < 580px) {
     .composer-tools:has(.live-panel) { container: inline-live / inline-size; }
 }
+/* Keep the microphone and capture controls visible when Live replaces the composer. */
+@container inline-live (width < 620px) {
+    .live-panel {
+        max-height: clamp(140px, 100dvh - 106px, 560px);
+        align-content: start;
+    }
+    .live-avatar { height: clamp(136px, 24dvh, 214px); }
+    .live-actions { gap: 6px; }
+    .live-start, .live-tools { flex-basis: 100%; }
+    .live-privacy { text-align: center; gap: 4px; }
+}
 @container inline-live (min-width: 620px) {
     .live-panel {
+        max-height: clamp(140px, 100dvh - 106px, 430px);
         grid-template-columns: minmax(270px, 38%) minmax(0, 1fr);
         gap: 8px 16px;
         align-items: center;
@@ -206,14 +240,23 @@
     .live-privacy { text-align: center; }
 }
 .live-avatar { position: relative; overflow: hidden; }
-.live-avatar canvas { position: absolute; inset: 0 0 42px; width: 100%; height: calc(100% - 42px); }
-.live-avatar output { position: relative; padding: 10px; text-align: center; color: var(--muted); }
+.live-avatar canvas { position: absolute; inset: 0 0 46px; width: 100%; height: calc(100% - 46px); }
+.live-avatar output:not(:empty) {
+    position: relative;
+    align-self: start;
+    padding: 8px 12px;
+    background: var(--raised);
+    color: var(--body);
+    font-size: .8rem;
+    border-radius: 12px;
+    text-align: center;
+}
 .live-avatar-tools {
     position: absolute; bottom: 3px; display: flex; padding: 3px;
     background: var(--raised); border-radius: 20px; max-width: 100%;
 }
 .live-avatar-tools .live-tool, .live-header-actions .live-tool {
-    border-radius: 18px; padding: 5px 10px; min-height: 32px; color: var(--accent);
+    border-radius: 18px; padding: 5px 10px; min-height: 34px; color: var(--accent);
 }
 .live-avatar-tools .live-tool:hover { background: var(--selection); }
 .live-avatar-tools label { position: relative; overflow: hidden; }

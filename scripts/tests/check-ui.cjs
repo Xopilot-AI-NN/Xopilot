@@ -132,10 +132,10 @@ async function checkChatControls() {
     await check('После отмены удаления фокус возвращается к действиям чата', "return document.activeElement?.id==='chat-tools-toggle' && !!document.querySelector('.message');");
 }
 let width = 1000;
-function resize(next) {
+function resize(next, height = 767) {
     width = next;
     if (!windowId) return;
-    if (x11) return xdotool('windowsize', windowId, width, 767);
+    if (x11) return xdotool('windowsize', windowId, width, height);
     execFileSync('niri', ['msg', 'action', 'set-window-width', '--id', String(windowId), String(next)]);
 }
 async function start() {
@@ -339,6 +339,7 @@ process.once('SIGINT',()=>{void stop().finally(()=>{server.close();process.exit(
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     await start();
     const ctx = {
+        repository, getAppPid: () => child.pid,
         root, server, requests, results, catalogLoads, getWindowId: () => windowId, modelDirectory,
         evaluate, until, click, input, check, close, screenshot, preview, menu,
         openModelCatalog, connectApi, selectCatalogModel, checkChatControls,

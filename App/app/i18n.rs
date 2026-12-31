@@ -52,7 +52,9 @@ pub fn chat_subtitle(
     workspace_name: Option<&str>,
     count: impl std::fmt::Display,
 ) -> String {
-    if let Some(name) = workspace_name.filter(|n| !n.trim().is_empty()) {
+    if let Some(name) =
+        workspace_name.filter(|n| !n.trim().is_empty())
+    {
         if ENGLISH() {
             format!("{name} · Messages: {count}")
         } else {
@@ -913,6 +915,45 @@ pub fn english(label: &str) -> &str {
         "Распознаю речь…" => "Transcribing…",
         "ИИ отвечает…" => "AI is answering…",
         "Озвучиваю ответ…" => "Speaking…",
+        "3D-питомец" => "3D pet",
+        "3D-питомец Live" => "Live 3D pet",
+        "Помахать" => "Wave",
+        "Загрузить VRM" => "Load VRM",
+        "Вернуть встроенного питомца" => {
+            "Restore default pet"
+        }
+        "Рыжик" => "Ginger",
+        "Запрашиваю доступ…" => {
+            "Requesting access…"
+        }
+        "Камера включена" => "Camera on",
+        "Экран демонстрируется" => {
+            "Sharing screen"
+        }
+        "Перебивать" => "Interrupt",
+        "Голос включён" => "Voice on",
+        "Голос выключен" => "Voice off",
+        "Камера недоступна в этой версии WebView" => {
+            "Camera unavailable in this WebView"
+        }
+        "Демонстрация экрана" => {
+            "Share screen"
+        }
+        "Захват экрана недоступен в этой версии WebView" => {
+            "Screen sharing unavailable in this WebView"
+        }
+        "Слушать во время ответа. При эхо используйте наушники." => {
+            "Listen while responding. Use headphones to prevent echo."
+        }
+        "Промежуточная расшифровка требует дополнительных запросов к аудиомодели. Для перебивания лучше использовать наушники." => {
+            "Interim transcription sends extra requests to the audio model. Use headphones for interruptions."
+        }
+        "Кадр с камеры или экрана сохраняется в чате. Видео и звук экрана не передаются." => {
+            "A captured frame stays in the chat. Video and system audio are never sent."
+        }
+        "Камера и захват экрана недоступны в этой версии WebView." => {
+            "This WebView does not support camera or screen sharing."
+        }
         "Управление Live" => "Live controls",
         "Голосовой разговор" => {
             "Voice chat"
