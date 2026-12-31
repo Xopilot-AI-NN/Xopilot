@@ -249,14 +249,32 @@ pub(crate) async fn reply_measured(
     updates: tokio::sync::mpsc::UnboundedSender<String>,
     metrics: Option<&metrics::Accumulator>,
 ) -> Result<String> {
+    Ok(chat_reply_measured(
+        config, messages, token, updates, metrics, false,
+    )
+    .await?
+    .text)
+}
+
+pub(crate) async fn chat_reply_measured(
+    config: Configuration,
+    messages: Vec<Value>,
+    token: CancellationToken,
+    updates: tokio::sync::mpsc::UnboundedSender<String>,
+    metrics: Option<&metrics::Accumulator>,
+    allow_inline: bool,
+) -> Result<api_chat::ChatReply> {
     match config {
         Configuration::Api(config) => {
-            Ok(api_chat::generate_chat_reply(
-                config, messages, token, updates, false,
+            api_chat::generate_chat_reply(
+                config,
+                messages,
+                token,
+                updates,
+                allow_inline,
                 metrics,
             )
-            .await?
-            .text)
+            .await
         }
         Configuration::Local { path, backend } => {
             let messages =
@@ -327,7 +345,7 @@ pub(crate) async fn reply_measured(
                     &chosen, &reason, false,
                 );
             }
-            result.0
+            result.0.map(Into::into)
         }
     }
 }

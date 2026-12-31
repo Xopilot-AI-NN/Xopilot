@@ -1108,11 +1108,15 @@ pub(crate) async fn run_reply(
     let chat_with_tools = !context.settings.enabled
         && !context.settings.read_only;
     if context.settings.enabled || chat_with_tools {
-        agent::run(
-            config, messages, token, updates, context,
+        agent::run_reply(
+            config,
+            messages,
+            token,
+            updates,
+            context,
+            allow_inline,
         )
         .await
-        .map(Into::into)
     } else {
         agent::chat_reply(
             config,

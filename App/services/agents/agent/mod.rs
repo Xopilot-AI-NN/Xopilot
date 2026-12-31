@@ -20,7 +20,9 @@ pub use permissions::{
     RiskLevel,
 };
 pub use runner::{chat, run};
-pub(crate) use runner::{chat_reply, requested_gesture};
+pub(crate) use runner::{
+    chat_reply, requested_gesture, run_reply,
+};
 pub use tools::{
     Call, Reply, parse, read_only_tool, tool_title,
 };
