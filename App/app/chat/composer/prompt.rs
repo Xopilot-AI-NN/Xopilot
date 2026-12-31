@@ -178,16 +178,21 @@ enum PasteEvent {
 }
 
 #[cfg(all(target_os = "linux", feature = "desktop"))]
-fn import_native_clipboard() -> anyhow::Result<Vec<(String, String)>> {
+fn import_native_clipboard()
+-> anyhow::Result<Vec<(String, String)>> {
     use gtk::gdk;
-    let Some(clipboard) = gtk::Clipboard::get(&gdk::SELECTION_CLIPBOARD).into() else {
+    let Some(clipboard) =
+        gtk::Clipboard::get(&gdk::SELECTION_CLIPBOARD)
+            .into()
+    else {
         return Ok(Vec::new());
     };
     let uris = clipboard.wait_for_uris();
     if !uris.is_empty() {
         let mut paths = Vec::new();
         for uri in uris {
-            if let Ok(url) = reqwest::Url::parse(uri.as_str())
+            if let Ok(url) =
+                reqwest::Url::parse(uri.as_str())
                 && url.scheme() == "file"
                 && let Ok(path) = url.to_file_path()
                 && path.is_file()
@@ -204,7 +209,8 @@ fn import_native_clipboard() -> anyhow::Result<Vec<(String, String)>> {
             for path in paths {
                 let meta = std::fs::metadata(&path)?;
                 anyhow::ensure!(
-                    meta.len() <= attachments::MAX_FILE_BYTES,
+                    meta.len()
+                        <= attachments::MAX_FILE_BYTES,
                     "Размер файла превышает 32 МиБ"
                 );
                 let name = path
@@ -212,7 +218,11 @@ fn import_native_clipboard() -> anyhow::Result<Vec<(String, String)>> {
                     .and_then(|n| n.to_str())
                     .unwrap_or("file")
                     .to_string();
-                imported.push(attachments::import_material(&name, &path)?);
+                imported.push(
+                    attachments::import_material(
+                        &name, &path,
+                    )?,
+                );
             }
             return Ok(imported);
         }
@@ -220,7 +230,8 @@ fn import_native_clipboard() -> anyhow::Result<Vec<(String, String)>> {
     if let Some(pixbuf) = clipboard.wait_for_image() {
         let bytes = pixbuf.save_to_bufferv("png", &[])?;
         anyhow::ensure!(
-            bytes.len() as u64 <= attachments::MAX_FILE_BYTES,
+            bytes.len() as u64
+                <= attachments::MAX_FILE_BYTES,
             "Размер файла превышает 32 МиБ"
         );
         let stamp = std::time::SystemTime::now()
@@ -228,13 +239,16 @@ fn import_native_clipboard() -> anyhow::Result<Vec<(String, String)>> {
             .unwrap_or_default()
             .as_secs();
         let name = format!("pasted_{stamp}.png");
-        return Ok(vec![attachments::store_material(&name, &bytes)?]);
+        return Ok(vec![attachments::store_material(
+            &name, &bytes,
+        )?]);
     }
     Ok(Vec::new())
 }
 
 #[cfg(not(all(target_os = "linux", feature = "desktop")))]
-fn import_native_clipboard() -> anyhow::Result<Vec<(String, String)>> {
+fn import_native_clipboard()
+-> anyhow::Result<Vec<(String, String)>> {
     Ok(Vec::new())
 }
 
@@ -288,10 +302,13 @@ pub fn build_prompt() -> Element {
     let images = image_model.is_some();
     use_future(move || async move {
         use crate::services::mobile_documents::Upload;
-        let mut bridge = document::eval(include_str!("paste_media.js"));
+        let mut bridge =
+            document::eval(include_str!("paste_media.js"));
         let mut upload = Upload::default();
         let mut active = None;
-        while let Ok(event) = bridge.recv::<PasteEvent>().await {
+        while let Ok(event) =
+            bridge.recv::<PasteEvent>().await
+        {
             let expects_ack = matches!(
                 &event,
                 PasteEvent::Start { .. }

@@ -131,7 +131,7 @@ async fn inline_png_only_accompanies_final_chat_replies()
     use crate::services::{agent, agent_modes, generation};
     let root = tempfile::tempdir()?;
     let store = Store::new(Database::open(
-        &root.path().join("chat.db"),
+        root.path().join("chat.db"),
         "test-key",
     )?);
     for (content, enabled, expected) in [

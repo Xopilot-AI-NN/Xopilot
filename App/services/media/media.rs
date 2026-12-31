@@ -384,19 +384,28 @@ pub async fn prepare_history(
     Ok(())
 }
 
-fn write_cache(cache: &Path, response: &Response) -> Result<()> {
+fn write_cache(
+    cache: &Path,
+    response: &Response,
+) -> Result<()> {
     let parent = cache
         .parent()
         .context("Некорректный путь кеша медиа")?;
     std::fs::create_dir_all(parent)?;
-    let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
+    let mut temporary =
+        tempfile::NamedTempFile::new_in(parent)?;
     let bytes = serde_json::to_vec(response)?;
     ensure!(
         bytes.len() as u64 <= MAX_CACHE,
         "Кеш медиа слишком большой"
     );
-    std::io::Write::write_all(temporary.as_file_mut(), &bytes)?;
-    temporary.persist(cache).map_err(|error| error.error)?;
+    std::io::Write::write_all(
+        temporary.as_file_mut(),
+        &bytes,
+    )?;
+    temporary
+        .persist(cache)
+        .map_err(|error| error.error)?;
     Ok(())
 }
 
@@ -434,66 +443,75 @@ pub async fn transcribe_history(
                 !token.is_cancelled(),
                 "Подготовка медиа отменена"
             );
-            let loaded = super::runtime::blocking(move || {
-                let mut bytes = Vec::new();
-                std::fs::File::open(&path)?
-                    .take(MAX_FILE_BYTES + 1)
-                    .read_to_end(&mut bytes)?;
-                ensure!(
-                    bytes.len() as u64 <= MAX_FILE_BYTES,
-                    "Размер файла превышает 32 МиБ"
-                );
-                let cache = cache_path(&path, &bytes)?;
-                let response = cached(&cache)?;
-                if !response.ok {
-                    return Ok(None);
-                }
-                let Some(result) = response.result.as_ref() else {
-                    return Ok(None);
-                };
-                if result.transcript.is_some() {
-                    return Ok(None);
-                }
-                let Some(audio) = result.audio.as_ref() else {
-                    return Ok(None);
-                };
-                let wav = BASE64_STANDARD.decode(audio)?;
-                Ok(Some((cache, response, wav)))
-            })
-            .await;
-            let Some((cache, mut response, wav)) = (match loaded {
-                Ok(value) => value,
-                Err(error) => {
-                    tracing::warn!(
-                        "Не удалось прочитать кеш аудио для расшифровки: {error}"
+            let loaded =
+                super::runtime::blocking(move || {
+                    let mut bytes = Vec::new();
+                    std::fs::File::open(&path)?
+                        .take(MAX_FILE_BYTES + 1)
+                        .read_to_end(&mut bytes)?;
+                    ensure!(
+                        bytes.len() as u64
+                            <= MAX_FILE_BYTES,
+                        "Размер файла превышает 32 МиБ"
                     );
-                    continue;
-                }
-            }) else {
+                    let cache = cache_path(&path, &bytes)?;
+                    let response = cached(&cache)?;
+                    if !response.ok {
+                        return Ok(None);
+                    }
+                    let Some(result) =
+                        response.result.as_ref()
+                    else {
+                        return Ok(None);
+                    };
+                    if result.transcript.is_some() {
+                        return Ok(None);
+                    }
+                    let Some(audio) = result.audio.as_ref()
+                    else {
+                        return Ok(None);
+                    };
+                    let wav =
+                        BASE64_STANDARD.decode(audio)?;
+                    Ok(Some((cache, response, wav)))
+                })
+                .await;
+            let Some((cache, mut response, wav)) =
+                (match loaded {
+                    Ok(value) => value,
+                    Err(error) => {
+                        tracing::warn!(
+                            "Не удалось прочитать кеш аудио для расшифровки: {error}"
+                        );
+                        continue;
+                    }
+                })
+            else {
                 continue;
             };
-            let transcript = match super::api_chat::REQUEST_STORE
-                .scope(
-                    store.clone(),
-                    super::voice::transcribe(
-                        audio_config.clone(),
-                        wav,
-                        token.clone(),
-                    ),
-                )
-                .await
-            {
-                Ok(text) => text,
-                Err(error) => {
-                    if token.is_cancelled() {
-                        return Err(error);
+            let transcript =
+                match super::api_chat::REQUEST_STORE
+                    .scope(
+                        store.clone(),
+                        super::voice::transcribe(
+                            audio_config.clone(),
+                            wav,
+                            token.clone(),
+                        ),
+                    )
+                    .await
+                {
+                    Ok(text) => text,
+                    Err(error) => {
+                        if token.is_cancelled() {
+                            return Err(error);
+                        }
+                        tracing::warn!(
+                            "Не удалось расшифровать аудио вложения: {error}"
+                        );
+                        continue;
                     }
-                    tracing::warn!(
-                        "Не удалось расшифровать аудио вложения: {error}"
-                    );
-                    continue;
-                }
-            };
+                };
             if let Some(result) = response.result.as_mut() {
                 result.transcript = Some(transcript);
             }

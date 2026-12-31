@@ -155,13 +155,15 @@ impl Control {
                     || model.strip_prefix(base).is_some_and(
                         |suffix| suffix.starts_with('-'),
                     )
-            }) || model.contains("helium") {
+            }) || model.contains("helium")
+            {
                 Some(Self::GeminiLevel)
             } else {
                 None
             };
         }
-        let is_codex = super::codex_auth::is_codex_url(url.as_str());
+        let is_codex =
+            super::codex_auth::is_codex_url(url.as_str());
         if is_codex
             || (url.host_str() == Some("api.openai.com")
                 && url.path() == "/v1/chat/completions")

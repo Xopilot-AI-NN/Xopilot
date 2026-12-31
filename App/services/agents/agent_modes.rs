@@ -461,9 +461,7 @@ async fn research(
         workspace: context.workspace.clone(),
         settings: agent::Settings {
             enabled: true,
-            approval_mode: context
-                .settings
-                .approval_mode,
+            approval_mode: context.settings.approval_mode,
             automatic: false,
             read_only: true,
             reasoning_effort: context

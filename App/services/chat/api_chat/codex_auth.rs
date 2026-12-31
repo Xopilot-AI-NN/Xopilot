@@ -103,12 +103,18 @@ struct StoredCodexSession {
 }
 
 impl fmt::Debug for StoredCodexSession {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fn fmt(
+        &self,
+        f: &mut fmt::Formatter<'_>,
+    ) -> fmt::Result {
         f.debug_struct("StoredCodexSession")
             .field("access_token", &"<redacted>")
             .field("refresh_token", &"<redacted>")
             .field("expires_at", &self.expires_at)
-            .field("account_id", &mask_account(&self.account_id))
+            .field(
+                "account_id",
+                &mask_account(&self.account_id),
+            )
             .finish()
     }
 }
@@ -120,10 +126,16 @@ pub(crate) struct ActiveCodexToken {
 }
 
 impl fmt::Debug for ActiveCodexToken {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fn fmt(
+        &self,
+        f: &mut fmt::Formatter<'_>,
+    ) -> fmt::Result {
         f.debug_struct("ActiveCodexToken")
             .field("access_token", &"<redacted>")
-            .field("account_id", &mask_account(&self.account_id))
+            .field(
+                "account_id",
+                &mask_account(&self.account_id),
+            )
             .finish()
     }
 }
@@ -144,7 +156,10 @@ pub struct PkceSession {
 }
 
 impl fmt::Debug for PkceSession {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fn fmt(
+        &self,
+        f: &mut fmt::Formatter<'_>,
+    ) -> fmt::Result {
         f.debug_struct("PkceSession")
             .field("verifier", &"<redacted>")
             .field("state", &"<redacted>")
@@ -202,9 +217,12 @@ fn s256_challenge(verifier: &str) -> String {
 pub fn begin_pkce() -> PkceSession {
     // 32 байта из криптостойкого OS CSPRNG (getrandom через UUIDv4).
     let mut raw = [0u8; 32];
-    raw[..16].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
-    raw[16..].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
-    let verifier = Zeroizing::new(URL_SAFE_NO_PAD.encode(raw));
+    raw[..16]
+        .copy_from_slice(uuid::Uuid::new_v4().as_bytes());
+    raw[16..]
+        .copy_from_slice(uuid::Uuid::new_v4().as_bytes());
+    let verifier =
+        Zeroizing::new(URL_SAFE_NO_PAD.encode(raw));
     let challenge = s256_challenge(&verifier);
     let state = URL_SAFE_NO_PAD
         .encode(uuid::Uuid::new_v4().as_bytes());
@@ -235,7 +253,10 @@ pub fn parse_callback_url(
     expected_state: &str,
 ) -> Result<String> {
     let raw = input.trim();
-    ensure!(!raw.is_empty(), "Вставьте URL перенаправления");
+    ensure!(
+        !raw.is_empty(),
+        "Вставьте URL перенаправления"
+    );
     let url = reqwest::Url::parse(raw)
         .context("Некорректный URL перенаправления")?;
     ensure!(
@@ -277,13 +298,14 @@ pub fn parse_callback_url(
         bail!("Отказ авторизации: {detail}");
     }
 
-    let got_state =
-        state.context("В URL отсутствует параметр state")?;
+    let got_state = state
+        .context("В URL отсутствует параметр state")?;
     ensure!(
         constant_time_eq(&got_state, expected_state),
         "Не совпал параметр state — вход отменён"
     );
-    let code = code.context("В URL отсутствует код входа")?;
+    let code =
+        code.context("В URL отсутствует код входа")?;
     ensure!(
         !code.is_empty() && code.len() <= MAX_CODE_LEN,
         "Некорректный код авторизации"
@@ -390,7 +412,9 @@ pub async fn exchange_code(
         .body(body)
         .send()
         .await
-        .context("Не удалось обратиться к auth.openai.com")?;
+        .context(
+            "Не удалось обратиться к auth.openai.com",
+        )?;
 
     let status_code = response.status();
     let payload: serde_json::Value = response
@@ -410,8 +434,9 @@ pub async fn exchange_code(
     let tokens: TokenResponse =
         serde_json::from_value(payload)
             .context("В ответе отсутствуют токены Codex")?;
-    let access_token =
-        Zeroizing::new(tokens.access_token.trim().to_owned());
+    let access_token = Zeroizing::new(
+        tokens.access_token.trim().to_owned(),
+    );
     ensure!(
         !access_token.is_empty(),
         "Пустой access_token от OpenAI"
@@ -429,8 +454,8 @@ pub async fn exchange_code(
         .and_then(extract_account_id)
         .or_else(|| extract_account_id(&access_token))
         .unwrap_or_default();
-    let expires_at =
-        now_secs().saturating_add(tokens.expires_in.unwrap_or(3600));
+    let expires_at = now_secs()
+        .saturating_add(tokens.expires_in.unwrap_or(3600));
 
     let session = StoredCodexSession {
         access_token: access_token.to_string(),
@@ -457,10 +482,13 @@ pub(crate) async fn active_token(
     )?;
     let needs_refresh = force_refresh
         || session.expires_at
-            <= now_secs().saturating_add(REFRESH_MARGIN_SECS);
+            <= now_secs()
+                .saturating_add(REFRESH_MARGIN_SECS);
     if !needs_refresh {
         return Ok(ActiveCodexToken {
-            access_token: Zeroizing::new(session.access_token),
+            access_token: Zeroizing::new(
+                session.access_token,
+            ),
             account_id: session.account_id,
         });
     }
@@ -485,20 +513,22 @@ pub(crate) async fn active_token(
         .await
         .context("Не удалось обновить токен Codex")?;
     let status_code = response.status();
-    let payload: serde_json::Value = response
-        .json()
-        .await
-        .context("Некорректный ответ при обновлении токена")?;
+    let payload: serde_json::Value =
+        response.json().await.context(
+            "Некорректный ответ при обновлении токена",
+        )?;
     if !status_code.is_success() {
         bail!(
             "Сессия Codex истекла (HTTP {status_code}). Выполните вход заново."
         );
     }
-    let tokens: TokenResponse =
-        serde_json::from_value(payload)
-            .context("Не удалось разобрать обновлённый токен")?;
-    let access_token =
-        Zeroizing::new(tokens.access_token.trim().to_owned());
+    let tokens: TokenResponse = serde_json::from_value(
+        payload,
+    )
+    .context("Не удалось разобрать обновлённый токен")?;
+    let access_token = Zeroizing::new(
+        tokens.access_token.trim().to_owned(),
+    );
     ensure!(
         !access_token.is_empty(),
         "Пустой access_token при обновлении"
@@ -514,8 +544,8 @@ pub(crate) async fn active_token(
         .and_then(extract_account_id)
         .or_else(|| extract_account_id(&access_token))
         .unwrap_or(session.account_id);
-    let expires_at =
-        now_secs().saturating_add(tokens.expires_in.unwrap_or(3600));
+    let expires_at = now_secs()
+        .saturating_add(tokens.expires_in.unwrap_or(3600));
     let updated = StoredCodexSession {
         access_token: access_token.to_string(),
         refresh_token,
@@ -530,8 +560,9 @@ pub(crate) async fn active_token(
 }
 
 fn serde_urlencoded_form(pairs: &[(&str, &str)]) -> String {
-    let mut dummy = reqwest::Url::parse("https://auth.openai.com/")
-        .expect("static URL must parse");
+    let mut dummy =
+        reqwest::Url::parse("https://auth.openai.com/")
+            .expect("static URL must parse");
     {
         let mut qp = dummy.query_pairs_mut();
         for (k, v) in pairs {
@@ -601,7 +632,8 @@ pub async fn wait_for_callback(
 /// Открывает URL авторизации в системном браузере.
 pub fn open_browser(url: &str) -> Result<()> {
     ensure!(
-        url.split_once('?').map(|(base, _)| base) == Some(AUTH_URL)
+        url.split_once('?').map(|(base, _)| base)
+            == Some(AUTH_URL)
             && !url.contains('#'),
         "Запрещено открывать неавторизованный OAuth URL"
     );
@@ -609,9 +641,14 @@ pub fn open_browser(url: &str) -> Result<()> {
     {
         crate::services::platform_links::open(url)
     }
-    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    #[cfg(not(any(
+        target_os = "linux",
+        target_os = "windows"
+    )))]
     {
-        bail!("Скопируйте ссылку и откройте её в браузере, затем вставьте redirect URL ниже.");
+        bail!(
+            "Скопируйте ссылку и откройте её в браузере, затем вставьте redirect URL ниже."
+        );
     }
 }
 
@@ -657,16 +694,23 @@ fn apply_codex_headers(
         .bearer_auth(token.access_token.as_str())
         .header("originator", "codex_cli_rs");
     if !token.account_id.trim().is_empty() {
-        req = req.header("ChatGPT-Account-Id", token.account_id.trim());
+        req = req.header(
+            "ChatGPT-Account-Id",
+            token.account_id.trim(),
+        );
     }
     req
 }
 
-pub fn parse_models_json(value: &serde_json::Value) -> Vec<CodexModelEntry> {
+pub fn parse_models_json(
+    value: &serde_json::Value,
+) -> Vec<CodexModelEntry> {
     let items = value
         .get("models")
         .and_then(|v| v.as_array())
-        .or_else(|| value.get("data").and_then(|v| v.as_array()))
+        .or_else(|| {
+            value.get("data").and_then(|v| v.as_array())
+        })
         .or_else(|| value.as_array());
     let Some(items) = items else {
         return Vec::new();
@@ -707,14 +751,17 @@ pub fn parse_models_json(value: &serde_json::Value) -> Vec<CodexModelEntry> {
     out
 }
 
-pub fn parse_usage_json(value: &serde_json::Value) -> CodexUsage {
+pub fn parse_usage_json(
+    value: &serde_json::Value,
+) -> CodexUsage {
     let plan_type = value
         .get("plan_type")
         .and_then(|v| v.as_str())
         .unwrap_or_default()
         .trim()
         .to_owned();
-    let rate_limit = value.get("rate_limit").unwrap_or(value);
+    let rate_limit =
+        value.get("rate_limit").unwrap_or(value);
     let allowed = rate_limit
         .get("allowed")
         .and_then(|v| v.as_bool())
@@ -749,8 +796,10 @@ pub fn parse_usage_json(value: &serde_json::Value) -> CodexUsage {
             reset_at,
         })
     };
-    let primary = parse_window(rate_limit.get("primary_window"));
-    let secondary = parse_window(rate_limit.get("secondary_window"));
+    let primary =
+        parse_window(rate_limit.get("primary_window"));
+    let secondary =
+        parse_window(rate_limit.get("secondary_window"));
     let reset_credits = value
         .get("rate_limit_reset_credits")
         .and_then(|v| v.get("available_count"))
@@ -768,22 +817,32 @@ pub fn parse_usage_json(value: &serde_json::Value) -> CodexUsage {
 async fn codex_get_json(
     store: &Store,
     url: reqwest::Url,
-) -> Result<(reqwest::StatusCode, Option<String>, serde_json::Value)> {
+) -> Result<(
+    reqwest::StatusCode,
+    Option<String>,
+    serde_json::Value,
+)> {
     let client = codex_api_client()?;
     let mut force_refresh = false;
     for attempt in 0..2 {
-        let token = active_token(store, force_refresh).await?;
-        let resp = apply_codex_headers(client.get(url.clone()), &token)
-            .send()
-            .await
-            .context("Не удалось обратиться к chatgpt.com")?;
+        let token =
+            active_token(store, force_refresh).await?;
+        let resp = apply_codex_headers(
+            client.get(url.clone()),
+            &token,
+        )
+        .send()
+        .await
+        .context("Не удалось обратиться к chatgpt.com")?;
         let status = resp.status();
         let retry_after = resp
             .headers()
             .get(reqwest::header::RETRY_AFTER)
             .and_then(|v| v.to_str().ok())
             .map(str::to_owned);
-        if status == reqwest::StatusCode::UNAUTHORIZED && attempt == 0 {
+        if status == reqwest::StatusCode::UNAUTHORIZED
+            && attempt == 0
+        {
             force_refresh = true;
             continue;
         }
@@ -797,33 +856,52 @@ async fn codex_get_json(
 }
 
 /// Загружает актуальный список моделей напрямую с бэкенда ChatGPT Codex.
-pub async fn fetch_models(store: &Store) -> Result<Vec<CodexModelEntry>> {
+pub async fn fetch_models(
+    store: &Store,
+) -> Result<Vec<CodexModelEntry>> {
     let mut url = reqwest::Url::parse(CODEX_MODELS_URL)
         .expect("CODEX_MODELS_URL must be valid");
-    url.query_pairs_mut()
-        .append_pair("client_version", CODEX_CLIENT_VERSION);
-    let (status, _, payload) = codex_get_json(store, url).await?;
+    url.query_pairs_mut().append_pair(
+        "client_version",
+        CODEX_CLIENT_VERSION,
+    );
+    let (status, _, payload) =
+        codex_get_json(store, url).await?;
     if !status.is_success() {
-        bail!("Не удалось получить список моделей Codex (HTTP {status})");
+        bail!(
+            "Не удалось получить список моделей Codex (HTTP {status})"
+        );
     }
     let models = parse_models_json(&payload);
-    ensure!(!models.is_empty(), "Сервер Codex вернул пустой список моделей");
+    ensure!(
+        !models.is_empty(),
+        "Сервер Codex вернул пустой список моделей"
+    );
     Ok(models)
 }
 
 /// Загружает текущие лимиты использования аккаунта ChatGPT Codex.
-pub async fn fetch_usage(store: Store) -> Result<CodexUsage> {
+pub async fn fetch_usage(
+    store: Store,
+) -> Result<CodexUsage> {
     let url = reqwest::Url::parse(CODEX_USAGE_URL)
         .expect("CODEX_USAGE_URL must be valid");
-    let (status, retry_after, payload) = codex_get_json(&store, url).await?;
+    let (status, retry_after, payload) =
+        codex_get_json(&store, url).await?;
     if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
         if let Some(wait) = retry_after {
-            bail!("Лимит запросов к статистике (HTTP 429). Повторите через {wait} с.");
+            bail!(
+                "Лимит запросов к статистике (HTTP 429). Повторите через {wait} с."
+            );
         }
-        bail!("Лимит запросов к статистике (HTTP 429). Попробуйте чуть позже.");
+        bail!(
+            "Лимит запросов к статистике (HTTP 429). Попробуйте чуть позже."
+        );
     }
     if !status.is_success() {
-        bail!("Не удалось получить лимиты аккаунта (HTTP {status})");
+        bail!(
+            "Не удалось получить лимиты аккаунта (HTTP {status})"
+        );
     }
     Ok(parse_usage_json(&payload))
 }
@@ -837,8 +915,17 @@ mod tests {
         let session = begin_pkce();
         assert!(session.verifier.len() >= 43);
         assert!(session.auth_url.starts_with(AUTH_URL));
-        assert!(session.auth_url.contains("code_challenge_method=S256"));
-        assert!(session.auth_url.contains(&format!("state={}", session.state)));
+        assert!(
+            session
+                .auth_url
+                .contains("code_challenge_method=S256")
+        );
+        assert!(
+            session.auth_url.contains(&format!(
+                "state={}",
+                session.state
+            ))
+        );
     }
 
     #[test]
@@ -909,8 +996,12 @@ mod tests {
         assert!(is_codex_url(CODEX_BASE_URL));
         assert!(is_codex_url(CODEX_RESPONSES_URL));
         assert!(!is_codex_url("https://api.openai.com/v1"));
-        assert!(!is_codex_url("http://chatgpt.com/backend-api/codex"));
-        assert!(!is_codex_url("https://chatgpt.com.evil.test/backend-api/codex"));
+        assert!(!is_codex_url(
+            "http://chatgpt.com/backend-api/codex"
+        ));
+        assert!(!is_codex_url(
+            "https://chatgpt.com.evil.test/backend-api/codex"
+        ));
     }
 
     #[test]
@@ -941,7 +1032,10 @@ mod tests {
         assert_eq!(models.len(), 2);
         assert_eq!(models[0].id, "gpt-6.3-astra");
         assert_eq!(models[0].name, "GPT-6.3 Astra");
-        assert_eq!(models[0].input_token_limit, Some(400_000));
+        assert_eq!(
+            models[0].input_token_limit,
+            Some(400_000)
+        );
         assert_eq!(models[1].id, "gpt-6.2-sol");
     }
 
@@ -973,8 +1067,14 @@ mod tests {
         assert_eq!(usage.plan_type, "plus");
         assert!(usage.allowed);
         assert!(!usage.limit_reached);
-        assert_eq!(usage.primary.unwrap().used_percent, 100.0);
-        assert_eq!(usage.secondary.unwrap().used_percent, 22.0);
+        assert_eq!(
+            usage.primary.unwrap().used_percent,
+            100.0
+        );
+        assert_eq!(
+            usage.secondary.unwrap().used_percent,
+            22.0
+        );
         assert_eq!(usage.reset_credits, Some(2));
     }
 }

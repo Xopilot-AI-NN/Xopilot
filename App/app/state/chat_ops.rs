@@ -268,8 +268,9 @@ pub(crate) async fn edit_chat(
             app.workspace_view = workspace
                 .as_ref()
                 .is_some_and(|w| !w.folder.is_empty());
-            app.workspace_files_revision =
-                app.workspace_files_revision.wrapping_add(1);
+            app.workspace_files_revision = app
+                .workspace_files_revision
+                .wrapping_add(1);
         }
         app.workspace = workspace;
     }

@@ -33,7 +33,8 @@ pub struct Snapshot {
 
 /// Собирает элементы истории с названиями и привязками к проектам.
 pub fn list_chat_items(db: &Database) -> Result<Vec<Chat>> {
-    let spaces = super::workspaces::read_workspaces(db).ok();
+    let spaces =
+        super::workspaces::read_workspaces(db).ok();
     Ok(db
         .list_chat_summaries()?
         .into_iter()

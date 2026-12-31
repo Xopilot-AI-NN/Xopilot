@@ -203,12 +203,18 @@ pub async fn check_connection(
     config: &ApiConfig,
 ) -> Result<Vec<String>> {
     if super::codex_auth::is_codex_url(&config.url) {
-        let store = super::REQUEST_STORE.try_with(Clone::clone).ok();
+        let store = super::REQUEST_STORE
+            .try_with(Clone::clone)
+            .ok();
         if let Some(store) = store
             && let Ok(models) =
-                super::codex_auth::fetch_models(&store).await
+                super::codex_auth::fetch_models(&store)
+                    .await
         {
-            return Ok(models.into_iter().map(|m| m.id).collect());
+            return Ok(models
+                .into_iter()
+                .map(|m| m.id)
+                .collect());
         }
         return Ok(super::codex_auth::DEFAULT_MODELS
             .iter()
@@ -257,10 +263,13 @@ pub(super) async fn list_models(
     redirects: reqwest::redirect::Policy,
 ) -> Result<ModelCatalog> {
     if super::codex_auth::is_codex_url(&config.url) {
-        let store = super::REQUEST_STORE.try_with(Clone::clone).ok();
+        let store = super::REQUEST_STORE
+            .try_with(Clone::clone)
+            .ok();
         if let Some(store) = store
             && let Ok(models) =
-                super::codex_auth::fetch_models(&store).await
+                super::codex_auth::fetch_models(&store)
+                    .await
         {
             return Ok(ModelCatalog::Models(
                 models
@@ -268,7 +277,8 @@ pub(super) async fn list_models(
                     .map(|m| CatalogEntry {
                         id: m.id,
                         name: m.name,
-                        input_token_limit: m.input_token_limit,
+                        input_token_limit: m
+                            .input_token_limit,
                         context_length: m.input_token_limit,
                     })
                     .collect(),

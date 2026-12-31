@@ -83,7 +83,9 @@ pub fn video_thumbnail_data_url(
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
-            .context("ffmpeg недоступен для генерации миниатюры")?;
+            .context(
+                "ffmpeg недоступен для генерации миниатюры",
+            )?;
         let mut bytes = Vec::new();
         if let Some(stdout) = child.stdout.take() {
             stdout
@@ -91,7 +93,10 @@ pub fn video_thumbnail_data_url(
                 .read_to_end(&mut bytes)?;
         }
         let status = child.wait()?;
-        ensure!(status.success(), "ffmpeg не смог извлечь кадр");
+        ensure!(
+            status.success(),
+            "ffmpeg не смог извлечь кадр"
+        );
         ensure!(
             !bytes.is_empty()
                 && bytes.len() as u64 <= MAX_THUMB_BYTES,
@@ -100,8 +105,7 @@ pub fn video_thumbnail_data_url(
         Ok(bytes)
     };
 
-    let bytes =
-        extract("0.5").or_else(|_| extract("0"))?;
+    let bytes = extract("0.5").or_else(|_| extract("0"))?;
     Ok(format!(
         "data:image/jpeg;base64,{}",
         BASE64_STANDARD.encode(bytes)

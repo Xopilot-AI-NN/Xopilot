@@ -7,7 +7,11 @@ use crate::{
     services::{runtime::blocking, workspace_document},
 };
 use dioxus::prelude::*;
-use std::{collections::{BTreeMap, BTreeSet}, rc::Rc, time::Instant};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    rc::Rc,
+    time::Instant,
+};
 
 fn expanded_key(workspace_id: &str) -> String {
     format!("workbench_expanded:{workspace_id}")
@@ -58,9 +62,9 @@ fn save_expanded(
         return;
     };
     let key = expanded_key(&workspace_id);
-    std::mem::drop(crate::services::runtime::blocking(move || {
-        store.write(&key, &set)
-    }));
+    std::mem::drop(crate::services::runtime::blocking(
+        move || store.write(&key, &set),
+    ));
 }
 
 #[component]
@@ -209,7 +213,8 @@ pub(super) fn FilePanel() -> Element {
         let app = bench.state;
         use_effect(move || {
             let key = expanded_key(&ws_id);
-            let Ok(store) = crate::app::state::store(app) else {
+            let Ok(store) = crate::app::state::store(app)
+            else {
                 return;
             };
             let mut expanded = expanded;
@@ -324,7 +329,9 @@ pub(super) fn FilePanel() -> Element {
     let recent: Vec<_> = layout
         .recent
         .iter()
-        .filter(|path| available(path) && !modified.contains(path))
+        .filter(|path| {
+            available(path) && !modified.contains(path)
+        })
         .take(RECENT_LIMIT)
         .cloned()
         .collect();

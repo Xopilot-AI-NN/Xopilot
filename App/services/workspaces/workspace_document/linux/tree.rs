@@ -65,18 +65,19 @@ fn walk(
     files: &mut Vec<String>,
     folders: bool,
 ) -> Result<()> {
-    let pinned =
-        match project.open_pinned(dir, libc::O_DIRECTORY) {
-            Ok(file) => file,
-            Err(err)
-                if depth > 0
-                    && err.kind()
-                        == io::ErrorKind::PermissionDenied =>
-            {
-                return Ok(());
-            }
-            Err(err) => return Err(err.into()),
-        };
+    let pinned = match project
+        .open_pinned(dir, libc::O_DIRECTORY)
+    {
+        Ok(file) => file,
+        Err(err)
+            if depth > 0
+                && err.kind()
+                    == io::ErrorKind::PermissionDenied =>
+        {
+            return Ok(());
+        }
+        Err(err) => return Err(err.into()),
+    };
     let mut entries = match Directory::new(pinned) {
         Ok(entries) => entries,
         Err(err)

@@ -631,17 +631,20 @@ async fn sync_codex_provider(
     store: services::db::Store,
 ) -> anyhow::Result<api_chat::ConnectResult> {
     let lookup = store.clone();
-    let existing_id = services::runtime::blocking(move || {
-        let list = api_chat::providers(&lookup)?;
-        Ok::<_, anyhow::Error>(
-            list.into_iter()
-                .find(|p| {
-                    api_chat::codex_auth::is_codex_url(&p.url)
-                })
-                .map(|p| p.id),
-        )
-    })
-    .await?;
+    let existing_id =
+        services::runtime::blocking(move || {
+            let list = api_chat::providers(&lookup)?;
+            Ok::<_, anyhow::Error>(
+                list.into_iter()
+                    .find(|p| {
+                        api_chat::codex_auth::is_codex_url(
+                            &p.url,
+                        )
+                    })
+                    .map(|p| p.id),
+            )
+        })
+        .await?;
     let cfg = api_chat::ApiConfig {
         url: api_chat::codex_auth::CODEX_BASE_URL.into(),
         model: String::new(),
@@ -649,15 +652,17 @@ async fn sync_codex_provider(
         http_private: false,
     };
     let scoped = store.clone();
-    services::runtime::background(api_chat::REQUEST_STORE.scope(
-        scoped,
-        api_chat::connect_provider(
-            store,
-            existing_id,
-            "OpenAI Codex (ChatGPT)".into(),
-            cfg,
+    services::runtime::background(
+        api_chat::REQUEST_STORE.scope(
+            scoped,
+            api_chat::connect_provider(
+                store,
+                existing_id,
+                "OpenAI Codex (ChatGPT)".into(),
+                cfg,
+            ),
         ),
-    ))
+    )
     .await
 }
 
@@ -690,7 +695,9 @@ fn window_label(secs: u64) -> &'static str {
 }
 
 #[component]
-fn CodexOAuthSection(on_change: EventHandler<()>) -> Element {
+fn CodexOAuthSection(
+    on_change: EventHandler<()>,
+) -> Element {
     let state = use_context::<Signal<AppState>>();
     let mut status_res = use_resource(move || async move {
         let store = state::store(state)?;
@@ -698,17 +705,24 @@ fn CodexOAuthSection(on_change: EventHandler<()>) -> Element {
         let (st, has_provider) =
             services::runtime::blocking(move || {
                 let st = api_chat::codex_auth::status(&db)?;
-                let has_provider =
-                    api_chat::providers(&db)?.into_iter().any(|p| {
-                        api_chat::codex_auth::is_codex_url(&p.url)
-                            && p.model_count > 0
-                    });
+                let has_provider = api_chat::providers(
+                    &db,
+                )?
+                .into_iter()
+                .any(|p| {
+                    api_chat::codex_auth::is_codex_url(
+                        &p.url,
+                    ) && p.model_count > 0
+                });
                 Ok::<_, anyhow::Error>((st, has_provider))
             })
             .await?;
         if st.connected && !has_provider {
-            let _ = sync_codex_provider(store.clone()).await?;
-            let _ = state::refresh_active_model(state, store).await;
+            let _ =
+                sync_codex_provider(store.clone()).await?;
+            let _ =
+                state::refresh_active_model(state, store)
+                    .await;
             on_change.call(());
         }
         Ok::<_, anyhow::Error>(st)
@@ -717,7 +731,8 @@ fn CodexOAuthSection(on_change: EventHandler<()>) -> Element {
     let mut info = use_signal(String::new);
     let mut err = use_signal(String::new);
     let mut manual_url = use_signal(String::new);
-    let mut pending = use_signal(|| None::<(String, String, String)>);
+    let mut pending =
+        use_signal(|| None::<(String, String, String)>);
     // (verifier, state, auth_url)
 
     let current = status_res
@@ -730,12 +745,14 @@ fn CodexOAuthSection(on_change: EventHandler<()>) -> Element {
     let mut usage_res = use_resource(move || async move {
         let store = state::store(state)?;
         let db = store.clone();
-        let connected = services::runtime::blocking(move || {
-            Ok::<_, anyhow::Error>(
-                api_chat::codex_auth::status(&db)?.connected,
-            )
-        })
-        .await?;
+        let connected =
+            services::runtime::blocking(move || {
+                Ok::<_, anyhow::Error>(
+                    api_chat::codex_auth::status(&db)?
+                        .connected,
+                )
+            })
+            .await?;
         if !connected {
             return Ok::<_, anyhow::Error>(None);
         }
@@ -746,7 +763,9 @@ fn CodexOAuthSection(on_change: EventHandler<()>) -> Element {
         Ok(Some(usage))
     });
 
-    let mut cancel_token = use_signal(|| None::<tokio_util::sync::CancellationToken>);
+    let mut cancel_token = use_signal(|| {
+        None::<tokio_util::sync::CancellationToken>
+    });
 
     use_drop(move || {
         if let Some(token) = cancel_token.peek().as_ref() {
@@ -779,7 +798,8 @@ fn CodexOAuthSection(on_change: EventHandler<()>) -> Element {
             info.set(format!("{open_err:#}"));
         }
 
-        let token = tokio_util::sync::CancellationToken::new();
+        let token =
+            tokio_util::sync::CancellationToken::new();
         cancel_token.set(Some(token.clone()));
         spawn(async move {
             let result = async {
@@ -791,11 +811,14 @@ fn CodexOAuthSection(on_change: EventHandler<()>) -> Element {
                     )
                     .await?;
                 let store = state::store(state)?;
-                let session = api_chat::codex_auth::PkceSession {
-                    verifier: zeroize::Zeroizing::new(verifier),
-                    state: expected_state,
-                    auth_url: String::new(),
-                };
+                let session =
+                    api_chat::codex_auth::PkceSession {
+                        verifier: zeroize::Zeroizing::new(
+                            verifier,
+                        ),
+                        state: expected_state,
+                        auth_url: String::new(),
+                    };
                 services::runtime::background(
                     api_chat::codex_auth::exchange_code(
                         store.clone(),
@@ -805,7 +828,10 @@ fn CodexOAuthSection(on_change: EventHandler<()>) -> Element {
                 )
                 .await?;
                 sync_codex_provider(store.clone()).await?;
-                let _ = state::refresh_active_model(state, store).await;
+                let _ = state::refresh_active_model(
+                    state, store,
+                )
+                .await;
                 Ok::<_, anyhow::Error>(())
             }
             .await;
@@ -835,7 +861,10 @@ fn CodexOAuthSection(on_change: EventHandler<()>) -> Element {
         };
         let raw = manual_url.peek().trim().to_owned();
         if raw.is_empty() {
-            err.set("Вставьте полный URL перенаправления".into());
+            err.set(
+                "Вставьте полный URL перенаправления"
+                    .into(),
+            );
             return;
         }
         if let Some(tok) = cancel_token.peek().as_ref() {
@@ -910,7 +939,9 @@ fn CodexOAuthSection(on_change: EventHandler<()>) -> Element {
             busy.set(false);
             match result {
                 Ok(count) => {
-                    info.set(format!("Модели Codex обновлены: {count}."));
+                    info.set(format!(
+                        "Модели Codex обновлены: {count}."
+                    ));
                     status_res.restart();
                     usage_res.restart();
                     on_change.call(());
@@ -949,7 +980,10 @@ fn CodexOAuthSection(on_change: EventHandler<()>) -> Element {
             busy.set(false);
             match result {
                 Ok(()) => {
-                    info.set("Codex отключён, токены удалены.".into());
+                    info.set(
+                        "Codex отключён, токены удалены."
+                            .into(),
+                    );
                     status_res.restart();
                     on_change.call(());
                 }
