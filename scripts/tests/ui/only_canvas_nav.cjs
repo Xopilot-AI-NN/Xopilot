@@ -112,6 +112,31 @@ module.exports = async function run(ctx) {
         await close();
         await click('Открыть меню');
         await until("return document.activeElement.classList.contains('drawer');", 'Меню не получило фокус');
+        await check('Android — профиль закреплён внизу при короткой и длинной истории', `
+            const host = document.createElement('div');
+            host.className = 'app';
+            host.dataset.platform = host.dataset.os = 'android';
+            host.style.cssText = 'position:fixed;left:-500px;width:390px;visibility:hidden';
+            const drawer = document.querySelector('.drawer-layer.open .drawer').cloneNode(true);
+            host.append(drawer);
+            document.body.append(host);
+            try {
+                const list = drawer.querySelector('.recent-chats');
+                const row = list.querySelector('.recent-chat-row');
+                const footer = drawer.querySelector('.drawer-account-row');
+                const pinned = () => Math.abs(drawer.clientHeight - footer.offsetTop -
+                    footer.offsetHeight - parseFloat(getComputedStyle(drawer).paddingBottom)) <= 1;
+                host.style.height = '840px';
+                if (!pinned()) return false;
+                for (let i = 0; i < 24; i++) list.append(row.cloneNode(true));
+                host.style.height = '390px';
+                list.scrollTop = list.scrollHeight;
+                return pinned() && list.scrollTop > 0 && drawer.scrollHeight <= drawer.clientHeight;
+            } finally {
+                host.remove();
+            }
+        `);
+        await until("return !document.querySelector('.recent-chats').getAnimations().length;", 'Список чатов не завершил появление');
         await check('Чат и его действия доступны отдельными кнопками', `
             const row=document.querySelector('.recent-chat-row');
             const open=row.querySelector('button.recent-chat'), more=row.querySelector('button.recent-chat-more');

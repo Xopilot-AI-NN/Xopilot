@@ -551,8 +551,8 @@
 
     .dialog,
     .confirmation {
-        --motion-offset: 6px;
-        --motion-scale: 1;
+        --motion-offset: 14px;
+        --motion-scale: .975;
         animation: surface-enter var(--motion-surface) var(--motion-out);
     }
 
@@ -560,8 +560,8 @@
     .header-popup,
     .prompt-mentions,
     .message-popup {
-        --motion-offset: -4px;
-        --motion-scale: .98;
+        --motion-offset: -8px;
+        --motion-scale: .94;
         transform-origin: top right;
         animation: surface-enter var(--motion-quick) var(--motion-out);
     }
@@ -753,42 +753,108 @@
     }
 }
 
-/* Linux WebKit: move one small surface, without animating the full-window scrim. */
-.app[data-os="linux"] .drawer-tab-panel {
+/* Keep the account outside both scroll areas, including with the keyboard up. */
+.app .drawer {
+    overflow: hidden;
+}
+
+.app .drawer:focus {
+    outline: none;
+}
+
+.app .drawer-tab-panel {
     display: flex;
     flex-direction: column;
     flex: 1;
     min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
 }
-/* Keep the panel composited offscreen. The closed layer is inert in Rust.
-   Changing inherited visibility rebuilds the entire history at the start of a slide. */
+
+.app .drawer-history {
+    flex: 1 0 180px;
+    overflow: hidden;
+}
+
+.app .drawer-history .recent-chats {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+}
+
+/* Linux WebKit keeps the inert panel composited between openings. */
 .app[data-os="linux"] .drawer-layer {
     visibility: visible;
     transition: none;
 }
-.app[data-os="linux"] .drawer-layer > .drawer {
-    transform: translate3d(calc(-100% - 16px), 0, 0);
-    transition: transform 180ms cubic-bezier(.4, 0, .6, 1);
+
+@media (prefers-reduced-motion: no-preference) {
+    .app .drawer-layer {
+        --slide-out: 200ms;
+    }
+    .app .drawer-layer:not(.open) {
+        transition-delay: var(--slide-out);
+    }
+    .app .drawer-layer > .drawer {
+        transform: translate3d(calc(-100% - 16px), 0, 0);
+        transition: transform var(--slide-out) cubic-bezier(.4, 0, .85, .55);
+    }
+    .app .drawer-layer.open > .drawer {
+        transform: translate3d(0, 0, 0);
+        transition: transform 320ms cubic-bezier(.27, .77, .57, 1);
+    }
+
+    /* Slide groups, never individual history rows. Reset only once offscreen.
+       A touch drag sets inline visibility and reveals the complete panel. */
+    .drawer-layer:not(.open):not([style*="visibility: visible"]) :is(
+        .drawer-tabs, .drawer-navigation .drawer-item, .drawer-history h3,
+        .drawer-history .outlined-search, .recent-chats, .drawer-account-row > button
+    ) {
+        translate: var(--start, -106% 0);
+        transition: translate 0s var(--slide-out);
+    }
+    .drawer-layer.open :is(
+        .drawer-tabs, .drawer-navigation .drawer-item, .drawer-history h3,
+        .drawer-history .outlined-search, .recent-chats, .drawer-account-row > button
+    ) {
+        transition: translate 260ms cubic-bezier(.2, .75, .35, 1) var(--delay, 125ms),
+                    transform var(--motion-quick) var(--motion-out);
+    }
+    .drawer-tabs { --start: 0 -140%; --delay: 90ms; }
+    .drawer-account-button { --start: 0 140%; --delay: 110ms; }
+    .drawer-settings-button { --start: 0 140%; --delay: 160ms; }
+    .drawer-navigation .drawer-item:nth-child(2) { --delay: 200ms; }
+    .drawer-navigation .drawer-item:nth-child(3) { --delay: 275ms; }
+    .drawer-navigation .drawer-item:nth-child(4) { --delay: 350ms; }
+    .drawer-history h3 { --start: -35% 0; }
+    .drawer-history .outlined-search { --delay: 395ms; }
+    .drawer-history .recent-chats { --delay: 470ms; }
+
+    .app .drawer-tabs button {
+        transition: background-color 140ms ease, color 140ms ease, transform 180ms ease;
+    }
+    .app .drawer-tab-panel[data-switched="true"] {
+        animation: drawer-switch 220ms cubic-bezier(.2, .9, .35, 1.12);
+    }
+    .drawer-tab-panel[data-tab="projects"] { --tab-shift: 18px; }
+
+    .app :is(.dialog:not([data-docked]), .confirmation, .floating-menu[data-positioned],
+              .header-popup, .prompt-mentions, .message-popup, .composer .attachment) {
+        animation-timing-function: cubic-bezier(.22, .85, .32, 1.14);
+    }
 }
-.app[data-os="linux"] .drawer-layer.open > .drawer {
-    transform: translate3d(0, 0, 0);
-    transition: transform 240ms cubic-bezier(.3, 0, .2, 1);
+
+@keyframes drawer-switch {
+    from { opacity: .5; transform: translateX(var(--tab-shift, -18px)); }
+    to { opacity: 1; transform: translateX(0); }
 }
-.app[data-os="linux"] .drawer-tabs button {
-    transition: background-color 140ms ease, color 140ms ease;
-}
-.app[data-os="linux"] .drawer-tab-panel[data-switched="true"] {
-    animation: linux-tab-in 150ms ease-out;
-}
-@keyframes linux-tab-in {
-    from { opacity: .65; transform: translateY(4px); }
-    to { opacity: 1; transform: translateY(0); }
-}
+
 @media (prefers-reduced-motion: reduce) {
-    .app[data-os="linux"] .drawer-layer,
-    .app[data-os="linux"] .drawer-layer > .drawer,
-    .app[data-os="linux"] .drawer-tabs button,
-    .app[data-os="linux"] .drawer-tab-panel {
+    .app .drawer-layer,
+    .app .drawer-layer > .drawer,
+    .app .drawer-scrim,
+    .app .drawer-tabs button,
+    .app .drawer-tab-panel {
         animation: none !important;
         transition: none !important;
     }
